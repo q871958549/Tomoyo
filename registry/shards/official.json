@@ -266,6 +266,42 @@
       "downloads": 0
     },
     {
+      "id": "dev.tomoyo.projects",
+      "name": "本地 Git 仓库速跳 (Projects)",
+      "version": "3.6.0",
+      "description": "零 git 子进程扫描本地代码仓（解析 .git/HEAD 分支与 origin 远程链接）：支持编辑器/终端直开、目录定位与按分支 @branch 过滤（0 常驻内存）",
+      "author": "Tomoyo Contributors",
+      "license": "MIT OR Apache-2.0",
+      "runtime_kind": "stdio_jsonrpc",
+      "category": "dev",
+      "icon": "icon.png",
+      "display_mode": "inline",
+      "tags": [
+        "git",
+        "repo",
+        "projects",
+        "code",
+        "workspace",
+        "editor"
+      ],
+      "keywords": [
+        "proj",
+        "repo",
+        "git"
+      ],
+      "permissions": [
+        "filesystem_read",
+        "shell_exec"
+      ],
+      "source": "plugins/official-projects",
+      "sha256": "b1776153d6a77f7f8abfbf56287adf7d9db5b6475a727743f7d2695a10abdc03",
+      "platforms": {},
+      "min_tomoyo_version": null,
+      "homepage": "https://github.com/q871958549/Tomoyo",
+      "updated_at": "",
+      "downloads": 0
+    },
+    {
       "id": "dev.tomoyo.regex",
       "name": "正则表达式实验室 Regex Lab (WASM 沙箱)",
       "version": "3.4.0",
@@ -290,6 +326,40 @@
       "permissions": [],
       "source": "plugins/official-regex-wasm",
       "sha256": "99c510440bf1f73a996029f74368fac3a87ce6c864ea41364cb5c32bf4451cf0",
+      "platforms": {},
+      "min_tomoyo_version": null,
+      "homepage": "https://github.com/q871958549/Tomoyo",
+      "updated_at": "",
+      "downloads": 0
+    },
+    {
+      "id": "dev.tomoyo.ssh",
+      "name": "SSH 主机配置速连 (SSH)",
+      "version": "3.6.0",
+      "description": "只读解析 ~/.ssh/config 与 Include 子配置：展示 HostName/User/Port/ProxyJump 并一键直连终端（绝不读取私钥内容 · 0 常驻内存）",
+      "author": "Tomoyo Contributors",
+      "license": "MIT OR Apache-2.0",
+      "runtime_kind": "stdio_jsonrpc",
+      "category": "dev",
+      "icon": "icon.png",
+      "display_mode": "inline",
+      "tags": [
+        "ssh",
+        "terminal",
+        "remote",
+        "devops",
+        "server"
+      ],
+      "keywords": [
+        "ssh",
+        "host"
+      ],
+      "permissions": [
+        "filesystem_read",
+        "shell_exec"
+      ],
+      "source": "plugins/official-ssh",
+      "sha256": "8916123f8e226e8dc7c75b28b58087a1f91d46f5e24718d946c37a37d4ba3ce8",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",

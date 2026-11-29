@@ -232,6 +232,12 @@ pub fn dry_run_flow_reply(flow: &WorkflowDef, sample_clip: &str) -> String {
                 effects.push(format!("预填搜索: {q}"));
                 q
             }
+            FlowStepKind::WindowLayout => {
+                let p = expand_preview_vars(&step.value, &text, clip);
+                let preset = if p.trim().is_empty() { "center" } else { p.trim() };
+                effects.push(format!("窗口布局: {preset}"));
+                preset.into()
+            }
             FlowStepKind::Toast => {
                 let t = expand_preview_vars(&step.value, &text, clip);
                 effects.push(format!("Toast: {t}"));

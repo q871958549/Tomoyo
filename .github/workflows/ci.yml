@@ -91,6 +91,8 @@ jobs:
           ./target/release/tomoyo-plugin-clipboard --self-test
           ./target/release/tomoyo-plugin-winlayout --self-test
           ./target/release/tomoyo-plugin-ai --self-test
+          ./target/release/tomoyo-plugin-projects --self-test
+          ./target/release/tomoyo-plugin-ssh --self-test
           ./target/release/tomoyo-cli registry list
           ./target/release/tomoyo-cli registry check --manifest-only
           ./target/release/tomoyo-cli dev plugins/official-notes --query "hello" --once
@@ -102,7 +104,11 @@ jobs:
           ./target/release/tomoyo-cli dev plugins/official-regex-wasm --query "/(\\w+)@([\\w.]+)/ alice@example.com" --once
           ./target/release/tomoyo-cli dev plugins/official-winlayout --query "left" --once
           ./target/release/tomoyo-cli dev plugins/official-ai --query "sum hello" --once
+          ./target/release/tomoyo-cli dev plugins/official-projects --query "" --once
+          ./target/release/tomoyo-cli dev plugins/official-ssh --query "" --once
           ./target/release/tomoyo-cli verify plugins/official-ai
+          ./target/release/tomoyo-cli verify plugins/official-projects
+          ./target/release/tomoyo-cli verify plugins/official-ssh
           ./target/release/tomoyo-cli mcp list
           cargo package --list --allow-dirty -p tomoyo-protocol -p tomoyo-sdk -p tomoyo-wasm-sdk
 
@@ -215,6 +221,8 @@ jobs:
           .\target\release\tomoyo-plugin-clipboard.exe --self-test
           .\target\release\tomoyo-plugin-winlayout.exe --self-test
           .\target\release\tomoyo-plugin-ai.exe --self-test
+          .\target\release\tomoyo-plugin-projects.exe --self-test
+          .\target\release\tomoyo-plugin-ssh.exe --self-test
           .\target\release\tomoyo-cli.exe registry list
           .\target\release\tomoyo-cli.exe registry check --manifest-only
           .\target\release\tomoyo-cli.exe dev plugins/official-notes --query "hello" --once
@@ -224,6 +232,8 @@ jobs:
           .\target\release\tomoyo-cli.exe dev plugins/official-clipboard --query ":manage" --once
           .\target\release\tomoyo-cli.exe dev plugins/official-winlayout --query "left" --once
           .\target\release\tomoyo-cli.exe dev plugins/official-ai --query "sum hello" --once
+          .\target\release\tomoyo-cli.exe dev plugins/official-projects --query "" --once
+          .\target\release\tomoyo-cli.exe dev plugins/official-ssh --query "" --once
 
   macos-core-check:
     runs-on: macos-latest

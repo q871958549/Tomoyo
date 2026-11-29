@@ -1,0 +1,82 @@
+id = "dev.tomoyo.projects"
+name = "本地 Git 仓库速跳 (Projects)"
+version = "3.6.0"
+description = "零 git 子进程扫描本地代码仓（解析 .git/HEAD 分支与 origin 远程链接）：支持编辑器/终端直开、目录定位与按分支 @branch 过滤（0 常驻内存）"
+author = "Tomoyo Contributors"
+license = "MIT OR Apache-2.0"
+homepage = "https://github.com/q871958549/Tomoyo"
+icon = "icon.png"
+category = "dev"
+display_mode = "inline"
+tags = ["git", "repo", "projects", "code", "workspace", "editor"]
+permissions = ["filesystem_read", "shell_exec"]
+
+[runtime]
+kind = "stdio_jsonrpc"
+command = "tomoyo-plugin-projects"
+args = []
+
+[triggers]
+keywords = ["proj", "repo", "git"]
+
+[resources]
+max_memory_mb = 32
+idle_timeout_secs = 30
+query_timeout_ms = 1500
+
+[[hotkeys]]
+id = "quick_projects"
+label = "快速切换本地 Git 仓库"
+default_hotkey = ""
+trigger_query = "proj "
+
+[[settings]]
+key = "scan_dirs"
+label = "代码仓库扫描根目录"
+description = "逗号或分号分隔目录（留空则自动探测 ~/Projects、~/Code、~/dev、~/src、~/workspace、~/git）"
+section = "扫描范围"
+type = "text"
+placeholder = "例如 /home/user/Projects,/home/user/work"
+default = ""
+
+[[settings]]
+key = "max_depth"
+label = "目录扫描深度上限"
+description = "仅遍历目录直到命中 .git，不进入 .git 或 node_modules/target"
+section = "扫描范围"
+type = "number"
+min = 1
+max = 4
+step = 1
+default = 3
+
+[[settings]]
+key = "editor_cmd"
+label = "默认打开编辑器"
+section = "启动动作"
+type = "select"
+default = "auto"
+options = [
+  { value = "auto", label = "自动探测 (VS Code / Cursor / Zed / Codium)" },
+  { value = "code", label = "VS Code (code)" },
+  { value = "cursor", label = "Cursor (cursor)" },
+  { value = "zed", label = "Zed (zed)" },
+  { value = "codium", label = "VSCodium (codium)" },
+  { value = "nvim", label = "Neovim (终端内打开)" },
+  { value = "system", label = "系统默认文件管理器" },
+]
+
+[[settings]]
+key = "terminal_cmd"
+label = "默认终端程序"
+section = "启动动作"
+type = "select"
+default = "auto"
+options = [
+  { value = "auto", label = "自动探测系统终端" },
+  { value = "konsole", label = "KDE Konsole" },
+  { value = "kitty", label = "Kitty" },
+  { value = "alacritty", label = "Alacritty" },
+  { value = "wezterm", label = "WezTerm" },
+  { value = "wt", label = "Windows Terminal (wt)" },
+]

@@ -84,6 +84,22 @@ impl AppShell {
             && std::path::Path::new(path).exists() {
                 let _ = shell_open(path, None, None);
             }
+        if let Some(preset) = plan.window_layout.as_deref() {
+            let act = tomoyo_protocol::ActionKind::PluginExecute {
+                plugin_id: "dev.tomoyo.winlayout".into(),
+                action_id: format!("apply:{preset}"),
+                payload: serde_json::json!({ "preset": preset, "gap": 0, "pct": 72 }),
+            };
+            let out = crate::actions::execute_action(
+                &act,
+                "flow:window_layout",
+                &self.plugin_host,
+                self.theme.is_dark,
+            );
+            if let Some(t) = out.toast {
+                self.show_toast(&t);
+            }
+        }
         if let Some(mode) = plan.capture_mode.as_deref() {
             let act = tomoyo_protocol::ActionKind::PluginExecute {
                 plugin_id: tomoyo_core::PLUGIN_CAPTURE.into(),

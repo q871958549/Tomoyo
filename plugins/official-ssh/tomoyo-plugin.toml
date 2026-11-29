@@ -1,0 +1,56 @@
+id = "dev.tomoyo.ssh"
+name = "SSH 主机配置速连 (SSH)"
+version = "3.6.0"
+description = "只读解析 ~/.ssh/config 与 Include 子配置：展示 HostName/User/Port/ProxyJump 并一键直连终端（绝不读取私钥内容 · 0 常驻内存）"
+author = "Tomoyo Contributors"
+license = "MIT OR Apache-2.0"
+homepage = "https://github.com/q871958549/Tomoyo"
+icon = "icon.png"
+category = "dev"
+display_mode = "inline"
+tags = ["ssh", "terminal", "remote", "devops", "server"]
+permissions = ["filesystem_read", "shell_exec"]
+
+[runtime]
+kind = "stdio_jsonrpc"
+command = "tomoyo-plugin-ssh"
+args = []
+
+[triggers]
+keywords = ["ssh", "host"]
+
+[resources]
+max_memory_mb = 32
+idle_timeout_secs = 30
+query_timeout_ms = 1200
+
+[[hotkeys]]
+id = "quick_ssh"
+label = "快速检索并连接 SSH 主机"
+default_hotkey = ""
+trigger_query = "ssh "
+
+[[settings]]
+key = "config_path"
+label = "自定义 SSH 配置文件路径"
+description = "留空默认只读解析 ~/.ssh/config（及内部声明的 Include 通配文件）"
+section = "配置与连接"
+type = "text"
+placeholder = "例如 /home/user/.ssh/config"
+default = ""
+
+[[settings]]
+key = "terminal_cmd"
+label = "默认终端程序"
+section = "配置与连接"
+type = "select"
+default = "auto"
+options = [
+  { value = "auto", label = "自动探测系统终端" },
+  { value = "konsole", label = "KDE Konsole" },
+  { value = "kitty", label = "Kitty" },
+  { value = "alacritty", label = "Alacritty" },
+  { value = "wezterm", label = "WezTerm" },
+  { value = "gnome-terminal", label = "GNOME Terminal" },
+  { value = "wt", label = "Windows Terminal (wt)" },
+]

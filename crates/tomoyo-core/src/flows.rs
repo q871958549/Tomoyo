@@ -32,6 +32,7 @@ pub enum FlowStepKind {
     LaunchTranslate,
     SaveNote,
     FillQuery,
+    WindowLayout,
     Toast,
 }
 
@@ -57,6 +58,7 @@ impl FlowStepKind {
             Self::LaunchTranslate => "多源翻译",
             Self::SaveNote => "存为本地备忘",
             Self::FillQuery => "预填启动器指令",
+            Self::WindowLayout => "调整窗口布局",
             Self::Toast => "底部提示",
         }
     }
@@ -82,6 +84,7 @@ impl FlowStepKind {
             Self::LaunchTranslate => "Translate",
             Self::SaveNote => "Save Note",
             Self::FillQuery => "Fill Query",
+            Self::WindowLayout => "Window Layout",
             Self::Toast => "Toast",
         }
     }
@@ -138,6 +141,7 @@ pub struct FlowRunPlan {
     pub capture_mode: Option<String>,
     pub save_note_title_body: Option<(String, String)>,
     pub fill_query: Option<String>,
+    pub window_layout: Option<String>,
     pub toast: Option<String>,
     pub hide_window: bool,
 }
@@ -345,6 +349,11 @@ where
             FlowStepKind::FillQuery => {
                 plan.fill_query = Some(expand_flow_vars(&step.value, &text, input, clipboard));
                 plan.hide_window = false;
+            }
+            FlowStepKind::WindowLayout => {
+                let raw = expand_flow_vars(&step.value, &text, input, clipboard);
+                let preset = raw.trim().to_ascii_lowercase();
+                plan.window_layout = Some(if preset.is_empty() { "center".into() } else { preset });
             }
             FlowStepKind::Toast => {
                 plan.toast = Some(expand_flow_vars(&step.value, &text, input, clipboard));

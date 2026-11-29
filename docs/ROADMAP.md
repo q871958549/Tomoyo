@@ -558,8 +558,9 @@
      - 设置中心「工作流 → MCP 服务」新增 [`McpServersCard.svelte`](../frontend/src/apps/settings/McpServersCard.svelte) 与 [`mcp_ops.rs`](../crates/tomoyo-webview-host/src/mcp_ops.rs)，支持可视化增删启停 `mcp.toml` 服务及非阻塞 STDIO `tools/list` 实时握手探测与缓存失效（`settings.html` 仍严守 `≤ 300 KB`）；
      - 为 `dev.tomoyo.ai` 升级 Hybrid Protocol v3（`[ui] entry = "ui/index.html"` + [`ai_rpc.rs`](../plugins/official-ai/src/ai_rpc.rs) `tomoyo/call`），支持 `ai :ui`/`mcp :ui` 唤起短命按需工作台（对话审校、分段复制代码块、MCP 工具 JSON 参数表单调用、`save_note` 一键沉淀及 `Esc` 关闭 0 内存残留）；
      - [`semantic.rs`](../plugins/official-ai/src/semantic.rs) 新增 Markdown `#`/`##`/`###` 标题分级加权（缓存版本 `v=2` 自动平滑升级）与代码仓库根目录 `README*.md` / `docs/` 优先有界索引（跳过 `dist`/`build`/`out`/`.venv` 等构建产物目录）。
-   - **[Wave 3 规划中] 高频长寿隔离插件与 `v4.0.0` GA 正式收口**：
-     - 新增独立隔离的 `dev.tomoyo.projects`（本地 Git 仓库速跳）与 `dev.tomoyo.ssh`（`~/.ssh/config` 只读速连）插件，并在 Flows 3.0 加入情景工作空间布局联动；完成双端实机回归后推送 `v4.0.0` Tag 与 `crates.io`/Winget/Scoop/AUR 上架。
+   - **[Wave 3 已完成 ✅ · 隔离扩展收口] 高频开发者生态插件与 Flows 3.0 空间布局联动（`v4.0.0` GA Tag / 商店上架待用户确认后触发）**：
+     - 新增独立隔离的 `dev.tomoyo.projects`（[`plugins/official-projects`](../plugins/official-projects) · 零 `git` 子进程读取 `.git/HEAD` 与 `origin` 远程 URL，支持 `@branch` 过滤与直开编辑器/终端）与 `dev.tomoyo.ssh`（[`plugins/official-ssh`](../plugins/official-ssh) · 严格只读 `~/.ssh/config` 与 `Include` 通配目录、拒绝前导 `-` 注入、绝不触碰私钥，一键终端速连）；
+     - Flows 3.0 新增 [`FlowStepKind::WindowLayout`](../crates/tomoyo-core/src/flows.rs) 原语（内置工作流 `focus` + 可视化配置，联动 `dev.tomoyo.winlayout` 按情景调整窗口布局，同步接入 Linux/Windows 工作流执行器、CLI 干跑与双端发布流水线）。
 
 ---
 

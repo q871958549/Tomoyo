@@ -24,6 +24,8 @@ members = [
     "plugins/official-notes",
     "plugins/official-translate",
     "plugins/official-winlayout",
+    "plugins/official-projects",
+    "plugins/official-ssh",
 ]
 exclude = [
     "plugins/example-wasm",

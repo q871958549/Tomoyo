@@ -80,6 +80,8 @@ check() {
   ./target/release/tomoyo-plugin-clipboard --self-test
   ./target/release/tomoyo-plugin-winlayout --self-test
   ./target/release/tomoyo-plugin-ai --self-test
+  ./target/release/tomoyo-plugin-projects --self-test
+  ./target/release/tomoyo-plugin-ssh --self-test
 }
 
 package() {
@@ -97,6 +99,8 @@ package() {
     tomoyo-plugin-clipboard
     tomoyo-plugin-winlayout
     tomoyo-plugin-ai
+    tomoyo-plugin-projects
+    tomoyo-plugin-ssh
     tomoyo-plugin-hello
   )
   for b in "${bins[@]}"; do
@@ -117,7 +121,7 @@ package() {
     install -Dm644 registry/shards/*.json "$pkgdir/usr/share/tomoyo/registry/shards/"
   fi
 
-  for p in example-hello example-python example-wasm example-webview-json builtin-ocr official-notes official-md-editor official-translate official-capture official-clipboard official-devtools-wasm official-regex-wasm official-winlayout official-ai; do
+  for p in example-hello example-python example-wasm example-webview-json builtin-ocr official-notes official-md-editor official-translate official-capture official-clipboard official-devtools-wasm official-regex-wasm official-winlayout official-ai official-projects official-ssh; do
     mkdir -p "$pkgdir/usr/share/tomoyo/plugins/$p"
     cp -a "plugins/$p/." "$pkgdir/usr/share/tomoyo/plugins/$p/"
     rm -rf "$pkgdir/usr/share/tomoyo/plugins/$p/target" \

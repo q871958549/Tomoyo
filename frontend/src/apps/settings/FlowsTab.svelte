@@ -46,6 +46,7 @@
     { value: 'save_note', zh: '存为本地备忘', en: 'Save Local Note', needsVal: true, ph: '备忘标题（可留空）' },
     { value: 'open_url', zh: '打开网页', en: 'Open URL', needsVal: true, ph: 'https://example.com/?q={{text}}' },
     { value: 'fill_query', zh: '预填启动器指令', en: 'Fill Launcher Query', needsVal: true, ph: '例如 note + 摘录 :: {{text}}' },
+    { value: 'window_layout', zh: '窗口布局预设 (WinLayout)', en: 'Window Layout (WinLayout)', needsVal: true, ph: 'left / right / center / max / top-left / left-2-3' },
     { value: 'toast', zh: '底部提示', en: 'Show Toast', needsVal: true, ph: '完成提示语' },
   ];
 

@@ -58,7 +58,7 @@ for (const entry of regIndex.shards) {
   const count = Array.isArray(shardJson.plugins) ? shardJson.plugins.length : 0;
   totalShardPlugins += count;
 }
-if (totalShardPlugins < 14 || (regIndex.total_count ?? 0) !== totalShardPlugins) {
+if (totalShardPlugins < 16 || (regIndex.total_count ?? 0) !== totalShardPlugins) {
   console.error(`[FAIL] registry shard count mismatch (total_count=${regIndex.total_count}, shards=${totalShardPlugins})`);
   process.exit(1);
 }

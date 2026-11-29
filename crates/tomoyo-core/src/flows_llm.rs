@@ -89,6 +89,18 @@ pub fn default_workflows() -> Vec<WorkflowDef> {
                 FlowStep { kind: FlowStepKind::Toast, value: "已完成 AI 提炼并复制到剪贴板".into() },
             ],
         },
+        WorkflowDef {
+            id: "focus_workspace".into(),
+            name: "专注工作空间布局".into(),
+            keyword: "focus".into(),
+            hotkey: String::new(),
+            description: "一键将当前活动窗口调整为居中专注比例布局（联动 WinLayout 插件）".into(),
+            enabled: true,
+            steps: vec![
+                FlowStep { kind: FlowStepKind::WindowLayout, value: "center".into() },
+                FlowStep { kind: FlowStepKind::Toast, value: "已切换当前窗口为居中专注布局".into() },
+            ],
+        },
     ]
 }
 

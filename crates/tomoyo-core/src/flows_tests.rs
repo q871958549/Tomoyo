@@ -65,3 +65,25 @@ fn inline_input_overrides_read_clipboard_and_feeds_llm_transform() {
     .unwrap();
     assert_eq!(plan_clip.copy_text.as_deref(), Some("Summarize: fresh clip"));
 }
+
+#[test]
+fn window_layout_step_sets_plan_preset_and_serializes() {
+    let flow = WorkflowDef {
+        id: "wl_focus".into(),
+        name: "Left Split".into(),
+        keyword: "wleft".into(),
+        hotkey: String::new(),
+        description: String::new(),
+        enabled: true,
+        steps: vec![
+            FlowStep { kind: FlowStepKind::OpenUrl, value: "https://example.com".into() },
+            FlowStep { kind: FlowStepKind::WindowLayout, value: " LEFT-2-3 ".into() },
+        ],
+    };
+    let plan = run_flow_pipeline(&flow, "", "");
+    assert_eq!(plan.open_url.as_deref(), Some("https://example.com"));
+    assert_eq!(plan.window_layout.as_deref(), Some("left-2-3"));
+
+    let toml_s = toml::to_string(&flow).unwrap();
+    assert!(toml_s.contains("window_layout"));
+}

@@ -1,0 +1,10 @@
+[package]
+name = "tomoyo-plugin-projects"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Official Tomoyo plugin: local Git repository switcher & workspace opener"
+
+[dependencies]
+tomoyo-sdk = { workspace = true }
+serde_json = { workspace = true }

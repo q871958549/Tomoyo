@@ -207,6 +207,10 @@ pub(crate) fn dry_run_flow_trace(flow: &WorkflowDef, input: &str, clipboard: &st
             FlowStepKind::LaunchTranslate => plan.launch_translate = Some(if step.value.trim().is_empty() { text.clone() } else { vars(&step.value, &text) }),
             FlowStepKind::SaveNote => if !text.trim().is_empty() { plan.save_note_title_body = Some((step.value.clone(), text.clone())); },
             FlowStepKind::FillQuery => { plan.fill_query = Some(vars(&step.value, &text)); plan.hide_window = false; }
+            FlowStepKind::WindowLayout => {
+                let p = vars(&step.value, &text).trim().to_ascii_lowercase();
+                plan.window_layout = Some(if p.is_empty() { "center".into() } else { p });
+            }
             FlowStepKind::Toast => plan.toast = Some(vars(&step.value, &text)),
         }
         trace.push(format!("[{}] {:<16} -> {:?}", i + 1, step.kind.label_en(), text.chars().take(72).collect::<String>()));

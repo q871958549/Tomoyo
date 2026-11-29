@@ -266,6 +266,15 @@ impl AppCore {
         if let Some(t) = plan.copy_text.as_deref() { let _ = set_clipboard_text(t); }
         if let Some(u) = plan.open_url.as_deref() && is_safe_http_url(u) { let _ = shell_open(u, None, None); }
         if let Some(p) = plan.open_path.as_deref() && std::path::Path::new(p).exists() { let _ = shell_open(p, None, None); }
+        if let Some(preset) = plan.window_layout.as_deref() {
+            let act = ActionKind::PluginExecute {
+                plugin_id: "dev.tomoyo.winlayout".into(),
+                action_id: format!("apply:{preset}"),
+                payload: serde_json::json!({ "preset": preset, "gap": 0, "pct": 72 }),
+            };
+            let out = execute_action(&act, "flow:window_layout", &self.plugin_host, self.theme.is_dark);
+            if let Some(msg) = out.toast { self.show_toast(&msg); }
+        }
         if let Some(m) = plan.capture_mode.as_deref() {
             let act = ActionKind::PluginExecute {
                 plugin_id: tomoyo_core::PLUGIN_CAPTURE.into(),
