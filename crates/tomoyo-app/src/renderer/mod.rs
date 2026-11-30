@@ -2,6 +2,9 @@
 
 mod canvas;
 pub(crate) mod cb_filter_rail;
+pub(crate) mod color_lut;
+#[cfg(windows)]
+mod dwrite;
 pub(crate) mod filter_bar;
 pub(crate) mod filter_sidebar;
 #[cfg(windows)]

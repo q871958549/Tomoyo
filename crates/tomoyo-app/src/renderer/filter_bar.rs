@@ -3,7 +3,7 @@
 
 use super::canvas::Canvas;
 #[cfg(windows)]
-use super::gdi::{dip_rect, draw_text_gdi, FontPack};
+use super::gdi::{dip_rect, draw_text_gdi, DibSurface, FontPack};
 use super::theme::ThemePalette;
 #[cfg(not(windows))]
 use std::time::Instant;
@@ -11,7 +11,7 @@ use tomoyo_protocol::{
     extension_short_tag, IconSpec, ResultCategory, ResultItem, SearchFilter, VisibleFilterTab,
 };
 #[cfg(windows)]
-use windows::Win32::Graphics::Gdi::{DT_CENTER, HDC};
+use windows::Win32::Graphics::Gdi::DT_CENTER;
 
 pub const FILTER_BAR_HEIGHT_DIP: i32 = 36;
 const CHIP_H_DIP: f32 = 22.0;
@@ -347,7 +347,7 @@ pub fn paint_filter_bar_sdf(
 #[cfg(windows)]
 #[allow(clippy::too_many_arguments)]
 pub fn paint_filter_bar_gdi(
-    dc: HDC,
+    surface: &mut DibSurface,
     fonts: &FontPack,
     pal: ThemePalette,
     list_w_dip: f32,
@@ -366,23 +366,23 @@ pub fn paint_filter_bar_gdi(
             let is_act = hb.filter == active;
             let is_hov = hovered == Some(hb.filter);
             let (fnt, col) = if is_act {
-                (fonts.chip_active, pal.chip_active_text)
+                (&fonts.chip_active, pal.chip_active_text)
             } else if is_hov {
-                (fonts.chip, pal.chip_hover_text)
+                (&fonts.chip, pal.chip_hover_text)
             } else {
-                (fonts.chip, pal.chip_text)
+                (&fonts.chip, pal.chip_text)
             };
-            draw_text_gdi(dc, fnt, col, &hb.label, dip_rect(hb.x0, hb.y0, hb.x1, hb.y1, scale), DT_CENTER);
+            draw_text_gdi(surface, fnt, col, &hb.label, dip_rect(hb.x0, hb.y0, hb.x1, hb.y1, scale), DT_CENTER);
         }
         if let Some(ov) = &layout.overflow_pill {
             let (fnt, col) = if layout.active_in_overflow {
-                (fonts.chip_active, pal.chip_active_text)
+                (&fonts.chip_active, pal.chip_active_text)
             } else if hovered_overflow {
-                (fonts.chip, pal.chip_hover_text)
+                (&fonts.chip, pal.chip_hover_text)
             } else {
-                (fonts.chip, pal.text_secondary)
+                (&fonts.chip, pal.text_secondary)
             };
-            draw_text_gdi(dc, fnt, col, &ov.label, dip_rect(ov.x0, ov.y0, ov.x1, ov.y1, scale), DT_CENTER);
+            draw_text_gdi(surface, fnt, col, &ov.label, dip_rect(ov.x0, ov.y0, ov.x1, ov.y1, scale), DT_CENTER);
         }
     }
 }

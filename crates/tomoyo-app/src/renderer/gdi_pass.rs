@@ -27,7 +27,6 @@ pub(super) fn paint_gdi_pass(
     screen_hdc: HDC,
 ) {
     let pal = state.theme;
-    let dc = surface.mem_dc;
     unsafe {
         let _ = GdiFlush();
 
@@ -35,17 +34,17 @@ pub(super) fn paint_gdi_pass(
         if let Some(mode) = state.mode_badge {
             let pill_w = (mode.chars().count() as f32 * 9.5 + 22.0).clamp(58.0, 130.0);
             let px0 = header_right_x - pill_w;
-            draw_text_gdi(dc, fonts.chip_active, pal.chip_active_text, mode, dip_rect(px0, 19.0, header_right_x, 43.0, scale), DT_CENTER);
+            draw_text_gdi(surface, &fonts.chip_active, pal.chip_active_text, mode, dip_rect(px0, 19.0, header_right_x, 43.0, scale), DT_CENTER);
             header_right_x = px0 - 8.0;
         }
         if let Some(cap) = state.attached_capsule {
             let cap_w = (cap.chars().count() as f32 * 8.5 + 24.0).clamp(96.0, 210.0);
             let cx0 = header_right_x - cap_w;
-            draw_text_gdi(dc, fonts.chip, pal.text_primary, cap, dip_rect(cx0 + 6.0, 18.0, header_right_x - 6.0, 44.0, scale), DT_CENTER);
+            draw_text_gdi(surface, &fonts.chip, pal.text_primary, cap, dip_rect(cx0 + 6.0, 18.0, header_right_x - 6.0, 44.0, scale), DT_CENTER);
         }
 
         if state.filter_bar_visible {
-            paint_sidebar_gdi(dc, fonts, lay, state, scale);
+            paint_sidebar_gdi(surface, fonts, lay, state, scale);
         }
 
         for slot in 0..lay.visible_count {
@@ -65,7 +64,7 @@ pub(super) fn paint_gdi_pass(
             };
             if !drew_rgba_icon {
                 let label = fallback_badge_label(item);
-                draw_text_gdi(dc, fonts.badge, Rgb(0xFF, 0xFF, 0xFF), label, dip_rect(lay.list_x0 + 21.0, icon_top, lay.list_x0 + 53.0, icon_top + 32.0, scale), DT_CENTER);
+                draw_text_gdi(surface, &fonts.badge, Rgb(0xFF, 0xFF, 0xFF), label, dip_rect(lay.list_x0 + 21.0, icon_top, lay.list_x0 + 53.0, icon_top + 32.0, scale), DT_CENTER);
             }
 
             let mut text_right = lay.list_x1 - 20.0;
@@ -77,40 +76,40 @@ pub(super) fn paint_gdi_pass(
                     state.lang.pick("启动中…", "Opening…")
                 };
                 let pw = 74.0;
-                draw_text_gdi(dc, fonts.badge, Rgb(0xFF, 0xFF, 0xFF), lbl, dip_rect(text_right - pw, badge_top - 1.0, text_right, badge_top + 22.0, scale), DT_CENTER);
+                draw_text_gdi(surface, &fonts.badge, Rgb(0xFF, 0xFF, 0xFF), lbl, dip_rect(text_right - pw, badge_top - 1.0, text_right, badge_top + 22.0, scale), DT_CENTER);
                 text_right -= pw + 8.0;
             } else if is_sel {
-                draw_text_gdi(dc, fonts.badge, pal.chip_active_text, "Enter", dip_rect(text_right - 44.0, key_top, text_right, key_top + 20.0, scale), DT_CENTER);
+                draw_text_gdi(surface, &fonts.badge, pal.chip_active_text, "Enter", dip_rect(text_right - 44.0, key_top, text_right, key_top + 20.0, scale), DT_CENTER);
                 text_right -= 50.0;
             } else if !compact_row && slot < 8 {
                 let sc = format!("Alt+{}", slot + 1);
-                draw_text_gdi(dc, fonts.footer, pal.text_muted, &sc, dip_rect(text_right - 42.0, key_top, text_right, key_top + 20.0, scale), DT_CENTER);
+                draw_text_gdi(surface, &fonts.footer, pal.text_muted, &sc, dip_rect(text_right - 42.0, key_top, text_right, key_top + 20.0, scale), DT_CENTER);
                 text_right -= 48.0;
             }
             if (!compact_row || is_sel) && let Some(badge) = &item.badge {
                 let bw = (badge.chars().count() as f32 * 6.8 + 18.0).clamp(44.0, 120.0);
                 let bx0 = text_right - bw;
-                draw_text_gdi(dc, fonts.badge, pal.text_secondary, badge, dip_rect(bx0, badge_top, text_right, badge_top + 21.0, scale), DT_CENTER);
+                draw_text_gdi(surface, &fonts.badge, pal.text_secondary, badge, dip_rect(bx0, badge_top, text_right, badge_top + 21.0, scale), DT_CENTER);
                 text_right = bx0 - 10.0;
             }
             let hl_spans = highlight_title_ranges(state.query, &item.title);
             draw_text_highlighted_gdi(
-                dc,
-                fonts.title,
+                surface,
+                &fonts.title,
                 pal.text_primary,
                 pal.accent,
                 &item.title,
                 &hl_spans,
                 dip_rect(lay.list_x0 + 62.0, y0 + 3.0, text_right, y0 + lay.row_h * 0.55, scale),
             );
-            draw_text_gdi(dc, fonts.subtitle, pal.text_secondary, &item.subtitle, dip_rect(lay.list_x0 + 62.0, y0 + lay.row_h * 0.55, text_right, y0 + lay.row_h - 3.0, scale), DT_LEFT);
+            draw_text_gdi(surface, &fonts.subtitle, pal.text_secondary, &item.subtitle, dip_rect(lay.list_x0 + 62.0, y0 + lay.row_h * 0.55, text_right, y0 + lay.row_h - 3.0, scale), DT_LEFT);
         }
 
         if lay.has_preview
             && let Some(prev) = state.preview {
                 let (px0, px1) = (lay.list_x1 + 14.0, lay.w_dip - 14.0);
-                draw_text_gdi(dc, fonts.title, pal.text_primary, &prev.title, dip_rect(px0, lay.header_h + 10.0, px1, lay.header_h + 32.0, scale), DT_LEFT);
-                draw_text_gdi(dc, fonts.footer, pal.text_secondary, &prev.meta_line, dip_rect(px0, lay.header_h + 32.0, px1, lay.header_h + 50.0, scale), DT_LEFT);
+                draw_text_gdi(surface, &fonts.title, pal.text_primary, &prev.title, dip_rect(px0, lay.header_h + 10.0, px1, lay.header_h + 32.0, scale), DT_LEFT);
+                draw_text_gdi(surface, &fonts.footer, pal.text_secondary, &prev.meta_line, dip_rect(px0, lay.header_h + 32.0, px1, lay.header_h + 50.0, scale), DT_LEFT);
                 let mut badge_shift = 0.0f32;
                 if !prev.badges.is_empty() {
                     let mut bx = px0;
@@ -118,12 +117,12 @@ pub(super) fn paint_gdi_pass(
                     for b in prev.badges.iter().take(5) {
                         let bw = (b.chars().count() as f32 * 6.5 + 14.0).clamp(36.0, 110.0);
                         if bx + bw > px1 { break; }
-                        draw_text_gdi(dc, fonts.badge, pal.accent, b, dip_rect(bx, by, bx + bw, by + 18.0, scale), DT_CENTER);
+                        draw_text_gdi(surface, &fonts.badge, pal.accent, b, dip_rect(bx, by, bx + bw, by + 18.0, scale), DT_CENTER);
                         bx += bw + 6.0;
                     }
                     badge_shift = 24.0;
                 }
-                let body_font = if prev.is_monospace { fonts.preview_mono } else { fonts.preview_body };
+                let body_font = if prev.is_monospace { &fonts.preview_mono } else { &fonts.preview_body };
                 let body_top = if let Some((iw, ih, _)) = &prev.image_rgba {
                     let avail_w = (px1 - px0).max(40.0);
                     let avail_h = (lay.fy0 - (lay.header_h + 60.0) - 52.0).clamp(60.0, 210.0);
@@ -132,7 +131,7 @@ pub(super) fn paint_gdi_pass(
                 } else {
                     lay.header_h + 58.0 + badge_shift
                 };
-                draw_multiline_gdi(dc, body_font, pal.text_primary, &prev.body, dip_rect(px0, body_top, px1, lay.fy0 - 10.0, scale));
+                draw_multiline_gdi(surface, body_font, pal.text_primary, &prev.body, dip_rect(px0, body_top, px1, lay.fy0 - 10.0, scale));
             }
 
         if state.action_menu_open
@@ -144,11 +143,11 @@ pub(super) fn paint_gdi_pass(
                     let ay0 = my0 + 8.0 + (ai as f32) * 30.0;
                     let is_act_sel = ai == state.selected_action;
                     let (fnt, col) = if is_act_sel {
-                        (fonts.chip_active, pal.chip_active_text)
+                        (&fonts.chip_active, pal.chip_active_text)
                     } else {
-                        (fonts.chip, pal.text_primary)
+                        (&fonts.chip, pal.text_primary)
                     };
-                    draw_text_gdi(dc, fnt, col, &act.label, dip_rect(mx0 + 14.0, ay0, mx1 - 14.0, ay0 + 28.0, scale), DT_LEFT);
+                    draw_text_gdi(surface, fnt, col, &act.label, dip_rect(mx0 + 14.0, ay0, mx1 - 14.0, ay0 + 28.0, scale), DT_LEFT);
                 }
             }
 
@@ -168,7 +167,7 @@ pub(super) fn paint_gdi_pass(
             let uw = (ver.chars().count() as f32 * 7.2 + 18.0).clamp(64.0, 120.0);
             let ux0 = lay.w_dip - 190.0 - uw;
             if ux0 > 220.0 {
-                draw_text_gdi(dc, fonts.badge, pal.chip_active_text, ver, dip_rect(ux0, lay.fy0 + 5.0, lay.w_dip - 190.0, lay.fy0 + 25.0, scale), DT_CENTER);
+                draw_text_gdi(surface, &fonts.badge, pal.chip_active_text, ver, dip_rect(ux0, lay.fy0 + 5.0, lay.w_dip - 190.0, lay.fy0 + 25.0, scale), DT_CENTER);
                 ux0 - 10.0
             } else {
                 lay.w_dip - 186.0
@@ -189,16 +188,16 @@ pub(super) fn paint_gdi_pass(
         } else {
             pal.text_secondary
         };
-        draw_text_gdi(dc, fonts.footer, footer_col, &left_text, dip_rect(28.0, lay.fy0, left_right, lay.h_dip, scale), DT_LEFT);
+        draw_text_gdi(surface, &fonts.footer, footer_col, &left_text, dip_rect(28.0, lay.fy0, left_right, lay.h_dip, scale), DT_LEFT);
 
         let stats = current_process_stats();
         let mem_text = match state.lang {
             Lang::Zh => format!("{} 项 · 内存 {:.1} MB", state.items.len(), stats.working_set_mb()),
             Lang::En => format!("{} hits · RAM {:.1} MB", state.items.len(), stats.working_set_mb()),
         };
-        draw_text_gdi(dc, fonts.footer, pal.text_muted, &mem_text, dip_rect(lay.w_dip - 186.0, lay.fy0, lay.w_dip - 18.0, lay.h_dip, scale), DT_RIGHT);
+        draw_text_gdi(surface, &fonts.footer, pal.text_muted, &mem_text, dip_rect(lay.w_dip - 186.0, lay.fy0, lay.w_dip - 18.0, lay.h_dip, scale), DT_RIGHT);
 
-        let _ = BitBlt(screen_hdc, 0, 0, width, height, Some(dc), 0, 0, SRCCOPY);
+        let _ = BitBlt(screen_hdc, 0, 0, width, height, Some(surface.mem_dc), 0, 0, SRCCOPY);
     }
 }
 

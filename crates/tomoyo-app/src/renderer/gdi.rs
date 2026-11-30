@@ -1,5 +1,9 @@
 //! RAII GDI DIB surface, ClearType FontPack & text drawing helpers (strict zero-handle-leak Drop).
 
+use super::dwrite::{
+    create_dwrite_font, draw_multiline_dwrite, draw_text_dwrite, draw_text_highlighted_dwrite,
+    DWriteFont,
+};
 use super::theme::Rgb;
 use std::borrow::Cow;
 use std::ffi::c_void;
@@ -104,16 +108,29 @@ impl FontKey {
     }
 }
 
+pub struct TextFont {
+    pub(crate) dwrite: Option<DWriteFont>,
+    pub(crate) gdi: HFONT,
+}
+
+impl Drop for TextFont {
+    fn drop(&mut self) {
+        if !self.gdi.is_invalid() {
+            unsafe { let _ = DeleteObject(self.gdi.into()); }
+        }
+    }
+}
+
 pub struct FontPack {
     pub key: FontKey,
-    pub title: HFONT,
-    pub subtitle: HFONT,
-    pub chip: HFONT,
-    pub chip_active: HFONT,
-    pub badge: HFONT,
-    pub footer: HFONT,
-    pub preview_body: HFONT,
-    pub preview_mono: HFONT,
+    pub title: TextFont,
+    pub subtitle: TextFont,
+    pub chip: TextFont,
+    pub chip_active: TextFont,
+    pub badge: TextFont,
+    pub footer: TextFont,
+    pub preview_body: TextFont,
+    pub preview_mono: TextFont,
 }
 
 pub fn resolve_face_and_weight<'a>(
@@ -156,46 +173,34 @@ impl FontPack {
         let title_px = key.title_size as f32 * dpi_scale;
         let sub_px = typo.subtitle_size_dip() * dpi_scale;
         let chip_px = sub_px.clamp(11.5 * dpi_scale, 13.5 * dpi_scale);
-        let (title_face, title_w) =
-            resolve_face_and_weight(&typo.font_family, key.title_weight, regular_face, medium_face);
-        let (sub_face, sub_w) =
-            resolve_face_and_weight(&typo.font_family, key.subtitle_weight, regular_face, medium_face);
-        let (med_face, med_w) =
-            resolve_face_and_weight(&typo.font_family, 500, regular_face, medium_face);
-        let (ui_face, ui_w) =
-            resolve_face_and_weight(&typo.font_family, 400, regular_face, medium_face);
-        Self {
-            key,
-            title: make_gdi_font(title_px, title_w, &title_face),
-            subtitle: make_gdi_font(sub_px, sub_w, &sub_face),
-            chip: make_gdi_font(chip_px, sub_w.min(500), &sub_face),
-            chip_active: make_gdi_font(chip_px, med_w, &med_face),
-            badge: make_gdi_font(11.5 * dpi_scale, med_w, &med_face),
-            footer: make_gdi_font(12.0 * dpi_scale, ui_w, &ui_face),
-            preview_body: make_gdi_font(sub_px.max(12.5 * dpi_scale), ui_w, &ui_face),
-            preview_mono: make_gdi_font(12.5 * dpi_scale, FW_NORMAL.0 as i32, "Consolas"),
-        }
-    }
-}
-
-impl Drop for FontPack {
-    fn drop(&mut self) {
-        unsafe {
-            for f in [
-                self.title,
-                self.subtitle,
-                self.chip,
-                self.chip_active,
-                self.badge,
-                self.footer,
-                self.preview_body,
-                self.preview_mono,
-            ] {
-                if !f.is_invalid() {
-                    let _ = DeleteObject(f.into());
-                }
-            }
-        }
+        let dw_face = (!typo.font_family.trim().is_empty())
+            .then(|| tomoyo_core::resolve_installed_gdi_face(&typo.font_family))
+            .flatten()
+            .unwrap_or_else(|| regular_face.to_string());
+        let mk = |px: f32, dw_w: u16, face: &str, fb_w: u16| -> TextFont {
+            let dwrite = create_dwrite_font(face, px, dw_w);
+            let gdi = if dwrite.is_none() {
+                let (gf, gw) = resolve_face_and_weight(&typo.font_family, fb_w, regular_face, medium_face);
+                make_gdi_font(px, gw, &gf)
+            } else {
+                HFONT::default()
+            };
+            TextFont { dwrite, gdi }
+        };
+        let mk_mono = |px: f32| -> TextFont {
+            let dwrite = create_dwrite_font("Consolas", px, 400);
+            let gdi = if dwrite.is_none() { make_gdi_font(px, FW_NORMAL.0 as i32, "Consolas") } else { HFONT::default() };
+            TextFont { dwrite, gdi }
+        };
+        let title = mk(title_px, key.title_weight, &dw_face, key.title_weight);
+        let subtitle = mk(sub_px, key.subtitle_weight, &dw_face, key.subtitle_weight);
+        let chip = mk(chip_px, key.subtitle_weight.min(500), &dw_face, key.subtitle_weight.min(500));
+        let chip_active = mk(chip_px, 500, &dw_face, 500);
+        let badge = mk(11.5 * dpi_scale, 500, &dw_face, 500);
+        let footer = mk(12.0 * dpi_scale, 400, &dw_face, 400);
+        let preview_body = mk(sub_px.max(12.5 * dpi_scale), 400, &dw_face, 400);
+        let preview_mono = mk_mono(12.5 * dpi_scale);
+        Self { key, title, subtitle, chip, chip_active, badge, footer, preview_body, preview_mono }
     }
 }
 
@@ -222,19 +227,25 @@ fn make_gdi_font(px_height: f32, weight: i32, face: &str) -> HFONT {
 }
 
 pub unsafe fn draw_text_gdi(
-    dc: HDC,
-    font: HFONT,
+    surface: &mut DibSurface,
+    font: &TextFont,
     color: Rgb,
     text: &str,
     mut rect: RECT,
     align: DRAW_TEXT_FORMAT,
 ) {
+    if let Some(dw) = &font.dwrite {
+        let (w, h) = (surface.width, surface.height);
+        draw_text_dwrite(surface.pixels_mut(), w, h, dw, color, text, rect, align);
+        return;
+    }
     let mut wide: Vec<u16> = text.encode_utf16().collect();
     if wide.is_empty() {
         return;
     }
+    let dc = surface.mem_dc;
     unsafe {
-        let old = SelectObject(dc, font.into());
+        let old = SelectObject(dc, font.gdi.into());
         SetTextColor(dc, color.to_colorref());
         let _ = DrawTextW(
             dc,
@@ -247,17 +258,22 @@ pub unsafe fn draw_text_gdi(
 }
 
 pub unsafe fn draw_text_highlighted_gdi(
-    dc: HDC,
-    font: HFONT,
+    surface: &mut DibSurface,
+    font: &TextFont,
     base_color: Rgb,
     highlight_color: Rgb,
     text: &str,
     spans: &[(usize, usize)],
     rect: RECT,
 ) {
+    if let Some(dw) = &font.dwrite {
+        let (w, h) = (surface.width, surface.height);
+        draw_text_highlighted_dwrite(surface.pixels_mut(), w, h, dw, base_color, highlight_color, text, spans, rect);
+        return;
+    }
     if spans.is_empty() {
         unsafe {
-            draw_text_gdi(dc, font, base_color, text, rect, DT_LEFT);
+            draw_text_gdi(surface, font, base_color, text, rect, DT_LEFT);
         }
         return;
     }
@@ -281,8 +297,9 @@ pub unsafe fn draw_text_highlighted_gdi(
         return;
     }
 
+    let dc = surface.mem_dc;
     unsafe {
-        let old = SelectObject(dc, font.into());
+        let old = SelectObject(dc, font.gdi.into());
         let mut cursor_x = rect.left;
         for (idx, (seg, is_hl)) in runs.iter().enumerate() {
             if cursor_x >= rect.right {
@@ -325,13 +342,19 @@ pub unsafe fn draw_text_highlighted_gdi(
     }
 }
 
-pub unsafe fn draw_multiline_gdi(dc: HDC, font: HFONT, color: Rgb, text: &str, mut rect: RECT) {
+pub unsafe fn draw_multiline_gdi(surface: &mut DibSurface, font: &TextFont, color: Rgb, text: &str, mut rect: RECT) {
+    if let Some(dw) = &font.dwrite {
+        let (w, h) = (surface.width, surface.height);
+        draw_multiline_dwrite(surface.pixels_mut(), w, h, dw, color, text, rect);
+        return;
+    }
     let mut wide: Vec<u16> = text.encode_utf16().collect();
     if wide.is_empty() {
         return;
     }
+    let dc = surface.mem_dc;
     unsafe {
-        let old = SelectObject(dc, font.into());
+        let old = SelectObject(dc, font.gdi.into());
         SetTextColor(dc, color.to_colorref());
         let _ = DrawTextW(
             dc,

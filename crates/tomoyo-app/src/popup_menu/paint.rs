@@ -54,7 +54,6 @@ pub(super) fn paint_panel(
         canvas.fill_rect_dip(panel.w_dip - 1.0, 0.0, panel.w_dip, panel.h_dip, pal.border);
     }
 
-    let dc = surface.mem_dc;
     unsafe {
         let _ = GdiFlush();
         for (idx, (ent, met)) in panel.entries.iter().zip(panel.metrics.iter()).enumerate() {
@@ -66,16 +65,16 @@ pub(super) fn paint_panel(
                     let fg = if is_hov { pal.chip_active_text } else { pal.text_primary };
                     let chev_col = if is_hov { pal.chip_active_text } else { pal.text_muted };
                     draw_text_gdi(
-                        dc,
-                        if is_hov { fonts.chip_active } else { fonts.chip },
+                        surface,
+                        if is_hov { &fonts.chip_active } else { &fonts.chip },
                         fg,
                         label,
                         dip_rect(28.0, met.y0, panel.w_dip - 28.0, met.y1, scale),
                         DT_LEFT,
                     );
                     draw_text_gdi(
-                        dc,
-                        fonts.chip,
+                        surface,
+                        &fonts.chip,
                         chev_col,
                         "▸",
                         dip_rect(panel.w_dip - 26.0, met.y0, panel.w_dip - 10.0, met.y1, scale),
@@ -103,7 +102,7 @@ pub(super) fn paint_panel(
                         } else {
                             pal.accent
                         };
-                        draw_text_gdi(dc, fonts.chip_active, mark_col, "✓", dip_rect(8.0, met.y0, 26.0, met.y1, scale), DT_CENTER);
+                        draw_text_gdi(surface, &fonts.chip_active, mark_col, "✓", dip_rect(8.0, met.y0, 26.0, met.y1, scale), DT_CENTER);
                     }
                     if let Some(sc) = shortcut {
                         let sc_col = if *disabled {
@@ -116,12 +115,12 @@ pub(super) fn paint_panel(
                             pal.text_muted
                         };
                         let sc_w = (sc.chars().count() as f32 * 7.2 + 8.0).clamp(32.0, 96.0);
-                        draw_text_gdi(dc, fonts.footer, sc_col, sc, dip_rect(right_x - sc_w, met.y0, right_x, met.y1, scale), DT_RIGHT);
+                        draw_text_gdi(surface, &fonts.footer, sc_col, sc, dip_rect(right_x - sc_w, met.y0, right_x, met.y1, scale), DT_RIGHT);
                         right_x -= sc_w + 8.0;
                     }
                     draw_text_gdi(
-                        dc,
-                        if is_item_hov { fonts.chip_active } else { fonts.chip },
+                        surface,
+                        if is_item_hov { &fonts.chip_active } else { &fonts.chip },
                         fg,
                         label,
                         dip_rect(28.0, met.y0, right_x, met.y1, scale),
@@ -130,6 +129,6 @@ pub(super) fn paint_panel(
                 }
             }
         }
-        let _ = BitBlt(screen_hdc, 0, 0, width, height, Some(dc), 0, 0, SRCCOPY);
+        let _ = BitBlt(screen_hdc, 0, 0, width, height, Some(surface.mem_dc), 0, 0, SRCCOPY);
     }
 }

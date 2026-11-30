@@ -4,7 +4,7 @@ use super::canvas::Canvas;
 use super::cb_filter_rail::{is_clipboard_mode_query, is_clipboard_tab_active, is_clipboard_tabs};
 use super::filter_bar::FilterCounts;
 #[cfg(windows)]
-use super::gdi::{dip_rect, draw_text_gdi, FontPack};
+use super::gdi::{dip_rect, draw_text_gdi, DibSurface, FontPack};
 use super::theme::Rgb;
 #[cfg(windows)]
 use super::theme::ThemePalette;
@@ -13,7 +13,7 @@ use super::{FrameLayout, RenderState};
 use tomoyo_core::Lang;
 use tomoyo_protocol::{SearchFilter, VisibleFilterTab};
 #[cfg(windows)]
-use windows::Win32::Graphics::Gdi::{HDC, DT_CENTER, DT_LEFT, DT_RIGHT};
+use windows::Win32::Graphics::Gdi::{DT_CENTER, DT_LEFT, DT_RIGHT};
 
 pub const SIDEBAR_WIDTH_DIP: f32 = 118.0;
 pub(crate) const TAB_ROW_H: f32 = 30.0;
@@ -216,7 +216,7 @@ pub(super) fn paint_sidebar_sdf(canvas: &mut Canvas<'_>, lay: &FrameLayout, stat
 #[cfg(windows)]
 #[allow(clippy::too_many_arguments)]
 unsafe fn paint_tab_gdi_row(
-    dc: HDC, fonts: &FontPack, pal: ThemePalette, item: &SidebarItemRect, y0: f32, y1: f32,
+    surface: &mut DibSurface, fonts: &FontPack, pal: ThemePalette, item: &SidebarItemRect, y0: f32, y1: f32,
     is_active: bool, is_hover: bool, is_recessed: bool, x_left: f32, counts: Option<&FilterCounts>, scale: f32,
 ) {
     let n = count_for_filter(counts, item.filter);
@@ -225,32 +225,32 @@ unsafe fn paint_tab_gdi_row(
         let cnt = n.to_string();
         let col = if is_active && !is_recessed { pal.accent } else { muted };
         unsafe {
-            draw_text_gdi(dc, fonts.footer, col, &cnt, dip_rect(SIDEBAR_WIDTH_DIP - 36.0, y0, SIDEBAR_WIDTH_DIP - 13.0, y1, scale), DT_RIGHT);
+            draw_text_gdi(surface, &fonts.footer, col, &cnt, dip_rect(SIDEBAR_WIDTH_DIP - 36.0, y0, SIDEBAR_WIDTH_DIP - 13.0, y1, scale), DT_RIGHT);
         }
         SIDEBAR_WIDTH_DIP - 38.0
     } else if item.is_custom {
         let col = if is_active && !is_recessed { pal.accent } else { muted };
         unsafe {
-            draw_text_gdi(dc, fonts.footer, col, "#", dip_rect(SIDEBAR_WIDTH_DIP - 24.0, y0, SIDEBAR_WIDTH_DIP - 12.0, y1, scale), DT_RIGHT);
+            draw_text_gdi(surface, &fonts.footer, col, "#", dip_rect(SIDEBAR_WIDTH_DIP - 24.0, y0, SIDEBAR_WIDTH_DIP - 12.0, y1, scale), DT_RIGHT);
         }
         SIDEBAR_WIDTH_DIP - 24.0
     } else {
         SIDEBAR_WIDTH_DIP - 13.0
     };
     let (fnt, col) = if is_recessed {
-        (fonts.chip, muted)
+        (&fonts.chip, muted)
     } else if is_active {
-        (fonts.chip_active, pal.chip_active_text)
+        (&fonts.chip_active, pal.chip_active_text)
     } else if is_hover {
-        (fonts.chip, pal.chip_hover_text)
+        (&fonts.chip, pal.chip_hover_text)
     } else {
-        (fonts.chip, pal.chip_text)
+        (&fonts.chip, pal.chip_text)
     };
-    unsafe { draw_text_gdi(dc, fnt, col, &item.label, dip_rect(x_left, y0, label_right, y1, scale), DT_LEFT); }
+    unsafe { draw_text_gdi(surface, fnt, col, &item.label, dip_rect(x_left, y0, label_right, y1, scale), DT_LEFT); }
 }
 
 #[cfg(windows)]
-pub(super) fn paint_sidebar_gdi(dc: HDC, fonts: &FontPack, lay: &FrameLayout, state: &RenderState<'_>, scale: f32) {
+pub(super) fn paint_sidebar_gdi(surface: &mut DibSurface, fonts: &FontPack, lay: &FrameLayout, state: &RenderState<'_>, scale: f32) {
     let pal = state.theme;
     let cb_mode = is_clipboard_tabs(state.filter_tabs);
     let sl = compute_sidebar_layout(lay.header_h, lay.fy0, state.filter_tabs, state.sidebar_scroll);
@@ -266,20 +266,20 @@ pub(super) fn paint_sidebar_gdi(dc: HDC, fonts: &FontPack, lay: &FrameLayout, st
             };
             let is_hov = drag.is_none() && state.hovered_filter == Some(item.filter);
             let x_left = if !cb_mode && is_hov && item.filter != SearchFilter::All { 19.0 } else { 16.0 };
-            paint_tab_gdi_row(dc, fonts, pal, item, item.y0, item.y1, is_act, is_hov, is_rec, x_left, state.filter_counts, scale);
+            paint_tab_gdi_row(surface, fonts, pal, item, item.y0, item.y1, is_act, is_hov, is_rec, x_left, state.filter_counts, scale);
         }
         if !cb_mode && let Some(d) = drag
             && let Some(item) = sl.items.iter().find(|it| it.filter == d.dragged)
         {
             let gy0 = d.ghost_y0.clamp(sl.list_top, (sl.list_bot - TAB_ROW_H).max(sl.list_top));
-            paint_tab_gdi_row(dc, fonts, pal, item, gy0, gy0 + TAB_ROW_H, true, false, false, 20.0, state.filter_counts, scale);
+            paint_tab_gdi_row(surface, fonts, pal, item, gy0, gy0 + TAB_ROW_H, true, false, false, 20.0, state.filter_counts, scale);
         }
         if !cb_mode {
             let (ax0, ay0, ax1, ay1) = sl.add_btn;
             let add_lbl = match state.lang { Lang::Zh => "+ 添加标签", Lang::En => "+ Add Tag" };
             let add_col = if state.hovered_add_tag && drag.is_none() { pal.accent } else { pal.text_primary };
-            let add_fnt = if state.hovered_add_tag && drag.is_none() { fonts.chip_active } else { fonts.chip };
-            draw_text_gdi(dc, add_fnt, add_col, add_lbl, dip_rect(ax0, ay0, ax1, ay1, scale), DT_CENTER);
+            let add_fnt = if state.hovered_add_tag && drag.is_none() { &fonts.chip_active } else { &fonts.chip };
+            draw_text_gdi(surface, add_fnt, add_col, add_lbl, dip_rect(ax0, ay0, ax1, ay1, scale), DT_CENTER);
         }
     }
 }

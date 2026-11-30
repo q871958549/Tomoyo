@@ -9,6 +9,7 @@
 //! 4. Premultiplied Lanczos-2 / box-area downsampling to the exact physical pixel grid so icons
 //!    blit 1:1 on our 32-bit BGRA surface with zero jaggies, zero dark halos, and zero `HICON` leaks.
 
+use crate::renderer::color_lut::{linear_to_srgb, srgb_to_linear};
 use std::ffi::c_void;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::SIZE;
@@ -21,7 +22,7 @@ use windows::Win32::UI::Controls::IImageList;
 use windows::Win32::UI::Shell::{
     IShellItemImageFactory, SHCreateItemFromParsingName, SHGetFileInfoW, SHGetImageList,
     SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES,
-    SHIL_EXTRALARGE, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+    SHIL_EXTRALARGE, SHIL_JUMBO, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 
@@ -61,11 +62,15 @@ fn has_per_file_icon(path: &str) -> bool {
 /// Extracts a razor-sharp straight-alpha RGBA icon resampled to exact `target_px x target_px`.
 pub fn extract_shell_icon_rgba(path: &str, target_px: u32) -> Option<DecodedRgba> {
     let dst = target_px.clamp(16, 128);
-    let req = (dst * 2).clamp(64, 128) as i32;
+    let req = (dst * 2).clamp(96, 256) as i32;
     let raw = if path.starts_with("shell:") {
         extract_via_image_factory(path, req)?
+    } else if has_per_file_icon(path) || std::path::Path::new(path).is_dir() {
+        extract_via_image_factory(path, req)
+            .or_else(|| extract_via_shell_image_list(path, false, true))
+            .or_else(|| extract_via_shgetfileinfo(path))?
     } else {
-        extract_via_shell_image_list(path, !has_per_file_icon(path))
+        extract_via_shell_image_list(path, true, true)
             .or_else(|| extract_via_shgetfileinfo(path))?
     };
 
@@ -104,10 +109,8 @@ fn extract_via_image_factory(path: &str, req_px: i32) -> Option<DecodedRgba> {
     }
 }
 
-fn extract_via_shell_image_list(path: &str, use_attr_fastpath: bool) -> Option<DecodedRgba> {
-    if path.starts_with("shell:") {
-        return None;
-    }
+fn extract_via_shell_image_list(path: &str, use_attr_fastpath: bool, prefer_jumbo: bool) -> Option<DecodedRgba> {
+    if path.starts_with("shell:") { return None; }
     let p = std::path::Path::new(path);
     let attr_fast = use_attr_fastpath && p.extension().is_some() && !p.is_dir();
     let (attrs, flags) = if attr_fast {
@@ -118,14 +121,19 @@ fn extract_via_shell_image_list(path: &str, use_attr_fastpath: bool) -> Option<D
     let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
     unsafe {
         let mut shfi = SHFILEINFOW::default();
-        let res = SHGetFileInfoW(PCWSTR(wide.as_ptr()), attrs, Some(&mut shfi), std::mem::size_of::<SHFILEINFOW>() as u32, flags);
-        if res == 0 {
+        if SHGetFileInfoW(PCWSTR(wide.as_ptr()), attrs, Some(&mut shfi), std::mem::size_of::<SHFILEINFOW>() as u32, flags) == 0 {
             return None;
         }
-        let img_list: IImageList = SHGetImageList(SHIL_EXTRALARGE as i32).ok()?;
-        let hicon = img_list.GetIcon(shfi.iIcon, 0).ok()?;
-        let _guard = OwnedHIcon(hicon);
-        hicon_to_rgba(hicon)
+        let lists = if prefer_jumbo { [SHIL_JUMBO as i32, SHIL_EXTRALARGE as i32] } else { [SHIL_EXTRALARGE as i32, SHIL_EXTRALARGE as i32] };
+        for list_id in lists {
+            if let Ok(img_list) = SHGetImageList::<IImageList>(list_id)
+                && let Ok(hicon) = img_list.GetIcon(shfi.iIcon, 0)
+            {
+                let _guard = OwnedHIcon(hicon);
+                if let Some(res) = hicon_to_rgba(hicon) { return Some(res); }
+            }
+        }
+        None
     }
 }
 
@@ -165,17 +173,14 @@ unsafe fn hicon_to_rgba(hicon: HICON) -> Option<DecodedRgba> {
     let (has_alpha, _) = scan_alpha_and_rgb(&bgra);
     if !has_alpha && !info.hbmMask.is_invalid() {
         if let Some((mw, mh, mask)) = unsafe { read_bitmap_bgra(info.hbmMask) }
-            && mw == w
-            && mh >= h
+            && mw == w && mh >= h
         {
             for i in 0..(w as usize * h as usize) {
-                let m = mask[i * 4]; // 0 = opaque pixel, 255 = transparent background
-                bgra[i * 4 + 3] = if m == 0 { 255 } else { 0 };
+                bgra[i * 4 + 3] = if mask[i * 4] == 0 { 255 } else { 0 };
             }
+            soften_binary_silhouette_edges(&mut bgra, w as usize, h as usize);
         } else {
-            for px in bgra.chunks_exact_mut(4) {
-                px[3] = 255;
-            }
+            for px in bgra.chunks_exact_mut(4) { px[3] = 255; }
         }
     }
     Some((w, h, bgra_to_straight_rgba(&bgra)))
@@ -318,44 +323,49 @@ fn unpad_corner_anchored(w: u32, h: u32, rgba: Vec<u8>) -> DecodedRgba {
     (w, h, rgba)
 }
 
-/// High-quality premultiplied-alpha Lanczos-2 / box-area resampler (zero dark edge halos, zero jaggies).
+/// Gently anti-aliases 1-bit `hbmMask` silhouettes to eliminate stair-step edges on legacy icons.
+fn soften_binary_silhouette_edges(bgra: &mut [u8], w: usize, h: usize) {
+    if w < 3 || h < 3 { return; }
+    let alpha_orig: Vec<u8> = bgra.chunks_exact(4).map(|p| p[3]).collect();
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let idx = y * w + x;
+            if alpha_orig[idx] != 255 { continue; }
+            let empty_n = [alpha_orig[idx - 1], alpha_orig[idx + 1], alpha_orig[idx - w], alpha_orig[idx + w]]
+                .into_iter().filter(|&a| a == 0).count();
+            if empty_n == 1 { bgra[idx * 4 + 3] = 216; } else if empty_n >= 2 { bgra[idx * 4 + 3] = 168; }
+        }
+    }
+}
+
+/// High-quality linear-light premultiplied Mitchell-Netravali resampler (zero dark halos, zero ringing).
 pub fn resample_rgba_premul(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> DecodedRgba {
     let (swf, shf, dwf, dhf) = (sw as f32, sh as f32, dw as f32, dh as f32);
-    let scale_x = swf / dwf;
-    let scale_y = shf / dhf;
-    let radius_x = (2.0 * scale_x.max(1.0)).ceil();
-    let radius_y = (2.0 * scale_y.max(1.0)).ceil();
-    let inv_sx = 1.0 / scale_x.max(1.0);
-    let inv_sy = 1.0 / scale_y.max(1.0);
+    let (scale_x, scale_y) = (swf / dwf, shf / dhf);
+    let (radius_x, radius_y) = ((2.0 * scale_x.max(1.0)).ceil(), (2.0 * scale_y.max(1.0)).ceil());
+    let (inv_sx, inv_sy) = (1.0 / scale_x.max(1.0), 1.0 / scale_y.max(1.0));
 
     let mut out = vec![0u8; (dw as usize) * (dh as usize) * 4];
     for dy in 0..dh {
         let cy = (dy as f32 + 0.5) * scale_y - 0.5;
-        let y0 = (cy - radius_y).floor().max(0.0) as i32;
-        let y1 = (cy + radius_y).ceil().min(shf - 1.0) as i32;
+        let (y0, y1) = ((cy - radius_y).floor().max(0.0) as i32, (cy + radius_y).ceil().min(shf - 1.0) as i32);
         for dx in 0..dw {
             let cx = (dx as f32 + 0.5) * scale_x - 0.5;
-            let x0 = (cx - radius_x).floor().max(0.0) as i32;
-            let x1 = (cx + radius_x).ceil().min(swf - 1.0) as i32;
+            let (x0, x1) = ((cx - radius_x).floor().max(0.0) as i32, (cx + radius_x).ceil().min(swf - 1.0) as i32);
             let (mut pr, mut pg, mut pb, mut pa, mut wsum) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
             for sy in y0..=y1 {
-                let wy = lanczos2((sy as f32 - cy) * inv_sy);
-                if wy == 0.0 {
-                    continue;
-                }
+                let wy = mitchell_netravali((sy as f32 - cy) * inv_sy);
+                if wy == 0.0 { continue; }
                 let row = (sy as usize) * (sw as usize) * 4;
                 for sx in x0..=x1 {
-                    let wx = lanczos2((sx as f32 - cx) * inv_sx);
-                    let w = wx * wy;
-                    if w == 0.0 {
-                        continue;
-                    }
+                    let w = mitchell_netravali((sx as f32 - cx) * inv_sx) * wy;
+                    if w == 0.0 { continue; }
                     let idx = row + (sx as usize) * 4;
-                    let a = src[idx + 3] as f32 / 255.0;
-                    pr += src[idx] as f32 * a * w;
-                    pg += src[idx + 1] as f32 * a * w;
-                    pb += src[idx + 2] as f32 * a * w;
-                    pa += a * w;
+                    let aw = (src[idx + 3] as f32 / 255.0) * w;
+                    pr += srgb_to_linear(src[idx]) * aw;
+                    pg += srgb_to_linear(src[idx + 1]) * aw;
+                    pb += srgb_to_linear(src[idx + 2]) * aw;
+                    pa += aw;
                     wsum += w;
                 }
             }
@@ -364,9 +374,9 @@ pub fn resample_rgba_premul(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> D
                 let a_out = (pa / wsum).clamp(0.0, 1.0);
                 if a_out > 1e-4 {
                     let inv_a = 1.0 / (a_out * wsum);
-                    out[di] = (pr * inv_a).round().clamp(0.0, 255.0) as u8;
-                    out[di + 1] = (pg * inv_a).round().clamp(0.0, 255.0) as u8;
-                    out[di + 2] = (pb * inv_a).round().clamp(0.0, 255.0) as u8;
+                    out[di] = linear_to_srgb(pr * inv_a);
+                    out[di + 1] = linear_to_srgb(pg * inv_a);
+                    out[di + 2] = linear_to_srgb(pb * inv_a);
                     out[di + 3] = (a_out * 255.0).round().clamp(0.0, 255.0) as u8;
                 }
             }
@@ -376,17 +386,15 @@ pub fn resample_rgba_premul(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> D
 }
 
 #[inline]
-fn lanczos2(x: f32) -> f32 {
+fn mitchell_netravali(x: f32) -> f32 {
     let ax = x.abs();
-    if ax < 1e-6 {
-        return 1.0;
+    if ax < 1.0 {
+        (7.0 * ax * ax * ax - 12.0 * ax * ax + 16.0 / 3.0) / 6.0
+    } else if ax < 2.0 {
+        ((-7.0 / 3.0) * ax * ax * ax + 12.0 * ax * ax - 20.0 * ax + 32.0 / 3.0) / 6.0
+    } else {
+        0.0
     }
-    if ax >= 2.0 {
-        return 0.0;
-    }
-    let pi_x = std::f32::consts::PI * ax;
-    let pi_x2 = pi_x * 0.5;
-    (pi_x.sin() / pi_x) * (pi_x2.sin() / pi_x2)
 }
 
 #[cfg(test)]

@@ -305,7 +305,6 @@ impl DlgGfx {
             canvas.fill_rect_dip(w_dip - 1.0, 0.0, w_dip, h_dip, pal.border);
         }
 
-        let dc = surf.mem_dc;
         unsafe {
             let _ = GdiFlush();
             let title = match (p.is_edit, zh) {
@@ -319,10 +318,10 @@ impl DlgGfx {
             } else {
                 "Instant sidebar filter & @tag syntax"
             };
-            draw_text_gdi(dc, fonts.title, pal.text_primary, title, dip_rect(22.0, 10.0, 374.0, 31.0, scale), DT_LEFT);
-            draw_text_gdi(dc, fonts.footer, pal.text_muted, sub, dip_rect(22.0, 31.0, 374.0, 49.0, scale), DT_LEFT);
+            draw_text_gdi(surf, &fonts.title, pal.text_primary, title, dip_rect(22.0, 10.0, 374.0, 31.0, scale), DT_LEFT);
+            draw_text_gdi(surf, &fonts.footer, pal.text_muted, sub, dip_rect(22.0, 31.0, 374.0, 49.0, scale), DT_LEFT);
             let close_col = if p.hovered == Some(DlgHit::Close) { pal.text_primary } else { pal.text_muted };
-            draw_text_gdi(dc, fonts.chip, close_col, "×", dip_rect(CLOSE_BTN.0, CLOSE_BTN.1, CLOSE_BTN.2, CLOSE_BTN.3, scale), DT_CENTER);
+            draw_text_gdi(surf, &fonts.chip, close_col, "×", dip_rect(CLOSE_BTN.0, CLOSE_BTN.1, CLOSE_BTN.2, CLOSE_BTN.3, scale), DT_CENTER);
 
             let labels = if zh {
                 ["标签名称", "文件扩展名", "高级筛选条件"]
@@ -331,17 +330,17 @@ impl DlgGfx {
             };
             for (i, lbl) in labels.iter().enumerate() {
                 let y0 = FIELD_RECTS[i].1 - 20.0;
-                draw_text_gdi(dc, fonts.chip_active, pal.text_secondary, lbl, dip_rect(22.0, y0, 260.0, FIELD_RECTS[i].1 - 3.0, scale), DT_LEFT);
+                draw_text_gdi(surf, &fonts.chip_active, pal.text_secondary, lbl, dip_rect(22.0, y0, 260.0, FIELD_RECTS[i].1 - 3.0, scale), DT_LEFT);
             }
             let f2_hint = if zh { "可选 · 点下方一键添加" } else { "Optional · Click chips" };
-            draw_text_gdi(dc, fonts.footer, pal.text_muted, f2_hint, dip_rect(240.0, FIELD_RECTS[2].1 - 20.0, 408.0, FIELD_RECTS[2].1 - 3.0, scale), DT_RIGHT);
+            draw_text_gdi(surf, &fonts.footer, pal.text_muted, f2_hint, dip_rect(240.0, FIELD_RECTS[2].1 - 20.0, 408.0, FIELD_RECTS[2].1 - 3.0, scale), DT_RIGHT);
 
             let tpl_lbl = if zh { "快捷预设" } else { "Presets" };
-            draw_text_gdi(dc, fonts.footer, pal.text_muted, tpl_lbl, dip_rect(22.0, 194.0, 78.0, 216.0, scale), DT_LEFT);
+            draw_text_gdi(surf, &fonts.footer, pal.text_muted, tpl_lbl, dip_rect(22.0, 194.0, 78.0, 216.0, scale), DT_LEFT);
             for (i, (cz, ce, _)) in PRESETS.iter().enumerate() {
                 let r = preset_rect(i);
                 let col = if p.hovered == Some(DlgHit::Preset(i)) { pal.chip_hover_text } else { pal.chip_text };
-                draw_text_gdi(dc, fonts.footer, col, if zh { cz } else { ce }, dip_rect(r.0, r.1, r.2, r.3, scale), DT_CENTER);
+                draw_text_gdi(surf, &fonts.footer, col, if zh { cz } else { ce }, dip_rect(r.0, r.1, r.2, r.3, scale), DT_CENTER);
             }
 
             for (i, (cz, ce, tok)) in COND_CHIPS.iter().enumerate() {
@@ -349,21 +348,21 @@ impl DlgGfx {
                 let active = expr_has_token(p.live_expr, tok);
                 let hov = p.hovered == Some(DlgHit::CondChip(i));
                 let col = if active { pal.chip_active_text } else if hov { pal.chip_hover_text } else { pal.chip_text };
-                draw_text_gdi(dc, fonts.footer, col, if zh { cz } else { ce }, dip_rect(r.0, r.1, r.2, r.3, scale), DT_CENTER);
+                draw_text_gdi(surf, &fonts.footer, col, if zh { cz } else { ce }, dip_rect(r.0, r.1, r.2, r.3, scale), DT_CENTER);
             }
 
             let (msg_text, msg_col) = if let Some(err) = p.error { (err, err_col) } else { (p.preview, pal.text_secondary) };
-            draw_text_gdi(dc, fonts.footer, msg_col, msg_text, dip_rect(46.0, 326.0, 400.0, 354.0, scale), DT_LEFT);
+            draw_text_gdi(surf, &fonts.footer, msg_col, msg_text, dip_rect(46.0, 326.0, 400.0, 354.0, scale), DT_LEFT);
 
             let tip = if zh { "Enter 保存 · Esc 取消" } else { "Enter Save · Esc Cancel" };
-            draw_text_gdi(dc, fonts.footer, pal.text_muted, tip, dip_rect(22.0, 382.0, 216.0, 412.0, scale), DT_LEFT);
+            draw_text_gdi(surf, &fonts.footer, pal.text_muted, tip, dip_rect(22.0, 382.0, 216.0, 412.0, scale), DT_LEFT);
 
             let cancel_txt = if zh { "取消" } else { "Cancel" };
             let save_txt = if zh { "保存并应用" } else { "Save Tag" };
-            draw_text_gdi(dc, fonts.chip, pal.text_secondary, cancel_txt, dip_rect(CANCEL_BTN.0, CANCEL_BTN.1, CANCEL_BTN.2, CANCEL_BTN.3, scale), DT_CENTER);
-            draw_text_gdi(dc, fonts.chip_active, Rgb(0xFF, 0xFF, 0xFF), save_txt, dip_rect(SAVE_BTN.0, SAVE_BTN.1, SAVE_BTN.2, SAVE_BTN.3, scale), DT_CENTER);
+            draw_text_gdi(surf, &fonts.chip, pal.text_secondary, cancel_txt, dip_rect(CANCEL_BTN.0, CANCEL_BTN.1, CANCEL_BTN.2, CANCEL_BTN.3, scale), DT_CENTER);
+            draw_text_gdi(surf, &fonts.chip_active, Rgb(0xFF, 0xFF, 0xFF), save_txt, dip_rect(SAVE_BTN.0, SAVE_BTN.1, SAVE_BTN.2, SAVE_BTN.3, scale), DT_CENTER);
 
-            let _ = BitBlt(screen_dc, 0, 0, w, h, Some(dc), 0, 0, SRCCOPY);
+            let _ = BitBlt(screen_dc, 0, 0, w, h, Some(surf.mem_dc), 0, 0, SRCCOPY);
         }
     }
 }

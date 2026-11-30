@@ -73,20 +73,19 @@ pub fn paint_super_panel(
         canvas.fill_rect_dip(layout.w_dip - 1.0, 0.0, layout.w_dip, layout.h_dip, pal.border);
     }
 
-    let dc = surf.mem_dc;
     unsafe {
         let _ = GdiFlush();
 
         if let Some(cy) = layout.caption_y {
             let cap = format_caption(ctx, lang);
             draw_text_gdi(
-                dc, fonts.footer, pal.text_muted, &cap,
+                surf, &fonts.footer, pal.text_muted, &cap,
                 dip_rect(PAD_X + 6.0, cy + 1.0, layout.w_dip - PAD_X - 6.0, cy + 20.0, scale), DT_LEFT,
             );
         }
 
         if let Some(area) = layout.trans_area {
-            paint_trans_block(dc, fonts, pal, lang, scale, trans, layout, area, hovered);
+            paint_trans_block(surf, fonts, pal, lang, scale, trans, layout, area, hovered);
         }
 
         for (idx, (act, rc)) in actions.iter().zip(layout.row_rects.iter()).enumerate() {
@@ -94,22 +93,22 @@ pub fn paint_super_panel(
             let fg = if is_hov { pal.chip_active_text } else { pal.text_primary };
             let glyph_col = if is_hov { pal.accent } else { pal.text_muted };
             draw_text_gdi(
-                dc, fonts.footer, glyph_col, &act.glyph,
+                surf, &fonts.footer, glyph_col, &act.glyph,
                 dip_rect(rc.x0 + 4.0, rc.y0, rc.x0 + 24.0, rc.y1, scale), DT_CENTER,
             );
             draw_text_gdi(
-                dc, if is_hov { fonts.chip_active } else { fonts.chip }, fg, &act.label,
+                surf, if is_hov { &fonts.chip_active } else { &fonts.chip }, fg, &act.label,
                 dip_rect(rc.x0 + 26.0, rc.y0, rc.x1 - 8.0, rc.y1, scale), DT_LEFT,
             );
         }
 
-        let _ = BitBlt(screen_hdc, 0, 0, width, height, Some(dc), 0, 0, SRCCOPY);
+        let _ = BitBlt(screen_hdc, 0, 0, width, height, Some(surf.mem_dc), 0, 0, SRCCOPY);
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 unsafe fn paint_trans_block(
-    dc: HDC,
+    surf: &mut DibSurface,
     fonts: &FontPack,
     pal: ThemePalette,
     lang: Lang,
@@ -123,17 +122,17 @@ unsafe fn paint_trans_block(
         match trans {
             InlineTransState::Loading => {
                 draw_text_gdi(
-                    dc, fonts.footer, pal.accent, lang.pick("翻译中…", "Translating…"),
+                    surf, &fonts.footer, pal.accent, lang.pick("翻译中…", "Translating…"),
                     dip_rect(area.x0 + 6.0, area.y0 + 10.0, area.x1 - 6.0, area.y1 - 6.0, scale), DT_LEFT,
                 );
             }
             InlineTransState::Error { message } => {
                 draw_text_gdi(
-                    dc, fonts.footer, pal.text_muted, lang.pick("翻译暂不可用", "Translation unavailable"),
+                    surf, &fonts.footer, pal.text_muted, lang.pick("翻译暂不可用", "Translation unavailable"),
                     dip_rect(area.x0 + 6.0, area.y0 + 2.0, area.x1 - 64.0, area.y0 + 19.0, scale), DT_LEFT,
                 );
                 draw_text_gdi(
-                    dc, fonts.footer, pal.text_secondary, message,
+                    surf, &fonts.footer, pal.text_secondary, message,
                     dip_rect(area.x0 + 6.0, area.y0 + 20.0, area.x1 - 6.0, area.y1 - 2.0, scale), DT_LEFT,
                 );
             }
@@ -144,11 +143,11 @@ unsafe fn paint_trans_block(
                 };
                 let meta_r = layout.copy_btn.map(|b| b.x0 - 4.0).unwrap_or(area.x1 - 6.0);
                 draw_text_gdi(
-                    dc, fonts.footer, pal.text_muted, &meta,
+                    surf, &fonts.footer, pal.text_muted, &meta,
                     dip_rect(area.x0 + 6.0, area.y0 + 1.0, meta_r, area.y0 + 19.0, scale), DT_LEFT,
                 );
                 draw_multiline_gdi(
-                    dc, fonts.chip, pal.text_primary, translated,
+                    surf, &fonts.chip, pal.text_primary, translated,
                     dip_rect(area.x0 + 6.0, area.y0 + 21.0, area.x1 - 6.0, area.y1 - 3.0, scale),
                 );
             }
@@ -157,11 +156,11 @@ unsafe fn paint_trans_block(
 
         if let Some(rc) = layout.copy_btn {
             let fg = if hovered == Some(SuperHit::CopyTranslation) { pal.accent } else { pal.text_muted };
-            draw_text_gdi(dc, fonts.footer, fg, lang.pick("复制", "Copy"), dip_rect(rc.x0, rc.y0, rc.x1, rc.y1, scale), DT_CENTER);
+            draw_text_gdi(surf, &fonts.footer, fg, lang.pick("复制", "Copy"), dip_rect(rc.x0, rc.y0, rc.x1, rc.y1, scale), DT_CENTER);
         }
         if let Some(rc) = layout.open_tr_btn {
             let fg = if hovered == Some(SuperHit::OpenTranslator) { pal.accent } else { pal.text_muted };
-            draw_text_gdi(dc, fonts.footer, fg, lang.pick("对照 ↗", "More ↗"), dip_rect(rc.x0, rc.y0, rc.x1, rc.y1, scale), DT_CENTER);
+            draw_text_gdi(surf, &fonts.footer, fg, lang.pick("对照 ↗", "More ↗"), dip_rect(rc.x0, rc.y0, rc.x1, rc.y1, scale), DT_CENTER);
         }
     }
 }

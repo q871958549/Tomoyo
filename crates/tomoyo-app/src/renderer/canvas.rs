@@ -1,5 +1,6 @@
 //! Zero-dependency pure-Rust SDF anti-aliased 32-bit BGRA software rasterizer & RGBA thumbnail blitter.
 
+use super::color_lut::{blend_bgra_linear, linear_to_srgb, srgb_to_linear};
 use super::theme::Rgb;
 
 pub struct Canvas<'a> {
@@ -197,23 +198,68 @@ impl<'a> Canvas<'a> {
             return;
         }
 
-        // Premultiplied bilinear fallback when displaying scaled thumbnails
         let (swf, shf, pwf, phf) = (src_w as f32, src_h as f32, pw as f32, ph as f32);
+        let (sx_step, sy_step) = (swf / pwf, shf / phf);
+        if sx_step > 1.05 || sy_step > 1.05 {
+            // Linear-light premultiplied box-area downsampling eliminates thumbnail shimmer & halos.
+            for y in y_start..y_end {
+                let fy0 = (y - py0) as f32 * sy_step;
+                let fy1 = ((y - py0 + 1) as f32 * sy_step).min(shf);
+                let iy0 = fy0.floor().max(0.0) as usize;
+                let iy1 = (fy1.ceil().min(shf) as usize).max(iy0 + 1);
+                let row = (y * self.w) as usize * 4;
+                for x in x_start..x_end {
+                    let fx0 = (x - px0) as f32 * sx_step;
+                    let fx1 = ((x - px0 + 1) as f32 * sx_step).min(swf);
+                    let ix0 = fx0.floor().max(0.0) as usize;
+                    let ix1 = (fx1.ceil().min(swf) as usize).max(ix0 + 1);
+                    let (mut lr, mut lg, mut lb, mut pa, mut wsum) = (0.0f32, 0.0, 0.0, 0.0, 0.0);
+                    for sy in iy0..iy1 {
+                        let wy = ((sy as f32 + 1.0).min(fy1) - (sy as f32).max(fy0)).max(0.0);
+                        let srow = sy * src_w as usize;
+                        for sx in ix0..ix1 {
+                            let wx = ((sx as f32 + 1.0).min(fx1) - (sx as f32).max(fx0)).max(0.0);
+                            let w = wx * wy;
+                            let i = (srow + sx) * 4;
+                            let aw = (rgba[i + 3] as f32 / 255.0) * w;
+                            lr += srgb_to_linear(rgba[i]) * aw;
+                            lg += srgb_to_linear(rgba[i + 1]) * aw;
+                            lb += srgb_to_linear(rgba[i + 2]) * aw;
+                            pa += aw;
+                            wsum += w;
+                        }
+                    }
+                    if wsum > 1e-6 {
+                        let a = (pa / wsum).clamp(0.0, 1.0);
+                        if a > 1e-4 {
+                            let inv = 1.0 / pa;
+                            blend_pixel(
+                                &mut self.buf[row + (x as usize) * 4..],
+                                Rgb(linear_to_srgb(lr * inv), linear_to_srgb(lg * inv), linear_to_srgb(lb * inv)),
+                                a,
+                            );
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        // Linear-light premultiplied bilinear upscaling
         for y in y_start..y_end {
-            let fy = (((y - py0) as f32 + 0.5) * (shf / phf) - 0.5).clamp(0.0, shf - 1.0);
+            let fy = (((y - py0) as f32 + 0.5) * sy_step - 0.5).clamp(0.0, shf - 1.0);
             let y0 = fy.floor() as usize;
             let y1 = (y0 + 1).min(src_h as usize - 1);
             let ty = fy - y0 as f32;
             let row = (y * self.w) as usize * 4;
             for x in x_start..x_end {
-                let fx = (((x - px0) as f32 + 0.5) * (swf / pwf) - 0.5).clamp(0.0, swf - 1.0);
+                let fx = (((x - px0) as f32 + 0.5) * sx_step - 0.5).clamp(0.0, swf - 1.0);
                 let x0 = fx.floor() as usize;
                 let x1 = (x0 + 1).min(src_w as usize - 1);
                 let tx = fx - x0 as f32;
                 let sample = |sx: usize, sy: usize, w: f32| -> (f32, f32, f32, f32) {
                     let i = (sy * src_w as usize + sx) * 4;
-                    let a = rgba[i + 3] as f32 / 255.0;
-                    (rgba[i] as f32 * a * w, rgba[i + 1] as f32 * a * w, rgba[i + 2] as f32 * a * w, a * w)
+                    let a = (rgba[i + 3] as f32 / 255.0) * w;
+                    (srgb_to_linear(rgba[i]) * a, srgb_to_linear(rgba[i + 1]) * a, srgb_to_linear(rgba[i + 2]) * a, a)
                 };
                 let s00 = sample(x0, y0, (1.0 - tx) * (1.0 - ty));
                 let s10 = sample(x1, y0, tx * (1.0 - ty));
@@ -222,10 +268,15 @@ impl<'a> Canvas<'a> {
                 let a = (s00.3 + s10.3 + s01.3 + s11.3).clamp(0.0, 1.0);
                 if a > 1e-4 {
                     let inv = 1.0 / a;
-                    let r = ((s00.0 + s10.0 + s01.0 + s11.0) * inv).round().clamp(0.0, 255.0) as u8;
-                    let g = ((s00.1 + s10.1 + s01.1 + s11.1) * inv).round().clamp(0.0, 255.0) as u8;
-                    let b = ((s00.2 + s10.2 + s01.2 + s11.2) * inv).round().clamp(0.0, 255.0) as u8;
-                    blend_pixel(&mut self.buf[row + (x as usize) * 4..], Rgb(r, g, b), a);
+                    blend_pixel(
+                        &mut self.buf[row + (x as usize) * 4..],
+                        Rgb(
+                            linear_to_srgb((s00.0 + s10.0 + s01.0 + s11.0) * inv),
+                            linear_to_srgb((s00.1 + s10.1 + s01.1 + s11.1) * inv),
+                            linear_to_srgb((s00.2 + s10.2 + s01.2 + s11.2) * inv),
+                        ),
+                        a,
+                    );
                 }
             }
         }
@@ -234,16 +285,5 @@ impl<'a> Canvas<'a> {
 
 #[inline(always)]
 fn blend_pixel(dst: &mut [u8], src: Rgb, alpha: f32) {
-    if alpha >= 0.999 {
-        dst[0] = src.2;
-        dst[1] = src.1;
-        dst[2] = src.0;
-        dst[3] = 255;
-        return;
-    }
-    let inv = 1.0 - alpha;
-    dst[0] = (src.2 as f32 * alpha + dst[0] as f32 * inv) as u8;
-    dst[1] = (src.1 as f32 * alpha + dst[1] as f32 * inv) as u8;
-    dst[2] = (src.0 as f32 * alpha + dst[2] as f32 * inv) as u8;
-    dst[3] = 255;
+    blend_bgra_linear(dst, src, alpha);
 }
