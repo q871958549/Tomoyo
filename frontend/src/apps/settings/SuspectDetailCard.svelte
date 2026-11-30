@@ -79,27 +79,3 @@
   </div>
 </div>
 
-<style>
-  .sus-card {
-    margin: 10px 0; padding: 12px 14px; border-radius: 9px;
-    border: 1px solid var(--accent); background: var(--accent-soft);
-    display: flex; flex-direction: column; gap: 7px;
-  }
-  .sus-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .sus-title { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 12.5px; }
-  .sus-pid { font-size: 11px; color: var(--muted); font-family: var(--font-mono); }
-  .sus-conf {
-    padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 500;
-    background: var(--surface); color: var(--text-secondary); border: 1px solid var(--border);
-  }
-  .sus-conf.is-high { color: var(--danger); border-color: rgba(220, 38, 38, 0.35); background: var(--danger-soft); }
-  .sus-close {
-    border: 0; background: transparent; color: var(--muted); cursor: pointer;
-    width: 24px; height: 24px; border-radius: 6px; display: inline-grid; place-items: center;
-  }
-  .sus-close:hover { background: var(--hover); color: var(--text); }
-  .sus-rem { margin: 0; font-size: 12.5px; color: var(--text); line-height: 1.55; }
-  .sus-path { font-size: 11px; color: var(--text-secondary); font-family: var(--font-mono); word-break: break-all; }
-  .sus-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
-  :global(.sus-ico) { color: var(--accent); flex-shrink: 0; }
-</style>

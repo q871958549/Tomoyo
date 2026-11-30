@@ -14,6 +14,8 @@ mod drag;
 #[cfg(windows)]
 mod icon_extract;
 #[cfg(windows)]
+mod icon_resample;
+#[cfg(windows)]
 mod icons;
 #[cfg(windows)]
 mod image_icons;

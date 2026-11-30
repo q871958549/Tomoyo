@@ -167,20 +167,3 @@
 <!-- User-Extensible Search Filter Tabs -->
 <FilterTabsCard {cfg} {lang} {onUpdateFilters} />
 
-<style>
-  .col-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .empty-box {
-    padding: 10px 12px; border-radius: 8px; border: 1px dashed var(--border-strong);
-    color: var(--muted); font-size: 12px;
-  }
-  .dir-list { display: flex; flex-direction: column; gap: 6px; }
-  .dir-item {
-    display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 11px;
-    border-radius: 8px; background: var(--canvas); border: 1px solid var(--border);
-  }
-  .dir-txt {
-    flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    font-family: var(--font-mono); font-size: 12px;
-  }
-  .err-msg { font-size: 12px; color: var(--danger); }
-</style>

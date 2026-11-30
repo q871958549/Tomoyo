@@ -1,18 +1,28 @@
-//! Theme-aware ClearType GDI sticky-card & CSS color-swatch renderer for pinned clipboard text.
+//! Pure-CPU DirectWrite sticky-card & CSS color-swatch renderer for pinned clipboard text.
+//! Zero GDI / USER handle usage, physical linear-light LUT anti-aliased text.
 
 #![cfg(windows)]
 
 use crate::pin_clipboard::PinPayload;
-use std::ffi::c_void;
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{COLORREF, RECT};
-use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, DrawTextW, GdiFlush,
-    SelectObject, SetBkMode, SetTextColor, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS,
-    DT_CALCRECT, DT_EXPANDTABS, DT_LEFT, DT_NOPREFIX, DT_WORDBREAK, FF_DONTCARE, FW_NORMAL,
-    FW_SEMIBOLD, HBITMAP, HDC, HFONT, OUT_DEFAULT_PRECIS, TRANSPARENT,
-};
+use std::sync::OnceLock;
+use tomoyo_core::dwrite::{create_dwrite_font, draw_multiline, draw_text, measure_text, DWriteAlign};
+use tomoyo_core::{resolve_installed_gdi_face, TomoyoConfig};
+use windows::Win32::Foundation::RECT;
+
+pub(crate) fn resolve_ui_font_face() -> &'static str {
+    static UI_FACE: OnceLock<String> = OnceLock::new();
+    UI_FACE
+        .get_or_init(|| {
+            let cfg = TomoyoConfig::load_or_create();
+            if !cfg.typography.font_family.trim().is_empty()
+                && let Some(face) = resolve_installed_gdi_face(&cfg.typography.font_family)
+            {
+                return face;
+            }
+            "Microsoft YaHei UI".to_string()
+        })
+        .as_str()
+}
 
 #[derive(Clone, Copy)]
 struct CardPalette {
@@ -103,91 +113,55 @@ pub fn render_text_or_color_pin_card(text: &str, theme: &str, dpi_scale: f32) ->
         || display.contains("::")
         || display.contains("http://")
         || display.contains("https://");
-    let face = if looks_code { "Cascadia Mono" } else { "Microsoft YaHei UI" };
+    let ui_face = resolve_ui_font_face();
+    let face = if looks_code { "Cascadia Mono" } else { ui_face };
     let pad_x = (16.0 * scale).round() as i32;
-    let pad_top = (15.0 * scale).round() as i32;
+    let pad_top = (14.0 * scale).round() as i32;
     let foot_h = (26.0 * scale).round() as i32;
     let max_text_w = (560.0 * scale).round() as i32;
     let min_card_w = (240.0 * scale).round() as i32;
     let max_text_h = (520.0 * scale).round() as i32;
-    let font_h = -((14.0 * scale).round() as i32);
-    let foot_font_h = -((11.0 * scale).round() as i32);
-    let wide_body: Vec<u16> = display.encode_utf16().collect();
+
+    let body_font = create_dwrite_font(face, 14.0 * scale, 400)?;
+    let foot_font = create_dwrite_font(ui_face, 11.0 * scale, 400)?;
+    let (mw, mh) = measure_text(&body_font, &display, max_text_w as f32, true);
+    let text_w = (mw.ceil() as i32 + 4).clamp(min_card_w - pad_x * 2, max_text_w);
+    let text_h = (mh.ceil() as i32 + 4).clamp((22.0 * scale).round() as i32, max_text_h);
+    let w = (text_w + pad_x * 2).max(min_card_w);
+    let h = pad_top + text_h + (12.0 * scale).round() as i32 + foot_h;
+
     let line_cnt = trimmed.lines().count().max(1);
     let char_cnt = trimmed.chars().count();
     let foot_txt = format!("{line_cnt} 行 · {char_cnt} 字 · Ctrl+C 复制原文 · 双击关闭");
-    let wide_foot: Vec<u16> = foot_txt.encode_utf16().collect();
 
-    unsafe {
-        let mem_dc = CreateCompatibleDC(None);
-        let body_font = make_font(face, font_h, FW_NORMAL.0 as i32);
-        let foot_font = make_font("Microsoft YaHei UI", foot_font_h, FW_NORMAL.0 as i32);
-        let old_f = SelectObject(mem_dc, body_font.into());
+    let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
+    fill_card_chrome(&mut bgra, w, h, pal, (3.0 * scale).round() as i32, foot_h);
+    draw_multiline(
+        &mut bgra,
+        w,
+        h,
+        &body_font,
+        pal.fg,
+        &display,
+        RECT { left: pad_x, top: pad_top, right: w - pad_x, bottom: pad_top + text_h },
+    );
+    draw_text(
+        &mut bgra,
+        w,
+        h,
+        &foot_font,
+        pal.muted,
+        &foot_txt,
+        RECT { left: pad_x, top: h - foot_h + (1.0 * scale).round() as i32, right: w - pad_x, bottom: h },
+        DWriteAlign::Left,
+    );
 
-        let mut calc_rc = RECT { left: 0, top: 0, right: max_text_w, bottom: 0 };
-        let _ = DrawTextW(
-            mem_dc,
-            &mut wide_body.clone(),
-            &mut calc_rc,
-            DT_CALCRECT | DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_EXPANDTABS,
-        );
-        let text_w = calc_rc.right.clamp(min_card_w - pad_x * 2, max_text_w);
-        let text_h = calc_rc.bottom.clamp((22.0 * scale).round() as i32, max_text_h);
-        let w = (text_w + pad_x * 2).max(min_card_w);
-        let h = pad_top + text_h + (12.0 * scale).round() as i32 + foot_h;
-
-        let Some((dib, bits)) = create_dib_32(mem_dc, w, h) else {
-            SelectObject(mem_dc, old_f);
-            let _ = DeleteObject(body_font.into());
-            let _ = DeleteObject(foot_font.into());
-            let _ = DeleteDC(mem_dc);
-            return None;
-        };
-        let old_b = SelectObject(mem_dc, dib.into());
-        let pixels = std::slice::from_raw_parts_mut(bits, (w as usize) * (h as usize) * 4);
-        fill_card_chrome(pixels, w, h, pal, (3.0 * scale).round() as i32, foot_h);
-
-        let _ = SetBkMode(mem_dc, TRANSPARENT);
-        let _ = SetTextColor(mem_dc, to_colorref(pal.fg));
-        let mut body_rc =
-            RECT { left: pad_x, top: pad_top, right: w - pad_x, bottom: pad_top + text_h };
-        let _ = DrawTextW(
-            mem_dc,
-            &mut wide_body.clone(),
-            &mut body_rc,
-            DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_EXPANDTABS,
-        );
-
-        SelectObject(mem_dc, foot_font.into());
-        let _ = SetTextColor(mem_dc, to_colorref(pal.muted));
-        let mut foot_rc = RECT {
-            left: pad_x,
-            top: h - foot_h + (5.0 * scale).round() as i32,
-            right: w - pad_x,
-            bottom: h,
-        };
-        let _ = DrawTextW(mem_dc, &mut wide_foot.clone(), &mut foot_rc, DT_LEFT | DT_NOPREFIX);
-        let _ = GdiFlush();
-
-        for px in pixels.as_chunks_mut::<4>().0 {
-            px[3] = 255;
-        }
-        let bgra = pixels.to_vec();
-
-        SelectObject(mem_dc, old_b);
-        SelectObject(mem_dc, old_f);
-        let _ = DeleteObject(dib.into());
-        let _ = DeleteObject(body_font.into());
-        let _ = DeleteObject(foot_font.into());
-        let _ = DeleteDC(mem_dc);
-
-        Some(PinPayload {
-            width: w as u32,
-            height: h as u32,
-            bgra,
-            source_text: Some(text.to_string()),
-        })
-    }
+    Some(PinPayload {
+        width: w as u32,
+        height: h as u32,
+        bgra,
+        source_text: Some(text.to_string()),
+    })
 }
 
 fn render_color_card(
@@ -205,83 +179,46 @@ fn render_color_card(
     let hint = "Ctrl+C 复制色值 · 双击关闭";
     let card_pal = CardPalette { accent: rgb, ..pal };
 
-    unsafe {
-        let mem_dc = CreateCompatibleDC(None);
-        let Some((dib, bits)) = create_dib_32(mem_dc, w, h) else {
-            let _ = DeleteDC(mem_dc);
-            return None;
-        };
-        let old_b = SelectObject(mem_dc, dib.into());
-        let pixels = std::slice::from_raw_parts_mut(bits, (w as usize) * (h as usize) * 4);
-        fill_card_chrome(pixels, w, h, card_pal, (4.0 * scale).round() as i32, 0);
+    let f_big = create_dwrite_font("Cascadia Mono", 19.0 * scale, 600)?;
+    let f_sub = create_dwrite_font("Cascadia Mono", 12.5 * scale, 400)?;
+    let f_hint = create_dwrite_font(resolve_ui_font_face(), 11.0 * scale, 400)?;
 
-        for y in (pad + 4)..(pad + 4 + swatch).min(h - 2) {
-            for x in pad..(pad + swatch).min(w - 2) {
-                let o = ((y as usize) * (w as usize) + (x as usize)) * 4;
-                pixels[o] = rgb.2;
-                pixels[o + 1] = rgb.1;
-                pixels[o + 2] = rgb.0;
-                pixels[o + 3] = 255;
-            }
+    let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
+    fill_card_chrome(&mut bgra, w, h, card_pal, (4.0 * scale).round() as i32, 0);
+
+    for y in (pad + 4)..(pad + 4 + swatch).min(h - 2) {
+        for x in pad..(pad + swatch).min(w - 2) {
+            let o = ((y as usize) * (w as usize) + (x as usize)) * 4;
+            bgra[o] = rgb.2;
+            bgra[o + 1] = rgb.1;
+            bgra[o + 2] = rgb.0;
+            bgra[o + 3] = 255;
         }
-
-        let f_big = make_font("Cascadia Mono", -((19.0 * scale).round() as i32), FW_SEMIBOLD.0 as i32);
-        let f_sub = make_font("Cascadia Mono", -((12.5 * scale).round() as i32), FW_NORMAL.0 as i32);
-        let f_hint =
-            make_font("Microsoft YaHei UI", -((11.0 * scale).round() as i32), FW_NORMAL.0 as i32);
-        let old_f = SelectObject(mem_dc, f_big.into());
-        let _ = SetBkMode(mem_dc, TRANSPARENT);
-        let tx = pad + swatch + (14.0 * scale).round() as i32;
-
-        let _ = SetTextColor(mem_dc, to_colorref(pal.fg));
-        let mut r1 = RECT { left: tx, top: pad + (8.0 * scale).round() as i32, right: w - pad, bottom: h };
-        let _ = DrawTextW(
-            mem_dc,
-            &mut hex_str.encode_utf16().collect::<Vec<_>>(),
-            &mut r1,
-            DT_LEFT | DT_NOPREFIX,
-        );
-
-        SelectObject(mem_dc, f_sub.into());
-        let _ = SetTextColor(mem_dc, to_colorref(pal.muted));
-        let mut r2 = RECT { left: tx, top: pad + (36.0 * scale).round() as i32, right: w - pad, bottom: h };
-        let _ = DrawTextW(
-            mem_dc,
-            &mut rgb_str.encode_utf16().collect::<Vec<_>>(),
-            &mut r2,
-            DT_LEFT | DT_NOPREFIX,
-        );
-
-        SelectObject(mem_dc, f_hint.into());
-        let mut r3 = RECT { left: pad, top: h - (24.0 * scale).round() as i32, right: w - pad, bottom: h };
-        let _ = DrawTextW(
-            mem_dc,
-            &mut hint.encode_utf16().collect::<Vec<_>>(),
-            &mut r3,
-            DT_LEFT | DT_NOPREFIX,
-        );
-        let _ = GdiFlush();
-
-        for px in pixels.as_chunks_mut::<4>().0 {
-            px[3] = 255;
-        }
-        let bgra = pixels.to_vec();
-
-        SelectObject(mem_dc, old_b);
-        SelectObject(mem_dc, old_f);
-        let _ = DeleteObject(dib.into());
-        let _ = DeleteObject(f_big.into());
-        let _ = DeleteObject(f_sub.into());
-        let _ = DeleteObject(f_hint.into());
-        let _ = DeleteDC(mem_dc);
-
-        Some(PinPayload {
-            width: w as u32,
-            height: h as u32,
-            bgra,
-            source_text: Some(original.to_string()),
-        })
     }
+
+    let tx = pad + swatch + (14.0 * scale).round() as i32;
+    draw_text(
+        &mut bgra, w, h, &f_big, pal.fg, &hex_str,
+        RECT { left: tx, top: pad + (6.0 * scale).round() as i32, right: w - pad, bottom: pad + (34.0 * scale).round() as i32 },
+        DWriteAlign::Left,
+    );
+    draw_text(
+        &mut bgra, w, h, &f_sub, pal.muted, &rgb_str,
+        RECT { left: tx, top: pad + (34.0 * scale).round() as i32, right: w - pad, bottom: pad + (58.0 * scale).round() as i32 },
+        DWriteAlign::Left,
+    );
+    draw_text(
+        &mut bgra, w, h, &f_hint, pal.muted, hint,
+        RECT { left: pad, top: h - (24.0 * scale).round() as i32, right: w - pad, bottom: h - (4.0 * scale).round() as i32 },
+        DWriteAlign::Left,
+    );
+
+    Some(PinPayload {
+        width: w as u32,
+        height: h as u32,
+        bgra,
+        source_text: Some(original.to_string()),
+    })
 }
 
 fn fill_card_chrome(
@@ -311,55 +248,6 @@ fn fill_card_chrome(
     }
 }
 
-fn to_colorref(rgb: (u8, u8, u8)) -> COLORREF {
-    COLORREF((rgb.0 as u32) | ((rgb.1 as u32) << 8) | ((rgb.2 as u32) << 16))
-}
-
-unsafe fn make_font(face: &str, height: i32, weight: i32) -> HFONT {
-    let w_face: Vec<u16> = face.encode_utf16().chain(std::iter::once(0)).collect();
-    unsafe {
-        CreateFontW(
-            height,
-            0,
-            0,
-            0,
-            weight,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY,
-            (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
-            PCWSTR(w_face.as_ptr()),
-        )
-    }
-}
-
-unsafe fn create_dib_32(mem_dc: HDC, w: i32, h: i32) -> Option<(HBITMAP, *mut u8)> {
-    let bmi = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: w,
-            biHeight: -h,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let mut bits: *mut c_void = std::ptr::null_mut();
-    let dib =
-        unsafe { CreateDIBSection(Some(mem_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok()? };
-    if bits.is_null() {
-        let _ = unsafe { DeleteObject(dib.into()) };
-        return None;
-    }
-    Some((dib, bits as *mut u8))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,12 +268,12 @@ mod tests {
         assert!(txt.width >= 240 && txt.height >= 60);
         assert_eq!(txt.bgra.len(), (txt.width as usize) * (txt.height as usize) * 4);
         assert_eq!(txt.source_text.as_deref(), Some("Tomoyo F3 贴图\n支持中英文与代码"));
+        assert!(txt.bgra.chunks_exact(4).any(|p| p[0] < 0xF0 || p[1] < 0xF0 || p[2] < 0xF0));
 
         let col = render_text_or_color_pin_card("#2563EB", "dark", 1.0).unwrap();
         assert_eq!(col.width, 290);
         assert_eq!(col.height, 124);
 
-        // Verify strictly 0 GDI/USER handle drift over 10 repeated renders after one-time OS GDI init.
         let before = tomoyo_core::current_process_stats();
         for _ in 0..10 {
             let _ = render_text_or_color_pin_card("反复渲染零泄露验证\nfn main() {}", "midnight", 1.25).unwrap();

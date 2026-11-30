@@ -150,37 +150,3 @@
   </div>
 </div>
 
-<style>
-  .sec-card { padding: 14px 16px; }
-  .sec-title { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; margin-bottom: 10px; }
-  .slot-row { display: flex; flex-direction: column; gap: 10px; padding: 12px 0; border-top: 1px solid var(--border); }
-  .slot-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-  .slot-info { display: flex; flex-direction: column; gap: 3px; min-width: 180px; flex: 1; }
-  .slot-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .slot-ctrl { display: flex; align-items: center; flex-shrink: 0; }
-  .slot-remedy {
-    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-    padding: 9px 11px; border-radius: 8px; background: var(--canvas); border: 1px solid var(--border);
-  }
-  .remedy-meta { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; }
-  .slot-acts { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-  .rec-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .rec-hint { font-size: 11.5px; color: var(--muted); }
-  .free-chip {
-    padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border);
-    background: var(--surface); color: var(--accent); font-family: var(--font-mono);
-    font-size: 11.5px; font-weight: 500; cursor: pointer;
-  }
-  .free-chip:hover { border-color: var(--accent); background: var(--accent-soft); }
-  .sus-tag { border: 1px solid var(--border); background: var(--surface); color: var(--text-secondary); border-radius: 6px; padding: 2px 7px; font-family: inherit; font-size: 11.5px; cursor: pointer; }
-  .sus-tag:hover { border-color: var(--accent); color: var(--accent); }
-  .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 500; white-space: nowrap; }
-  .pill.is-ok { background: var(--ok-soft); color: var(--ok); }
-  .pill.is-override { background: rgba(124, 58, 237, 0.12); color: #7c3aed; }
-  .pill.is-bad { background: var(--danger-soft); color: var(--danger); }
-  .override-row {
-    flex-direction: row; align-items: center; justify-content: space-between; gap: 14px;
-    background: var(--canvas); margin: 4px -16px -14px; padding: 12px 16px; border-radius: 0 0 10px 10px;
-  }
-  :global(.ov-ico) { color: #7c3aed; flex-shrink: 0; }
-</style>

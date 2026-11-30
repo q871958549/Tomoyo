@@ -5,13 +5,13 @@
 use crate::annotate::{Annotation, ToolKind, COLOR_PRESETS};
 use crate::annotate_render::render_annotations;
 use crate::export::{
-    copy_bgra_to_clipboard, handoff_ocr_copy_direct, handoff_to_ocr_or_translate, save_bgra_as_png,
+    copy_bgra_to_clipboard, handoff_ocr_copy_direct, handoff_to_ocr_or_translate, save_bgra_by_path,
 };
-use crate::overlay::{CaptureOutcome, OverlayState, TIMER_WHEEL_HUD};
+use crate::overlay::{CaptureMode, CaptureOutcome, DragMode, OverlayState, TIMER_WHEEL_HUD};
 use crate::overlay_draw::ToolbarCmd;
 use crate::overlay_text::render_text_annotations_bgra;
 use crate::overlay_text_editor::TIMER_TEXT_CARET;
-use crate::save_dialog::prompt_save_png_path;
+use crate::save_dialog::prompt_save_image_path;
 use crate::screen::ScreenRect;
 use crate::win_record::{RecAudio, RecFormat, RecordRequest};
 use tomoyo_core::TomoyoConfig;
@@ -23,6 +23,48 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 impl OverlayState {
+    pub(crate) fn finish_pointer_drag(&mut self, hwnd: HWND, prev: DragMode) -> bool {
+        match prev {
+            DragMode::Creating(_, _) => {
+                if !self.sel.is_some_and(ScreenRect::is_valid) {
+                    self.sel = self.snap_motion.target().map(|c| c.rect);
+                }
+                if self.sel.is_some_and(ScreenRect::is_valid) {
+                    match self.mode {
+                        CaptureMode::QuickOcr => { self.execute_action(hwnd, ToolbarCmd::Ocr); return true; }
+                        CaptureMode::QuickTranslate => { self.execute_action(hwnd, ToolbarCmd::Translate); return true; }
+                        CaptureMode::Record => { self.record_open = true; }
+                        CaptureMode::Region => {}
+                    }
+                }
+            }
+            DragMode::Drawing(_, _) => {
+                if let Some(a) = self.live_ann.take() {
+                    let keep = match &a {
+                        Annotation::Rect { rect, .. } | Annotation::Ellipse { rect, .. } | Annotation::Mosaic { rect, .. } => rect.w >= 4 || rect.h >= 4,
+                        Annotation::Arrow { x0, y0, x1, y1, .. } => (x1 - x0).abs() + (y1 - y0).abs() >= 6,
+                        _ => true,
+                    };
+                    if keep { self.stack.push(a); }
+                }
+                self.pen_pts.clear();
+            }
+            DragMode::PendingTextDrag(dx, dy, ..) => {
+                if let Some(ed) = self.text_editor.as_mut() {
+                    ed.place_caret_at(dx, dy, self.font_face);
+                    self.restart_text_caret_timer(hwnd);
+                }
+            }
+            DragMode::MoveTextEditor(..) => {
+                if let Some(ed) = self.text_editor.as_mut() {
+                    ed.update_layout_and_ime_anchor(self.font_face);
+                    unsafe { let _ = SetFocus(Some(ed.hwnd)); }
+                }
+            }
+            _ => {}
+        }
+        false
+    }
     pub(crate) fn restart_text_caret_timer(&mut self, hwnd: HWND) {
         if let Some(ed) = self.text_editor.as_mut() {
             ed.caret_visible = true;
@@ -190,7 +232,9 @@ impl OverlayState {
                 }
             }
             ToolbarCmd::Undo => {
-                self.stack.undo();
+                if self.stack.undo() {
+                    self.show_wheel_hud(hwnd, "已撤销".into());
+                }
             }
             ToolbarCmd::Record => {
                 self.record_open = !self.record_open;
@@ -257,8 +301,8 @@ impl OverlayState {
             ToolbarCmd::Save => {
                 if let Some((w, h, buf, _)) = self.finalize_cropped(hwnd) {
                     unsafe { let _ = ShowWindow(hwnd, SW_HIDE); }
-                    if let Some(path) = prompt_save_png_path(None, &self.save_dir) {
-                        let _ = save_bgra_as_png(&path, w, h, &buf);
+                    if let Some(path) = prompt_save_image_path(None, &self.save_dir) {
+                        let _ = save_bgra_by_path(&path, w, h, &buf);
                         let _ = copy_bgra_to_clipboard(w, h, &buf);
                         self.outcome = Some(CaptureOutcome::Done);
                         unsafe { let _ = DestroyWindow(hwnd); }

@@ -81,8 +81,8 @@
               {/if}
             </div>
             {#if probeResult && probeResult.name.toLowerCase() === s.name.toLowerCase()}
-              <div class="probe-box" class:is-bad={!probeResult.ok}>
-                <div class="probe-head">
+              <div class="mcp-probe" class:is-bad={!probeResult.ok}>
+                <div class="mcp-phead">
                   <Icon name={probeResult.ok ? 'CheckCircle2' : 'AlertCircle'} size={13} />
                   <span>{probeResult.message}</span>
                   {#if probeResult.elapsed_ms !== undefined}<span class="t-pill">{probeResult.elapsed_ms} ms</span>{/if}
@@ -137,24 +137,3 @@
   </div>
 </div>
 
-<style>
-  .head-bar { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-  .mcp-list { padding: 8px 16px; }
-  .empty-msg { padding: 14px 0; font-size: 12.5px; color: var(--muted); }
-  .mcp-item { border-bottom: 1px solid var(--border); }
-  .mcp-item:last-child { border-bottom: 0; }
-  .mcp-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px 0; }
-  .mcp-row.is-off { opacity: 0.55; }
-  .mcp-main { min-width: 0; flex: 1; }
-  .mcp-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-  :global(.mcp-ico) { color: var(--accent); flex-shrink: 0; }
-  .mcp-ops { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-  .probe-box { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--ok-soft); border: 1px solid var(--border); font-size: 12px; }
-  .probe-box.is-bad { background: var(--danger-soft); color: var(--danger); }
-  .probe-head { display: flex; align-items: center; gap: 6px; font-weight: 500; }
-  .tool-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
-  .mcp-form { padding: 14px 16px; display: flex; flex-direction: column; gap: 9px; }
-  .form-title { font-size: 13px; font-weight: 600; color: var(--text); }
-  .form-grid { display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; }
-  .form-foot { display: flex; align-items: center; justify-content: space-between; }
-</style>

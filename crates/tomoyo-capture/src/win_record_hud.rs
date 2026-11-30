@@ -2,6 +2,7 @@
 
 #![cfg(windows)]
 
+use crate::pin_card::resolve_ui_font_face;
 use crate::screen::ScreenRect;
 use crate::win_record::SharedRecState;
 use crate::win_record_hud_draw::{
@@ -13,13 +14,13 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
+use tomoyo_core::dwrite::{create_dwrite_font, DWriteFont};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush, DeleteDC,
+    BeginPaint, CreateCompatibleDC, CreateDIBSection, CreateSolidBrush, DeleteDC,
     DeleteObject, EndPaint, FillRect, InvalidateRect, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
-    BI_RGB, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS,
-    FF_DONTCARE, FW_NORMAL, HBITMAP, HDC, HFONT, OUT_DEFAULT_PRECIS, PAINTSTRUCT,
+    BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, PAINTSTRUCT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::WaitForSingleObject;
@@ -57,7 +58,7 @@ struct RecHudState {
     mem_dc: HDC,
     dib_bmp: HBITMAP,
     dib_bits: *mut u8,
-    font: HFONT,
+    font: Option<DWriteFont>,
 }
 
 impl Drop for RecHudState {
@@ -65,7 +66,6 @@ impl Drop for RecHudState {
         unsafe {
             if !self.mem_dc.is_invalid() { let _ = DeleteDC(self.mem_dc); }
             if !self.dib_bmp.is_invalid() { let _ = DeleteObject(self.dib_bmp.into()); }
-            if !self.font.is_invalid() { let _ = DeleteObject(self.font.into()); }
         }
     }
 }
@@ -177,12 +177,7 @@ pub(crate) fn run_recording_hud_loop(
             return;
         };
         let _ = SelectObject(mem_dc, dib_bmp.into());
-        let face: Vec<u16> = "Microsoft YaHei UI".encode_utf16().chain(std::iter::once(0)).collect();
-        let font = CreateFontW(
-            -13, 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
-            PCWSTR(face.as_ptr()),
-        );
+        let font = create_dwrite_font(resolve_ui_font_face(), 12.5, 400);
 
         let mut st = Box::new(RecHudState {
             rect, shared: Arc::clone(&shared), worker, stop_event, frame_hwnd, frame_paused: false,
@@ -312,7 +307,7 @@ unsafe extern "system" fn rec_hud_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, 
             LRESULT(0)
         }
         WM_PAINT => {
-            paint_rec_hud(hwnd, st.dib_bits, st.mem_dc, st.font, st.win_w, st.rect, &st.shared, &st.buttons, st.hovered, st.tick_phase, st.active_ms);
+            paint_rec_hud(hwnd, st.dib_bits, st.mem_dc, st.font.as_ref(), st.win_w, st.rect, &st.shared, &st.buttons, st.hovered, st.tick_phase, st.active_ms);
             LRESULT(0)
         }
         WM_DESTROY => {

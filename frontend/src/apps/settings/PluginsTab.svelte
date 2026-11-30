@@ -222,35 +222,3 @@
   </div>
 </div>
 
-<style>
-  .mod-card { padding: 12px 16px; }
-  .filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .sec-head { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
-  :global(.sec-ico) { color: var(--accent); flex-shrink: 0; }
-  .mod-item { border-top: 1px solid var(--border); }
-  .mod-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; }
-  .mod-row.is-off { opacity: 0.56; }
-  .plug-avatar {
-    width: 32px; height: 32px; border-radius: 8px; flex-shrink: 0; overflow: hidden;
-    display: inline-flex; align-items: center; justify-content: center;
-    background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 13px;
-  }
-  .plug-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .mod-info { min-width: 0; }
-  .mod-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-  .mod-acts { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
-  .mod-drawer { margin: 2px 0 12px; padding: 12px 14px; border-radius: 10px; background: var(--canvas); border: 1px solid var(--border); }
-  .perm-strip { display: flex; flex-wrap: wrap; gap: 12px; padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--border); }
-  .cfg-pill {
-    display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px;
-    border: 1px solid var(--border-strong); background: var(--surface); color: var(--text-secondary);
-    font-family: inherit; font-size: 11.5px; font-weight: 500; cursor: pointer; white-space: nowrap;
-  }
-  .cfg-pill:hover, .cfg-pill.is-open { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
-  .upd-btn { border-color: var(--ok); color: var(--ok); background: var(--ok-soft); }
-  .health-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
-  .empty-plug { padding: 12px 0 4px; font-size: 12px; color: var(--muted); }
-  .plug-id { font-size: 11px; color: var(--muted); font-family: var(--font-mono); }
-  .perm-item { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-secondary); }
-  .path-sub { margin-top: 2px; font-size: 12px; color: var(--muted); font-family: var(--font-mono); word-break: break-all; }
-</style>

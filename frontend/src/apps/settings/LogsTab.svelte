@@ -74,16 +74,3 @@
   <pre class="log-pre">{content || '(空)'}</pre>
 </div>
 
-<style>
-  .head-acts { display: flex; gap: 8px; }
-  .log-card { padding: 14px 16px; }
-  .log-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-  .log-right { display: flex; align-items: center; gap: 8px; }
-  .chk-lbl { font-size: 12.5px; color: var(--text-secondary); white-space: nowrap; }
-  .log-pre {
-    margin: 0; padding: 12px 14px; border-radius: 9px; background: var(--canvas);
-    border: 1px solid var(--border); font-family: var(--font-mono);
-    font-size: 11.6px; line-height: 1.55; color: var(--text); white-space: pre-wrap;
-    word-break: break-word; max-height: 360px; overflow-y: auto;
-  }
-</style>

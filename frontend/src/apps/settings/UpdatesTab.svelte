@@ -248,31 +248,3 @@
   </div>
 </div>
 
-<style>
-  .upd-hero { padding: 16px; }
-  .hero-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-  .hero-brand { display: flex; align-items: center; gap: 12px; }
-  .hero-logo { width: 38px; height: 38px; border-radius: 9px; display: block; flex-shrink: 0; filter: drop-shadow(0 1px 3px rgba(15, 23, 42, 0.16)); }
-  .hero-title { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; }
-  .hero-acts { display: flex; align-items: center; gap: 8px; }
-  .status-box {
-    margin-top: 14px; padding: 12px 14px; border-radius: 10px;
-    background: var(--canvas); border: 1px solid var(--border);
-    transition: border-color 0.2s ease, box-shadow 0.2s ease;
-  }
-  .status-box.is-fresh { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
-  .upd-ico { display: inline-flex; align-items: center; }
-  .upd-ico.is-spinning { animation: tomoyo-upd-spin 0.8s linear infinite; }
-  @keyframes tomoyo-upd-spin { to { transform: rotate(360deg); } }
-  .st-ok { display: flex; align-items: center; gap: 6px; color: var(--ok); font-weight: 500; font-size: 13px; }
-  .st-err { display: flex; align-items: center; gap: 6px; color: var(--danger); font-weight: 500; font-size: 13px; }
-  .avail-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-  .prog-wrap { margin-top: 10px; }
-  .prog-track { width: 100%; height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; margin-top: 6px; }
-  .prog-fill { height: 100%; border-radius: 999px; background: var(--accent); transition: width 0.16s ease; }
-  .notes-box {
-    margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--surface);
-    border: 1px solid var(--border); font-size: 12px; color: var(--text-secondary);
-    white-space: pre-wrap; max-height: 170px; overflow-y: auto;
-  }
-</style>

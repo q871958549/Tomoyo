@@ -7,12 +7,12 @@ use crate::overlay_icons::{draw_capsule, fill_rounded_rect_aa, stroke_rounded_re
 use crate::screen::ScreenRect;
 use crate::stitch::{ScrollAxis, StitchCanvas};
 use std::ffi::c_void;
+use tomoyo_core::dwrite::{draw_text, DWriteAlign, DWriteFont};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, CreateSolidBrush, DeleteDC,
-    DeleteObject, DrawTextW, EndPaint, FillRect, GetDC, ReleaseDC, SelectObject, SetBkMode,
-    SetTextColor, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, DT_CENTER,
-    DT_LEFT, DT_SINGLELINE, DT_VCENTER, HDC, HFONT, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
+    DeleteObject, EndPaint, FillRect, GetDC, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
+    BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_WHEEL, MOUSEINPUT,
@@ -83,8 +83,7 @@ pub(crate) unsafe extern "system" fn frame_wndproc(
 
 pub(crate) fn paint_hud_canvas(
     dib_bits: *mut u8,
-    mem_dc: HDC,
-    font: HFONT,
+    font: Option<&DWriteFont>,
     canvas: &StitchCanvas,
     auto_scroll: bool,
     btns: &[HudBtn],
@@ -105,23 +104,17 @@ pub(crate) fn paint_hud_canvas(
             stroke_rounded_rect_aa(dst, HUD_W, HUD_H, b.rect, 6.0, 1.0, AnnotColor(0x60, 0xA5, 0xFA), 0.75);
         }
     }
-    unsafe {
-        let old = SelectObject(mem_dc, font.into());
-        SetBkMode(mem_dc, TRANSPARENT);
+    if let Some(font) = font {
         let axis_name = if canvas.axis == ScrollAxis::Vertical { "纵向长截图" } else { "横向长截图" };
         let hint = if auto_scroll { "自动滚动拼接中…" } else { "滚动目标窗口 或点「自动滚动」" };
         let head = format!("{axis_name} · {} 帧 · {}×{}  |  {hint}", canvas.frames, canvas.width, canvas.height);
-        SetTextColor(mem_dc, COLORREF(0x00E2_E8F0));
-        let mut hrc = RECT { left: 12, top: 8, right: HUD_W - 12, bottom: 30 };
-        let mut hw: Vec<u16> = head.encode_utf16().collect();
-        DrawTextW(mem_dc, &mut hw, &mut hrc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        let hrc = RECT { left: 12, top: 8, right: HUD_W - 12, bottom: 30 };
+        draw_text(dst, HUD_W, HUD_H, font, (0xE2, 0xE8, 0xF0), &head, hrc, DWriteAlign::Left);
         for b in btns {
-            SetTextColor(mem_dc, COLORREF(if b.accent { 0x00FF_FFFF } else { 0x00F1_F5F9 }));
-            let mut rc = RECT { left: b.rect.x, top: b.rect.y, right: b.rect.right(), bottom: b.rect.bottom() };
-            let mut w: Vec<u16> = b.label.encode_utf16().collect();
-            DrawTextW(mem_dc, &mut w, &mut rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            let col = if b.accent { (0xFF, 0xFF, 0xFF) } else { (0xF1, 0xF5, 0xF9) };
+            let rc = RECT { left: b.rect.x, top: b.rect.y, right: b.rect.right(), bottom: b.rect.bottom() };
+            draw_text(dst, HUD_W, HUD_H, font, col, b.label, rc, DWriteAlign::Center);
         }
-        let _ = SelectObject(mem_dc, old);
     }
 }
 

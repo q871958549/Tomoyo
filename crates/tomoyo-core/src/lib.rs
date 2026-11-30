@@ -2,8 +2,11 @@
 //! native OS UI font engine, query routing, bounded file/image preview,
 //! Pinyin + fuzzy matching, frecency ranking, intent detection, and memory telemetry.
 
+pub mod color_lut;
 pub mod config;
 pub mod diagnostics;
+#[cfg(windows)]
+pub mod dwrite;
 pub mod engine;
 mod engine_rank;
 mod engine_slow;
@@ -31,6 +34,8 @@ pub mod sync;
 pub mod telemetry;
 pub mod translate;
 pub mod updater;
+#[cfg(windows)]
+pub mod wic_encode;
 pub mod wic_thumb;
 
 pub use config::*;

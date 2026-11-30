@@ -190,20 +190,3 @@
   </div>
 </div>
 
-<style>
-  .fc-lock, .fc-on { background: var(--subtle); border: 1px solid var(--border); color: var(--text); font-weight: 500; }
-  .fc-lock { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 7px; font-size: 12px; color: var(--text-secondary); }
-  .fc-on { border-color: var(--border-strong); }
-  .fc-off { border-style: dashed; opacity: .55; }
-  .fc-head, .fc-ed-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-  .fc-empty { padding: 10px 12px; border-radius: 8px; border: 1px dashed var(--border-strong); color: var(--muted); font-size: 12px; }
-  .fc-list { display: flex; flex-direction: column; gap: 6px; max-height: 230px; overflow-y: auto; }
-  .fc-row { display: flex; align-items: center; gap: 9px; height: 38px; padding: 0 8px 0 10px; border-radius: 8px; background: var(--canvas); border: 1px solid var(--border); }
-  .fc-row.is-off { opacity: .6; }
-  .fc-lbl { font-size: 13px; font-weight: 500; white-space: nowrap; }
-  .fc-rule { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--muted); }
-  .fc-acts { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
-  .fc-ed { padding: 12px; border-radius: 9px; background: var(--canvas); border: 1px solid var(--border-strong); display: flex; flex-direction: column; gap: 8px; }
-  .fc-grid { display: grid; grid-template-columns: 1fr 100px 1.6fr; gap: 8px; }
-  .fc-err { font-size: 12px; color: var(--danger); }
-</style>

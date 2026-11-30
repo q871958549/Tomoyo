@@ -239,6 +239,3 @@
   </div>
 </div>
 
-<style>
-  .bak-acts { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-</style>

@@ -3,36 +3,35 @@
 #![cfg(windows)]
 
 use crate::annotate::{Annotation, AnnotationStack, ToolKind};
-use crate::overlay_cursor::{draw_active_tool_reticle, OverlayCursors};
-use crate::overlay_draw::{
-    build_toolbar_layout, compose_overlay_pixels, precompute_dimmed, precompute_hover_dimmed,
-    ToolbarCmd, ToolbarLayout, ToolbarStyleState,
-};
+use crate::overlay_cursor::OverlayCursors;
+use crate::overlay_draw::{precompute_dimmed, precompute_hover_dimmed, ToolbarCmd, ToolbarLayout};
+use crate::overlay_hud_labels::paint_overlay_window;
 use crate::overlay_ime::{activate_overlay_window, disable_ime_for_window, resolve_physical_vk};
 use crate::overlay_input::{
-    active_tool_reticle, cursor_for_hover, handle_key_down, handle_lbutton_dblclk,
-    handle_lbutton_down, handle_mouse_move, handle_mouse_wheel,
+    cursor_for_hover, handle_lbutton_dblclk, handle_lbutton_down, handle_mouse_move,
+    handle_mouse_wheel,
 };
-use crate::overlay_text::{paint_overlay_gdi_labels, render_text_annotations_bgra, TextMaskCache};
+use crate::overlay_keys::handle_key_down;
+use crate::overlay_text::TextMaskCache;
 use crate::overlay_text_editor::{
     InlineTextEditor, TIMER_TEXT_CARET, WM_APP_TEXT_CANCEL, WM_APP_TEXT_COMMIT, WM_APP_TEXT_SYNC,
 };
+use crate::pin_card::resolve_ui_font_face;
 use crate::screen::{capture_virtual_desktop, enumerate_snap_windows, DesktopSnapshot, ScreenRect};
 use crate::snap_detect::SnapContext;
 use crate::snap_motion::{SnapMotion, SnapTickRequest};
 use crate::win_record::RecordRequest;
 use std::ffi::c_void;
-use tomoyo_core::{CaptureToolHotkeys, PrivateFonts, TomoyoConfig};
-use windows::core::{w, PCWSTR};
+use tomoyo_core::dwrite::{create_dwrite_font, DWriteFont};
+use tomoyo_core::{CaptureToolHotkeys, TomoyoConfig};
+use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject,
-    EndPaint, InvalidateRect, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CLEARTYPE_QUALITY,
-    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, FF_DONTCARE, FW_NORMAL,
-    HBITMAP, HDC, HFONT, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, InvalidateRect, SelectObject,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetFocus, VK_F4, VK_MENU};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, VK_F4, VK_MENU};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetMessageW, GetWindowLongPtrW,
     KillTimer, PostQuitMessage, RegisterClassW, SetCursor, SetTimer, SetWindowLongPtrW, ShowWindow,
@@ -75,8 +74,8 @@ pub(crate) enum DragMode {
 }
 
 pub(crate) struct OverlayState {
-    pub _private_fonts: PrivateFonts,
     pub font_face: &'static str,
+    pub hud_font: Option<DWriteFont>,
     pub snap: DesktopSnapshot,
     pub dimmed: Vec<u8>,
     pub hover_dimmed: Vec<u8>,
@@ -117,7 +116,6 @@ pub(crate) struct OverlayState {
     pub mem_dc: HDC,
     pub dib_bmp: HBITMAP,
     pub dib_bits: *mut u8,
-    pub font: HFONT,
     pub outcome: Option<CaptureOutcome>,
 }
 
@@ -146,7 +144,6 @@ impl Drop for OverlayState {
             ed.cancel_and_close();
         }
         unsafe {
-            if !self.font.is_invalid() { let _ = DeleteObject(self.font.into()); }
             if !self.dib_bmp.is_invalid() { let _ = DeleteObject(self.dib_bmp.into()); }
             if !self.mem_dc.is_invalid() { let _ = DeleteDC(self.mem_dc); }
         }
@@ -184,14 +181,8 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
         let dib_bmp = CreateDIBSection(Some(mem_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
             .map_err(|e| format!("overlay DIB failed: {e}"))?;
         let _ = SelectObject(mem_dc, dib_bmp.into());
-        let private_fonts = PrivateFonts::load_default();
-        let font_face = private_fonts.medium_family();
-        let face: Vec<u16> = font_face.encode_utf16().chain(std::iter::once(0)).collect();
-        let font = CreateFontW(
-            -13, 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
-            PCWSTR(face.as_ptr()),
-        );
+        let font_face = resolve_ui_font_face();
+        let hud_font = create_dwrite_font(font_face, 12.5, 400);
         let hinst = GetModuleHandleW(None).map_err(|e| format!("{e}"))?;
         let cls = w!("TomoyoCaptureOverlayClass");
         let _ = RegisterClassW(&WNDCLASSW {
@@ -206,7 +197,7 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
         let rec_audio = match cap.record_audio.as_str() { "system" => 1, "mic" => 2, "both" => 3, _ => 0 };
         let rec_cursor = cap.record_cursor;
         let mut st = Box::new(OverlayState {
-            _private_fonts: private_fonts, font_face,
+            font_face, hud_font,
             snap, dimmed, hover_dimmed, snap_ctx, snap_motion, start_time, mode, save_dir: cap.save_dir,
             hex_lower: cap.copy_hex_lowercase, rgb_mode: false,
             tool_hotkeys: cap.tool_hotkeys, sel: None,
@@ -218,7 +209,7 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
             hovered_ctrl: None, wheel_hud: None,
             text_editor: None, text_cache: TextMaskCache::default(),
             layout: ToolbarLayout::default(), cursors: OverlayCursors::new(), mem_dc, dib_bmp,
-            dib_bits: bits as *mut u8, font, outcome: None,
+            dib_bits: bits as *mut u8, outcome: None,
         });
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW, cls, w!("Tomoyo Capture"), WS_POPUP,
@@ -299,50 +290,7 @@ unsafe extern "system" fn overlay_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, 
             LRESULT(1)
         }
         WM_PAINT => {
-            let mut ps = PAINTSTRUCT::default();
-            let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
-            let style = ToolbarStyleState {
-                active_tool: st.tool, active_color: st.color_idx, active_thickness: st.thickness,
-                text_size: st.text_editor.as_ref().map_or(st.text_size, |e| e.size),
-                text_bold: st.text_editor.as_ref().map_or(st.text_bold, |e| e.bold),
-                shape_filled: st.shape_filled, mosaic_blur: st.mosaic_blur,
-                allow_record: true, record_open: st.record_open, rec_is_gif: st.rec_is_gif,
-                rec_fps: st.rec_fps, rec_audio: st.rec_audio, rec_cursor: st.rec_cursor,
-            };
-            st.layout = st.sel.filter(|r| r.is_valid()).map_or_else(ToolbarLayout::default, |s| {
-                build_toolbar_layout(s, st.snap.width, st.snap.height, &style, &st.tool_hotkeys)
-            });
-            let show_loupe = st.sel.is_none() || matches!(st.drag, DragMode::Creating(_, _) | DragMode::Resizing(_, _));
-            let byte_len = (st.snap.width as usize) * (st.snap.height as usize) * 4;
-            let dst = unsafe { std::slice::from_raw_parts_mut(st.dib_bits, byte_len) };
-            compose_overlay_pixels(
-                dst, &st.snap, &st.dimmed, &st.hover_dimmed, st.sel,
-                st.snap_motion.visual_rect(), st.stack.items(),
-                (!matches!(st.drag, DragMode::MoveAnnot(..) | DragMode::EditControl(..))).then_some(st.stack.selected).flatten(),
-                st.hovered_annot, st.live_ann.as_ref(), st.cursor, show_loupe,
-                st.snap_motion.fast_moving, &st.layout, st.hovered_cmd, st.wheel_hud.as_deref(),
-            );
-            if st.sel.is_some() {
-                render_text_annotations_bgra(
-                    dst, st.snap.width, st.snap.height, 0, 0, st.stack.items(), st.font_face,
-                    Some(&mut st.text_cache),
-                );
-                if let Some(ed) = &st.text_editor {
-                    ed.paint_into_bgra(dst, st.snap.width, st.snap.height, st.font_face, &mut st.text_cache);
-                }
-                if let Some(r) = active_tool_reticle(st) {
-                    draw_active_tool_reticle(dst, st.snap.width, st.snap.height, st.cursor, r);
-                }
-            }
-            paint_overlay_gdi_labels(
-                st.mem_dc, st.font, &st.snap, st.sel, st.snap_motion.target(),
-                st.snap_motion.visual_rect(), st.snap_ctx.cycle_count,
-                st.cursor, show_loupe, &st.layout, st.hovered_cmd, st.hex_lower, st.rgb_mode, st.wheel_hud.as_deref(),
-            );
-            unsafe {
-                let _ = BitBlt(hdc, 0, 0, st.snap.width, st.snap.height, Some(st.mem_dc), 0, 0, SRCCOPY);
-                let _ = EndPaint(hwnd, &ps);
-            }
+            paint_overlay_window(st, hwnd);
             LRESULT(0)
         }
         WM_MOUSEWHEEL => { handle_mouse_wheel(st, hwnd, ((wparam.0 >> 16) as i16) as i32); LRESULT(0) }
@@ -352,42 +300,8 @@ unsafe extern "system" fn overlay_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, 
             let prev = st.drag;
             st.drag = DragMode::None;
             unsafe { let _ = ReleaseCapture(); }
-            match prev {
-                DragMode::Creating(_, _) => {
-                    if !st.sel.is_some_and(ScreenRect::is_valid) { st.sel = st.snap_motion.target().map(|c| c.rect); }
-                    if st.sel.is_some_and(ScreenRect::is_valid) {
-                        match st.mode {
-                            CaptureMode::QuickOcr => { st.execute_action(hwnd, ToolbarCmd::Ocr); return LRESULT(0); }
-                            CaptureMode::QuickTranslate => { st.execute_action(hwnd, ToolbarCmd::Translate); return LRESULT(0); }
-                            CaptureMode::Record => { st.record_open = true; }
-                            CaptureMode::Region => {}
-                        }
-                    }
-                }
-                DragMode::Drawing(_, _) => {
-                    if let Some(a) = st.live_ann.take() {
-                        let keep = match &a {
-                            Annotation::Rect { rect, .. } | Annotation::Ellipse { rect, .. } | Annotation::Mosaic { rect, .. } => rect.w >= 4 || rect.h >= 4,
-                            Annotation::Arrow { x0, y0, x1, y1, .. } => (x1 - x0).abs() + (y1 - y0).abs() >= 6,
-                            _ => true,
-                        };
-                        if keep { st.stack.push(a); }
-                    }
-                    st.pen_pts.clear();
-                }
-                DragMode::PendingTextDrag(dx, dy, ..) => {
-                    if let Some(ed) = st.text_editor.as_mut() {
-                        ed.place_caret_at(dx, dy, st.font_face);
-                        st.restart_text_caret_timer(hwnd);
-                    }
-                }
-                DragMode::MoveTextEditor(..) => {
-                    if let Some(ed) = st.text_editor.as_mut() {
-                        ed.update_layout_and_ime_anchor(st.font_face);
-                        unsafe { let _ = SetFocus(Some(ed.hwnd)); }
-                    }
-                }
-                _ => {}
+            if st.finish_pointer_drag(hwnd, prev) {
+                return LRESULT(0);
             }
             unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
             LRESULT(0)

@@ -123,8 +123,10 @@ impl AsyncPreviewLoader {
                         }
                     }
                     if ran_heavy_decode {
-                        // Release temporary file/PNG buffers from this worker thread's mimalloc heap immediately.
+                        // Release temporary file/PNG buffers & idle COM DLLs from this worker thread immediately.
                         unsafe {
+                            #[cfg(windows)]
+                            windows::Win32::System::Com::CoFreeUnusedLibrariesEx(0, None);
                             mi_collect(true);
                         }
                     }

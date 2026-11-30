@@ -8,12 +8,9 @@ use crate::screen::ScreenRect;
 use crate::win_record::SharedRecState;
 use std::path::Path;
 use std::sync::atomic::Ordering;
-use windows::Win32::Foundation::{COLORREF, HANDLE, HWND, POINT, RECT};
-use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, DrawTextW, EndPaint, SelectObject, SetBkMode, SetTextColor, DT_CENTER,
-    DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HDC, HFONT, PAINTSTRUCT, SRCCOPY,
-    TRANSPARENT,
-};
+use tomoyo_core::dwrite::{draw_text, DWriteAlign, DWriteFont};
+use windows::Win32::Foundation::{HANDLE, HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{BeginPaint, BitBlt, EndPaint, HDC, PAINTSTRUCT, SRCCOPY};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
@@ -60,7 +57,7 @@ pub(crate) fn paint_rec_hud(
     hwnd: HWND,
     dib_bits: *mut u8,
     mem_dc: HDC,
-    font: HFONT,
+    font: Option<&DWriteFont>,
     win_w: i32,
     rec_rect: ScreenRect,
     shared: &SharedRecState,
@@ -108,24 +105,19 @@ pub(crate) fn paint_rec_hud(
         _ => shared.status_note.lock().ok().and_then(|g| g.clone()).unwrap_or_else(|| "录屏已取消".into()),
     };
 
-    unsafe {
-        let old = SelectObject(mem_dc, font.into());
-        SetBkMode(mem_dc, TRANSPARENT);
-        SetTextColor(mem_dc, COLORREF(0x00FC_FAF8));
+    if let Some(font) = font {
         let txt_right = match m { 3 => win_w - 232, 4 => win_w - 40, _ => win_w - 176 };
-        let mut trc = RECT { left: 30, top: 0, right: txt_right.max(120), bottom: h };
-        let mut lw: Vec<u16> = label.encode_utf16().collect();
-        DrawTextW(mem_dc, &mut lw, &mut trc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        let trc = RECT { left: 30, top: 0, right: txt_right.max(120), bottom: h };
+        draw_text(dst, win_w, h, font, (0xF8, 0xFA, 0xFC), &label, trc, DWriteAlign::Left);
 
         for &(_, br, txt, accent, danger) in buttons {
-            let col = if accent { COLORREF(0x00FF_FFFF) } else if danger { COLORREF(0x00A5_A5FC) } else { COLORREF(0x00F0_E8E2) };
-            SetTextColor(mem_dc, col);
-            let mut brc = RECT { left: br.x, top: br.y, right: br.right(), bottom: br.bottom() };
-            let mut bw: Vec<u16> = txt.encode_utf16().collect();
-            DrawTextW(mem_dc, &mut bw, &mut brc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            let col = if accent { (0xFF, 0xFF, 0xFF) } else if danger { (0xFC, 0xA5, 0xA5) } else { (0xE2, 0xE8, 0xF0) };
+            let brc = RECT { left: br.x, top: br.y, right: br.right(), bottom: br.bottom() };
+            draw_text(dst, win_w, h, font, col, txt, brc, DWriteAlign::Center);
         }
-        let _ = SelectObject(mem_dc, old);
+    }
 
+    unsafe {
         let mut ps = PAINTSTRUCT::default();
         let hdc = BeginPaint(hwnd, &mut ps);
         let _ = BitBlt(hdc, 0, 0, win_w, h, Some(mem_dc), 0, 0, SRCCOPY);

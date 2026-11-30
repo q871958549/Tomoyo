@@ -1,52 +1,34 @@
 //! Native borderless topmost Pin-to-Desktop (`贴图`) window with wheel zoom, layered opacity,
-//! copy/save/OCR/translate right-click menu, and strictly zero GDI handle leaks.
+//! zero-trap Alt-hold click-through mode, right-click actions, and strictly zero GDI leaks.
 
 #![cfg(windows)]
 
-use crate::export::{
-    copy_bgra_to_clipboard, copy_text_to_clipboard, handoff_to_ocr_or_translate, save_bgra_as_png,
-};
+use crate::export::{copy_bgra_to_clipboard, copy_text_to_clipboard, handoff_to_ocr_or_translate};
 use crate::pin_clipboard::{
     clamp_pin_origin, compute_pin_zoom_origin, handoff_text_to_translator, virtual_desktop_rect,
 };
-use crate::save_dialog::prompt_save_png_path;
 use tomoyo_core::TomoyoConfig;
-use windows::core::{w, PCWSTR};
+use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FrameRect, GetMonitorInfoW,
-    InvalidateRect, MonitorFromPoint, SetStretchBltMode, StretchDIBits, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HALFTONE, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-    PAINTSTRUCT, SRCCOPY,
-};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, InvalidateRect, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL, VK_ESCAPE,
+    GetAsyncKeyState, GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL, VK_ESCAPE, VK_MENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetClientRect, GetCursorPos, GetMessageW, GetSystemMetrics,
-    GetWindowLongPtrW, GetWindowRect, LoadCursorW, PostQuitMessage, RegisterClassW,
-    SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    TrackPopupMenu, CS_DBLCLKS, GWLP_USERDATA, HWND_NOTOPMOST, HWND_TOPMOST,
-    IDC_SIZEALL, LWA_ALPHA, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SM_CXSCREEN,
-    SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW,
-    SW_SHOWNOACTIVATE, TPM_LEFTALIGN,
-    TPM_RETURNCMD, WM_CAPTURECHANGED, WM_CHAR, WM_DESTROY, WM_ERASEBKGND, WM_IME_COMPOSITION,
-    WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONDBLCLK,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
+    GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, KillTimer, LoadCursorW, PostQuitMessage,
+    RegisterClassW, SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, CS_DBLCLKS, GWL_EXSTYLE, GWLP_USERDATA, IDC_SIZEALL, LWA_ALPHA, MSG, SM_CXSCREEN,
+    SM_CYSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
+    SW_SHOW, SW_SHOWNOACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_DESTROY, WM_ERASEBKGND,
+    WM_IME_COMPOSITION, WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONDBLCLK,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCLBUTTONDBLCLK,
-    WM_NCMBUTTONUP, WM_NCRBUTTONUP, WM_PAINT, WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_NCMBUTTONUP, WM_NCRBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-const CMD_COPY: u32 = 1;
-const CMD_COPY_IMG: u32 = 8;
-const CMD_SAVE: u32 = 2;
-const CMD_OCR: u32 = 3;
-const CMD_TRANSLATE: u32 = 4;
-const CMD_TOPMOST: u32 = 5;
-const CMD_RESET: u32 = 6;
-const CMD_CLOSE: u32 = 7;
+const TIMER_GHOST_PEEK: usize = 801;
 
 #[derive(Default)]
 struct DragState {
@@ -57,29 +39,32 @@ struct DragState {
     start_y: i32,
 }
 
-struct PinState {
-    img_w: u32,
-    img_h: u32,
-    bgra: Vec<u8>,
-    source_text: Option<String>,
-    scale: f32,
-    opacity_pct: u8,
-    topmost: bool,
-    toggle_msg: u32,
-    hidden_by_boss: bool,
-    save_dir: String,
+pub(crate) struct PinState {
+    pub(crate) img_w: u32,
+    pub(crate) img_h: u32,
+    pub(crate) bgra: Vec<u8>,
+    pub(crate) source_text: Option<String>,
+    pub(crate) scale: f32,
+    pub(crate) opacity_pct: u8,
+    pub(crate) topmost: bool,
+    pub(crate) click_through: bool,
+    pub(crate) ghost_alt_paused: bool,
+    pub(crate) pre_ghost_opacity: u8,
+    pub(crate) toggle_msg: u32,
+    pub(crate) hidden_by_boss: bool,
+    pub(crate) save_dir: String,
     drag: DragState,
 }
 
 impl PinState {
-    fn apply_opacity(&self, hwnd: HWND) {
+    pub(crate) fn apply_opacity(&self, hwnd: HWND) {
         let alpha = ((self.opacity_pct as u16 * 255) / 100).clamp(50, 255) as u8;
         unsafe {
             let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA);
         }
     }
 
-    fn apply_zoom(&self, hwnd: HWND, cursor: Option<POINT>) {
+    pub(crate) fn apply_zoom(&self, hwnd: HWND, cursor: Option<POINT>) {
         let mut rc = RECT::default();
         unsafe { let _ = GetWindowRect(hwnd, &mut rc); }
         let nw = ((self.img_w as f32) * self.scale).round().clamp(48.0, 4096.0) as i32;
@@ -91,81 +76,47 @@ impl PinState {
         }
     }
 
-    fn show_context_menu(&mut self, hwnd: HWND) {
-        unsafe {
-            let Ok(menu) = CreatePopupMenu() else { return };
-            if self.source_text.is_some() {
-                let _ = AppendMenuW(menu, MF_STRING, CMD_COPY as usize, w!("复制原始文本 (Ctrl+C)"));
-                let _ = AppendMenuW(menu, MF_STRING, CMD_COPY_IMG as usize, w!("复制为图片"));
-            } else {
-                let _ = AppendMenuW(menu, MF_STRING, CMD_COPY as usize, w!("复制图片 (Ctrl+C)"));
-            }
-            let _ = AppendMenuW(menu, MF_STRING, CMD_SAVE as usize, w!("保存为 PNG (Ctrl+S)"));
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            if self.source_text.is_none() {
-                let _ = AppendMenuW(menu, MF_STRING, CMD_OCR as usize, w!("OCR 识图取字 (O)"));
-            }
-            let _ = AppendMenuW(
-                menu,
-                MF_STRING,
-                CMD_TRANSLATE as usize,
-                if self.source_text.is_some() { w!("翻译原文 (L)") } else { w!("截图翻译 (L)") },
-            );
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let top_flag = if self.topmost { MF_STRING | MF_CHECKED } else { MF_STRING | MF_UNCHECKED };
-            let _ = AppendMenuW(menu, top_flag, CMD_TOPMOST as usize, w!("窗口置顶 (Topmost)"));
-            let _ = AppendMenuW(menu, MF_STRING, CMD_RESET as usize, w!("重置 100% 尺寸与不透明度"));
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, CMD_CLOSE as usize, w!("关闭贴图 (双击 / 中键 / Esc)"));
-
-            let mut pt = POINT::default();
-            let _ = GetCursorPos(&mut pt);
-            let _ = SetForegroundWindow(hwnd);
-            let cmd = TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_RETURNCMD, pt.x, pt.y, Some(0), hwnd, None).0 as u32;
-            let _ = DestroyMenu(menu);
-
-            match cmd {
-                CMD_COPY => {
-                    if let Some(txt) = &self.source_text {
-                        copy_text_to_clipboard(txt);
-                    } else {
-                        let _ = copy_bgra_to_clipboard(self.img_w, self.img_h, &self.bgra);
-                    }
-                }
-                CMD_COPY_IMG => { let _ = copy_bgra_to_clipboard(self.img_w, self.img_h, &self.bgra); }
-                CMD_SAVE => self.save_png_interactive(hwnd),
-                CMD_OCR => { let _ = handoff_to_ocr_or_translate(self.img_w, self.img_h, &self.bgra, false); }
-                CMD_TRANSLATE => {
-                    if let Some(txt) = &self.source_text {
-                        handoff_text_to_translator(txt);
-                    } else {
-                        let _ = handoff_to_ocr_or_translate(self.img_w, self.img_h, &self.bgra, true);
-                    }
-                }
-                CMD_TOPMOST => {
-                    self.topmost = !self.topmost;
-                    let after = if self.topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
-                    let _ = SetWindowPos(hwnd, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                }
-                CMD_RESET => {
-                    self.scale = 1.0;
-                    self.opacity_pct = 100;
-                    self.apply_opacity(hwnd);
-                    self.apply_zoom(hwnd, None);
-                }
-                CMD_CLOSE => { let _ = DestroyWindow(hwnd); }
-                _ => {}
-            }
+    pub(crate) fn set_click_through(&mut self, hwnd: HWND, enable: bool) {
+        if enable == self.click_through {
+            return;
         }
+        self.click_through = enable;
+        self.ghost_alt_paused = false;
+        if enable {
+            self.pre_ghost_opacity = self.opacity_pct;
+            if self.opacity_pct > 80 {
+                self.opacity_pct = 75;
+                self.apply_opacity(hwnd);
+            }
+            set_transparent_ex_style(hwnd, true);
+            unsafe { let _ = SetTimer(Some(hwnd), TIMER_GHOST_PEEK, 120, None); }
+        } else {
+            unsafe { let _ = KillTimer(Some(hwnd), TIMER_GHOST_PEEK); }
+            set_transparent_ex_style(hwnd, false);
+            self.opacity_pct = self.pre_ghost_opacity;
+            self.apply_opacity(hwnd);
+        }
+        unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
     }
+}
 
-    fn save_png_interactive(&self, hwnd: HWND) {
-        let top = |z| unsafe { let _ = SetWindowPos(hwnd, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); };
-        if self.topmost { top(HWND_NOTOPMOST); }
-        if let Some(path) = prompt_save_png_path(Some(hwnd), &self.save_dir) {
-            let _ = save_bgra_as_png(&path, self.img_w, self.img_h, &self.bgra);
+fn set_transparent_ex_style(hwnd: HWND, transparent: bool) {
+    unsafe {
+        let cur = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let flag = WS_EX_TRANSPARENT.0 as isize;
+        let next = if transparent { cur | flag } else { cur & !flag };
+        if next != cur {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
         }
-        if self.topmost { top(HWND_TOPMOST); }
     }
 }
 
@@ -220,14 +171,18 @@ pub fn run_pin_window_with_text(
         let py = raw_y.clamp(work.top + 16, (work.bottom - init_h - 16).max(work.top + 16));
 
         let cap = cfg.capture.with_plugin_overrides(cfg.plugin_settings.get(tomoyo_core::PLUGIN_CAPTURE));
+        let init_op = cap.pin_opacity.clamp(30, 100);
         let mut st = Box::new(PinState {
             img_w: width,
             img_h: height,
             bgra,
             source_text,
             scale: init_scale,
-            opacity_pct: cap.pin_opacity.clamp(30, 100),
+            opacity_pct: init_op,
             topmost: true,
+            click_through: false,
+            ghost_alt_paused: false,
+            pre_ghost_opacity: init_op,
             toggle_msg: crate::region_prefs::toggle_all_pins_msg(),
             hidden_by_boss: false,
             save_dir: cap.save_dir,
@@ -277,13 +232,30 @@ unsafe extern "system" fn pin_wndproc(
     let st = unsafe { &mut *ptr };
 
     if st.toggle_msg != 0 && msg == st.toggle_msg {
-        st.hidden_by_boss = !st.hidden_by_boss;
-        unsafe { let _ = ShowWindow(hwnd, if st.hidden_by_boss { SW_HIDE } else { SW_SHOWNOACTIVATE }); }
+        if st.click_through && !st.hidden_by_boss {
+            st.set_click_through(hwnd, false);
+        } else {
+            st.hidden_by_boss = !st.hidden_by_boss;
+            unsafe { let _ = ShowWindow(hwnd, if st.hidden_by_boss { SW_HIDE } else { SW_SHOWNOACTIVATE }); }
+        }
         return LRESULT(0);
     }
 
     match msg {
         WM_ERASEBKGND => LRESULT(1),
+        WM_TIMER if wparam.0 == TIMER_GHOST_PEEK => {
+            if st.click_through {
+                let alt_down = unsafe { (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0 };
+                if alt_down && !st.ghost_alt_paused {
+                    st.ghost_alt_paused = true;
+                    set_transparent_ex_style(hwnd, false);
+                } else if !alt_down && st.ghost_alt_paused {
+                    st.ghost_alt_paused = false;
+                    set_transparent_ex_style(hwnd, true);
+                }
+            }
+            LRESULT(0)
+        }
         WM_LBUTTONDOWN => {
             let mut pt = POINT::default();
             let mut rc = RECT::default();
@@ -331,52 +303,7 @@ unsafe extern "system" fn pin_wndproc(
             LRESULT(0)
         }
         WM_PAINT => {
-            let mut ps = PAINTSTRUCT::default();
-            let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
-            let mut rc = RECT::default();
-            unsafe { let _ = GetClientRect(hwnd, &mut rc); }
-            let cw = (rc.right - rc.left).max(1);
-            let ch = (rc.bottom - rc.top).max(1);
-            let bmi = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: st.img_w as i32,
-                    biHeight: -(st.img_h as i32),
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            unsafe {
-                let _ = SetStretchBltMode(hdc, HALFTONE);
-                StretchDIBits(
-                    hdc,
-                    0,
-                    0,
-                    cw,
-                    ch,
-                    0,
-                    0,
-                    st.img_w as i32,
-                    st.img_h as i32,
-                    Some(st.bgra.as_ptr() as *const std::ffi::c_void),
-                    &bmi,
-                    DIB_RGB_COLORS,
-                    SRCCOPY,
-                );
-                let outer_brush = CreateSolidBrush(COLORREF(0x003B_291E));
-                let _ = FrameRect(hdc, &rc, outer_brush);
-                let _ = DeleteObject(outer_brush.into());
-                if cw > 4 && ch > 4 {
-                    let inner = RECT { left: 1, top: 1, right: cw - 1, bottom: ch - 1 };
-                    let accent_brush = CreateSolidBrush(COLORREF(0x00F6_823B));
-                    let _ = FrameRect(hdc, &inner, accent_brush);
-                    let _ = DeleteObject(accent_brush.into());
-                }
-                let _ = EndPaint(hwnd, &ps);
-            }
+            st.paint(hwnd);
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {
@@ -410,32 +337,36 @@ unsafe extern "system" fn pin_wndproc(
             LRESULT(0)
         }
         WM_IME_SETCONTEXT | WM_IME_STARTCOMPOSITION | WM_IME_COMPOSITION | WM_CHAR => LRESULT(0),
+        WM_SYSKEYDOWN => {
+            let vk = crate::overlay_ime::resolve_physical_vk(hwnd, wparam.0 as u16, lparam);
+            if vk == b'X' as u16 {
+                st.set_click_through(hwnd, !st.click_through);
+                LRESULT(0)
+            } else {
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            }
+        }
         WM_KEYDOWN => {
             let vk = crate::overlay_ime::resolve_physical_vk(hwnd, wparam.0 as u16, lparam);
             let ctrl = unsafe { (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0 };
             if vk == VK_ESCAPE.0 {
                 unsafe { let _ = DestroyWindow(hwnd); }
             } else if ctrl && vk == b'C' as u16 {
-                if let Some(txt) = &st.source_text {
-                    copy_text_to_clipboard(txt);
-                } else {
-                    let _ = copy_bgra_to_clipboard(st.img_w, st.img_h, &st.bgra);
-                }
+                if let Some(txt) = &st.source_text { copy_text_to_clipboard(txt); } else { let _ = copy_bgra_to_clipboard(st.img_w, st.img_h, &st.bgra); }
             } else if ctrl && vk == b'S' as u16 {
-                st.save_png_interactive(hwnd);
+                st.save_image_interactive(hwnd);
             } else if vk == b'O' as u16 {
                 let _ = handoff_to_ocr_or_translate(st.img_w, st.img_h, &st.bgra, false);
             } else if vk == b'L' as u16 {
-                if let Some(txt) = &st.source_text {
-                    handoff_text_to_translator(txt);
-                } else {
-                    let _ = handoff_to_ocr_or_translate(st.img_w, st.img_h, &st.bgra, true);
-                }
+                if let Some(txt) = &st.source_text { handoff_text_to_translator(txt); } else { let _ = handoff_to_ocr_or_translate(st.img_w, st.img_h, &st.bgra, true); }
             }
             LRESULT(0)
         }
         WM_DESTROY => {
-            unsafe { PostQuitMessage(0); }
+            unsafe {
+                let _ = KillTimer(Some(hwnd), TIMER_GHOST_PEEK);
+                PostQuitMessage(0);
+            }
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },

@@ -28,8 +28,8 @@
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│  v4.1~v5.0 · [Stage 5 · Wave 1 ✅] 热点去债(棘轮≤78) · 跨机 Profile 档案同步 │
-│             后续：MCP/AI 短命工作台 · `proj`/`ssh` 隔离插件 · v4.0.0 GA 发版 │
+│  v4.1~v5.0 · [Stage 5 · Wave 1~4 ✅] 统一纯 CPU DirectWrite · 棘轮≤66       │
+│             settings 291.8KB 瘦身 · 截图微调/多格式另存 · 贴图点击穿透       │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  v4.0.0 · [Wave 1 + Wave 2 就绪 ✅] GlobalShortcuts Portal 闭环 · 契约冻结   │
 │           macOS AppKit/Carbon 桥接 · Linux ARM64 Release & SDK 自动发布清单  │
@@ -561,6 +561,11 @@
    - **[Wave 3 已完成 ✅ · 隔离扩展收口] 高频开发者生态插件与 Flows 3.0 空间布局联动（`v4.0.0` GA Tag / 商店上架待用户确认后触发）**：
      - 新增独立隔离的 `dev.tomoyo.projects`（[`plugins/official-projects`](../plugins/official-projects) · 零 `git` 子进程读取 `.git/HEAD` 与 `origin` 远程 URL，支持 `@branch` 过滤与直开编辑器/终端）与 `dev.tomoyo.ssh`（[`plugins/official-ssh`](../plugins/official-ssh) · 严格只读 `~/.ssh/config` 与 `Include` 通配目录、拒绝前导 `-` 注入、绝不触碰私钥，一键终端速连）；
      - Flows 3.0 新增 [`FlowStepKind::WindowLayout`](../crates/tomoyo-core/src/flows.rs) 原语（内置工作流 `focus` + 可视化配置，联动 `dev.tomoyo.winlayout` 按情景调整窗口布局，同步接入 Linux/Windows 工作流执行器、CLI 干跑与双端发布流水线）。
+
+   - **[Wave 4 已完成 ✅] 统一纯 CPU DirectWrite 渲染、工程天花板瘦身与截图/贴图日常打磨**：
+     - **统一纯 CPU DirectWrite 与线性光文字混合（[`dwrite.rs`](../crates/tomoyo-core/src/dwrite.rs) + [`color_lut.rs`](../crates/tomoyo-core/src/color_lut.rs)）**：将 `DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC` + IEC 61966-2-1 线性光 LUT 下沉至 `tomoyo-core`，彻底清退 `tomoyo-capture` 截图提示卡、标注栏、长截图与录屏 HUD 的 GDI 字体渲染（零 Direct2D/WARP、零 GDI/USER 句柄泄漏）；
+     - **工程天花板治理（`settings.html = 291.8 KB` · 软水位棘轮 `78 → 66`）**：抽取设置中心公共样式 [`settings-shared.css`](../frontend/src/styles/settings-shared.css)（保留共享 UI 原语按需局部样式以守住各插件独立包体积）；并拆分 `annotate` / `overlay` / `overlay_input` / `pin_window` / `export` / `icon_extract` / `window/mod` / `snap_detect` / `win_record` / `tomoyo-capture/main` / `sanitize` / `preview_docs` 等 440+ 行热点模块，将超 380 行文件软水位棘轮由 **`78` 压降至 `66`（当前 `65/66`）**；
+     - **截图与桌面贴图日常顺手度升级**：选中矢量标注支持方向键 `1px` / `Shift+方向键 8px` 像素级微调与撤销/重做 HUD 提示（[`overlay_keys.rs`](../crates/tomoyo-capture/src/overlay_keys.rs)）；`Ctrl+S` 升级为 `PNG / JPEG (WIC) / BMP` 三格式可选另存（[`save_dialog.rs`](../crates/tomoyo-capture/src/save_dialog.rs) + [`wic_encode.rs`](../crates/tomoyo-core/src/wic_encode.rs)）；桌面贴图新增鼠标点击穿透模式（[`pin_window.rs`](../crates/tomoyo-capture/src/pin_window.rs) + [`pin_menu.rs`](../crates/tomoyo-capture/src/pin_menu.rs)，支持 `WS_EX_TRANSPARENT` + 柔紫微边、`Alt` 暂态悬停恢复、`Alt+X` 切换及老板键优先退出穿透）。
 
 ---
 

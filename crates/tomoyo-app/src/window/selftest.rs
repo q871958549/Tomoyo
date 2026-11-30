@@ -109,13 +109,18 @@ impl AppShell {
 
     pub fn compact_os_heaps(&self) {
         unsafe {
+            mi_collect(true);
             windows::Win32::System::Com::CoFreeUnusedLibrariesEx(0, None);
             mi_collect(true);
-            if let Ok(heap) = windows::Win32::System::Memory::GetProcessHeap() {
-                let _ = windows::Win32::System::Memory::HeapCompact(
-                    heap,
-                    windows::Win32::System::Memory::HEAP_FLAGS(0),
-                );
+            let mut heaps = [windows::Win32::Foundation::HANDLE::default(); 64];
+            let count = windows::Win32::System::Memory::GetProcessHeaps(&mut heaps) as usize;
+            for &h in &heaps[..count.min(heaps.len())] {
+                if !h.is_invalid() {
+                    let _ = windows::Win32::System::Memory::HeapCompact(
+                        h,
+                        windows::Win32::System::Memory::HEAP_FLAGS(0),
+                    );
+                }
             }
         }
     }

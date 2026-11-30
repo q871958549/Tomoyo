@@ -175,20 +175,3 @@
   </div>
 </div>
 
-<style>
-  .thm-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-  .thm-card { text-align: left; padding: 10px; border-radius: 10px; border: 1.5px solid var(--border); background: var(--canvas); cursor: pointer; }
-  .thm-card.is-on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
-  .thm-sw { height: 64px; border-radius: 7px; padding: 7px; display: flex; flex-direction: column; gap: 5px; margin-bottom: 7px; border: 1px solid rgba(128,128,128,.2); }
-  .sw-b { height: 6px; width: 42%; border-radius: 3px; }
-  .sw-r { height: 14px; border-radius: 4px; display: flex; align-items: center; padding: 0 6px; }
-  .sw-r span { height: 4px; width: 65%; border-radius: 2px; opacity: .75; }
-  .tp-box { border-radius: 9px; padding: 6px; display: flex; flex-direction: column; gap: 4px; background: var(--canvas); border: 1px solid var(--border); }
-  .tp-r { display: flex; align-items: center; gap: 9px; padding: 6px 8px; border-radius: 7px; border: 1px solid transparent; }
-  .tp-r.is-on { background: var(--accent-soft); border-color: var(--accent); }
-  .tp-i { width: 26px; height: 26px; border-radius: 6px; background: var(--accent); color: #fff; font-weight: 600; font-size: 9.5px; display: grid; place-items: center; flex-shrink: 0; }
-  .tp-m { flex: 1; min-width: 0; line-height: 1.3; white-space: nowrap; overflow: hidden; }
-  .tp-m div { overflow: hidden; text-overflow: ellipsis; }
-  .tp-m mark { background: none; color: var(--accent); }
-  .tp-s { color: var(--muted); }
-</style>

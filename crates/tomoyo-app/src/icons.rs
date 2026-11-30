@@ -115,6 +115,7 @@ impl IconCache {
         self.epoch.fetch_add(1, Ordering::AcqRel);
         self.cache.clear();
         self.pending.clear();
+        self.pending.shrink_to_fit();
         self.notify_queued.store(false, Ordering::Release);
         while self.res_rx.try_recv().is_ok() {}
         self.in_flight.fetch_add(1, Ordering::AcqRel);

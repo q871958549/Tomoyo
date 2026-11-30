@@ -1,7 +1,17 @@
-//! Image clipboard (`CF_DIB`), PNG persistence, and direct OCR / Screenshot-Translate handoff.
+//! Image persistence (`PNG / JPEG / BMP`) & OCR / Screenshot-Translate handoff.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use tomoyo_core::{data_dir, logs_dir, TomoyoConfig};
+
+#[cfg(windows)]
+pub use crate::export_clipboard::{
+    copy_bgra_to_clipboard, copy_text_to_clipboard, read_clipboard_image_bgra,
+};
+#[cfg(target_os = "linux")]
+pub use crate::linux_clip::{
+    copy_bgra_to_clipboard, copy_text_to_clipboard, read_clipboard_image_bgra,
+};
 
 pub fn default_save_dir(custom_dir: &str) -> PathBuf {
     let dir = if !custom_dir.trim().is_empty() && Path::new(custom_dir.trim()).is_dir() {
@@ -50,6 +60,65 @@ pub fn save_bgra_as_png(path: &Path, width: u32, height: u32, bgra: &[u8]) -> Re
         .map_err(|e| format!("png data: {e}"))
 }
 
+/// Pure-Rust 24-bit uncompressed BMP encoder (4-byte aligned bottom-up BGR rows).
+pub fn save_bgra_as_bmp(path: &Path, width: u32, height: u32, bgra: &[u8]) -> Result<(), String> {
+    if width == 0 || height == 0 || bgra.len() < (width as usize) * (height as usize) * 4 {
+        return Err("invalid image buffer for BMP".into());
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let row_stride = (width as usize * 3 + 3) & !3;
+    let img_bytes = row_stride * (height as usize);
+    let file_size = 54 + img_bytes as u32;
+    let mut out = Vec::with_capacity(file_size as usize);
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&file_size.to_le_bytes());
+    out.extend_from_slice(&[0u8; 4]);
+    out.extend_from_slice(&54u32.to_le_bytes());
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&(width as i32).to_le_bytes());
+    out.extend_from_slice(&(height as i32).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&24u16.to_le_bytes());
+    out.extend_from_slice(&[0u8; 4]);
+    out.extend_from_slice(&(img_bytes as u32).to_le_bytes());
+    out.extend_from_slice(&[0u8; 16]);
+    let pad = row_stride - (width as usize) * 3;
+    for y in (0..(height as usize)).rev() {
+        let row = &bgra[y * (width as usize) * 4..(y + 1) * (width as usize) * 4];
+        for px in row.chunks_exact(4) {
+            out.extend_from_slice(&px[..3]);
+        }
+        out.extend(std::iter::repeat_n(0u8, pad));
+    }
+    let mut f = std::fs::File::create(path).map_err(|e| format!("create bmp: {e}"))?;
+    f.write_all(&out).map_err(|e| format!("write bmp: {e}"))
+}
+
+/// Dispatches saving a BGRA buffer by destination path extension (`.jpg`/`.jpeg`, `.bmp`, or `.png`).
+pub fn save_bgra_by_path(path: &Path, width: u32, height: u32, bgra: &[u8]) -> Result<(), String> {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "jpg" | "jpeg" => {
+            #[cfg(windows)]
+            {
+                tomoyo_core::wic_encode::save_bgra_as_jpeg(path, width, height, bgra)
+            }
+            #[cfg(not(windows))]
+            {
+                save_bgra_as_png(path, width, height, bgra)
+            }
+        }
+        "bmp" => save_bgra_as_bmp(path, width, height, bgra),
+        _ => save_bgra_as_png(path, width, height, bgra),
+    }
+}
+
 pub fn load_png_as_bgra(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
     let file = std::fs::File::open(path).map_err(|e| format!("open png: {e}"))?;
     let mut dec = png::Decoder::new(std::io::BufReader::new(file));
@@ -85,163 +154,6 @@ pub fn load_png_as_bgra(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
     Ok((w, h, bgra))
 }
 
-#[cfg(windows)]
-pub fn copy_bgra_to_clipboard(width: u32, height: u32, bgra: &[u8]) -> Result<(), String> {
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::Graphics::Gdi::{BITMAPINFOHEADER, BI_RGB};
-    use windows::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
-    };
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-
-    let hdr_size = std::mem::size_of::<BITMAPINFOHEADER>();
-    let row_bytes = (width as usize) * 4;
-    let total = hdr_size + row_bytes * (height as usize);
-    let bmi = BITMAPINFOHEADER {
-        biSize: hdr_size as u32,
-        biWidth: width as i32,
-        biHeight: height as i32, // bottom-up standard CF_DIB for maximum app compatibility
-        biPlanes: 1,
-        biBitCount: 32,
-        biCompression: BI_RGB.0,
-        biSizeImage: (row_bytes * height as usize) as u32,
-        ..Default::default()
-    };
-
-    unsafe {
-        if OpenClipboard(None).is_err() {
-            return Err("OpenClipboard failed".into());
-        }
-        let _ = EmptyClipboard();
-        let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, total) else {
-            let _ = CloseClipboard();
-            return Err("GlobalAlloc CF_DIB failed".into());
-        };
-        let ptr = GlobalLock(hmem) as *mut u8;
-        if ptr.is_null() {
-            let _ = CloseClipboard();
-            return Err("GlobalLock failed".into());
-        }
-        std::ptr::copy_nonoverlapping(&bmi as *const _ as *const u8, ptr, hdr_size);
-        let dst_pixels = std::slice::from_raw_parts_mut(ptr.add(hdr_size), row_bytes * height as usize);
-        for y in 0..(height as usize) {
-            let src_y = (height as usize - 1) - y;
-            let src = &bgra[src_y * row_bytes..(src_y + 1) * row_bytes];
-            dst_pixels[y * row_bytes..(y + 1) * row_bytes].copy_from_slice(src);
-        }
-        let _ = GlobalUnlock(hmem);
-        let ok = SetClipboardData(8, Some(HANDLE(hmem.0))).is_ok(); // CF_DIB = 8
-        let _ = CloseClipboard();
-        if ok { Ok(()) } else { Err("SetClipboardData(CF_DIB) failed".into()) }
-    }
-}
-
-#[cfg(windows)]
-pub fn copy_text_to_clipboard(text: &str) {
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
-    };
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-
-    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    let bytes = wide.len() * 2;
-    unsafe {
-        if OpenClipboard(None).is_err() {
-            return;
-        }
-        let _ = EmptyClipboard();
-        if let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes) {
-            let ptr = GlobalLock(hmem) as *mut u16;
-            if !ptr.is_null() {
-                std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
-                let _ = GlobalUnlock(hmem);
-                let _ = SetClipboardData(13, Some(HANDLE(hmem.0))); // CF_UNICODETEXT = 13
-            }
-        }
-        let _ = CloseClipboard();
-    }
-}
-
-#[cfg(windows)]
-pub fn read_clipboard_image_bgra() -> Option<(u32, u32, Vec<u8>)> {
-    use windows::Win32::Foundation::HGLOBAL;
-    use windows::Win32::Graphics::Gdi::BITMAPINFOHEADER;
-    use windows::Win32::System::DataExchange::{
-        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
-    };
-    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
-
-    unsafe {
-        if IsClipboardFormatAvailable(8).is_err() {
-            return None;
-        }
-        let mut opened = false;
-        for attempt in 0..6 {
-            if OpenClipboard(None).is_ok() {
-                opened = true;
-                break;
-            }
-            if attempt < 5 {
-                std::thread::sleep(std::time::Duration::from_millis(15));
-            }
-        }
-        if !opened {
-            return None;
-        }
-        let res = (|| -> Option<(u32, u32, Vec<u8>)> {
-            let h = GetClipboardData(8).ok()?;
-            let hg = HGLOBAL(h.0);
-            let total = GlobalSize(hg);
-            let min_hdr = std::mem::size_of::<BITMAPINFOHEADER>();
-            if total < min_hdr {
-                return None;
-            }
-            let ptr = GlobalLock(hg) as *const u8;
-            if ptr.is_null() {
-                return None;
-            }
-            let hdr = &*(ptr as *const BITMAPINFOHEADER);
-            let w = hdr.biWidth.unsigned_abs();
-            let h_px = hdr.biHeight.unsigned_abs();
-            let bpp = hdr.biBitCount as usize;
-            let top_down = hdr.biHeight < 0;
-            let out = if (bpp == 24 || bpp == 32) && w > 0 && h_px > 0 && w <= 8192 && h_px <= 8192 {
-                let mut offset = hdr.biSize as usize;
-                if hdr.biCompression == 3 && hdr.biSize == 40 {
-                    offset += 12;
-                }
-                let src_stride = (w as usize * bpp).div_ceil(32) * 4;
-                if offset + src_stride * (h_px as usize) <= total {
-                    let pixels = std::slice::from_raw_parts(ptr.add(offset), src_stride * (h_px as usize));
-                    let mut bgra = vec![0u8; (w as usize) * (h_px as usize) * 4];
-                    for y in 0..(h_px as usize) {
-                        let sy = if top_down { y } else { (h_px as usize - 1) - y };
-                        let row = &pixels[sy * src_stride..(sy + 1) * src_stride];
-                        for x in 0..(w as usize) {
-                            let s = x * (bpp / 8);
-                            let d = (y * (w as usize) + x) * 4;
-                            bgra[d] = row[s];
-                            bgra[d + 1] = row[s + 1];
-                            bgra[d + 2] = row[s + 2];
-                            bgra[d + 3] = 255;
-                        }
-                    }
-                    Some((w, h_px, bgra))
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            let _ = GlobalUnlock(hg);
-            out
-        })();
-        let _ = CloseClipboard();
-        res
-    }
-}
-
 fn find_sibling_exe(name: &str) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
@@ -255,11 +167,6 @@ fn find_sibling_exe(name: &str) -> Option<PathBuf> {
     }
     None
 }
-
-#[cfg(target_os = "linux")]
-pub use crate::linux_clip::{
-    copy_bgra_to_clipboard, copy_text_to_clipboard, read_clipboard_image_bgra,
-};
 
 #[cfg(any(windows, target_os = "linux"))]
 pub fn locate_plugin_ui(folder_name: &str) -> Option<PathBuf> {
@@ -332,8 +239,7 @@ fn run_offline_ocr_json(width: u32, height: u32, bgra: &[u8]) -> Result<(PathBuf
     save_bgra_as_png(&img_path, width, height, bgra)?;
 
     let ocr_name = if cfg!(windows) { "tomoyo-plugin-ocr.exe" } else { "tomoyo-plugin-ocr" };
-    let ocr_exe = find_sibling_exe(ocr_name)
-        .ok_or_else(|| format!("未找到 {ocr_name}"))?;
+    let ocr_exe = find_sibling_exe(ocr_name).ok_or_else(|| format!("未找到 {ocr_name}"))?;
     let mut cmd = std::process::Command::new(&ocr_exe);
     cmd.args(["--recognize", &img_path.to_string_lossy(), "--json"]);
     #[cfg(windows)]
@@ -363,8 +269,6 @@ fn run_offline_ocr_json(width: u32, height: u32, bgra: &[u8]) -> Result<(PathBuf
     Ok((img_path, parsed))
 }
 
-/// Runs offline OCR and directly copies clean extracted text to clipboard (for `Shift+C` direct extract).
-/// Locates the standalone `builtin-ocr/ui/index.html` Hybrid plugin UI entrypoint across plugin roots.
 #[cfg(any(windows, target_os = "linux"))]
 fn locate_ocr_plugin_ui() -> Option<std::path::PathBuf> {
     let rel = std::path::Path::new("plugins").join("builtin-ocr").join("ui").join("index.html");
@@ -404,7 +308,6 @@ fn spawn_ocr_hybrid_viewer(host_exe: &Path, theme: &str, img_path: &Path) -> Res
     Ok(())
 }
 
-/// Falls back to opening OCR Inspector if no readable text was detected.
 #[cfg(any(windows, target_os = "linux"))]
 pub fn handoff_ocr_copy_direct(width: u32, height: u32, bgra: &[u8]) -> Result<(), String> {
     let (img_path, parsed) = run_offline_ocr_json(width, height, bgra)?;
@@ -415,27 +318,53 @@ pub fn handoff_ocr_copy_direct(width: u32, height: u32, bgra: &[u8]) -> Result<(
     }
     let cfg = TomoyoConfig::load_or_create();
     let host_name = if cfg!(windows) { "tomoyo-webview-host.exe" } else { "tomoyo-webview-host" };
-    let host_exe = find_sibling_exe(host_name)
-        .ok_or_else(|| format!("未找到 {host_name}"))?;
+    let host_exe = find_sibling_exe(host_name).ok_or_else(|| format!("未找到 {host_name}"))?;
     spawn_ocr_hybrid_viewer(&host_exe, &cfg.theme, &img_path)
 }
 
-/// Saves screenshot PNG, invokes `tomoyo-plugin-ocr.exe --json` offline, and opens either
-/// the standalone Hybrid OCR viewer or Translator.
 #[cfg(any(windows, target_os = "linux"))]
 pub fn handoff_to_ocr_or_translate(width: u32, height: u32, bgra: &[u8], translate: bool) -> Result<(), String> {
     let (img_path, parsed) = run_offline_ocr_json(width, height, bgra)?;
     let recognized = parsed.get("text").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-
     let cfg = TomoyoConfig::load_or_create();
     let host_name = if cfg!(windows) { "tomoyo-webview-host.exe" } else { "tomoyo-webview-host" };
-    let host_exe = find_sibling_exe(host_name)
-        .ok_or_else(|| format!("未找到 {host_name}"))?;
-
+    let host_exe = find_sibling_exe(host_name).ok_or_else(|| format!("未找到 {host_name}"))?;
     if translate {
         spawn_translate_hybrid_viewer(&recognized)?;
     } else {
         spawn_ocr_hybrid_viewer(&host_exe, &cfg.theme, &img_path)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saves_png_bmp_and_jpeg_cleanly() {
+        let _gui_guard = crate::PROCESS_GUI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("tomoyo_exp_fmt_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (w, h) = (17u32, 9u32);
+        let bgra = vec![0x66u8; (w * h * 4) as usize];
+
+        let png_p = dir.join("out.png");
+        save_bgra_by_path(&png_p, w, h, &bgra).unwrap();
+        assert_eq!(&std::fs::read(&png_p).unwrap()[..4], b"\x89PNG");
+
+        let bmp_p = dir.join("out.bmp");
+        save_bgra_by_path(&bmp_p, w, h, &bgra).unwrap();
+        let bmp_raw = std::fs::read(&bmp_p).unwrap();
+        assert_eq!(&bmp_raw[..2], b"BM");
+        assert_eq!(bmp_raw.len(), 54 + (((w as usize * 3 + 3) & !3) * h as usize));
+
+        #[cfg(windows)]
+        {
+            let jpg_p = dir.join("out.jpg");
+            save_bgra_by_path(&jpg_p, w, h, &bgra).unwrap();
+            assert_eq!(&std::fs::read(&jpg_p).unwrap()[..2], &[0xFF, 0xD8]);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

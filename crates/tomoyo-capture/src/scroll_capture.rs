@@ -6,8 +6,9 @@
 
 #![cfg(windows)]
 
-use crate::export::{copy_bgra_to_clipboard, save_bgra_as_png};
-use crate::save_dialog::prompt_save_png_path;
+use crate::export::{copy_bgra_to_clipboard, save_bgra_by_path};
+use crate::pin_card::resolve_ui_font_face;
+use crate::save_dialog::prompt_save_image_path;
 use crate::scroll_hud::{
     build_hud_buttons, capture_region_bgra, frame_wndproc, paint_hud_canvas, send_scroll_step,
     HudBtn, HudCmd, HUD_H, HUD_W,
@@ -15,13 +16,13 @@ use crate::scroll_hud::{
 use crate::scroll_preview::LivePreviewStrip;
 use crate::stitch::{frame_mean_diff, ScrollAxis, StitchCanvas, StitchOutcome};
 use std::ffi::c_void;
-use windows::core::{w, PCWSTR};
+use tomoyo_core::dwrite::{create_dwrite_font, DWriteFont};
+use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject,
-    EndPaint, InvalidateRect, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS,
-    FF_DONTCARE, FW_NORMAL, HBITMAP, HDC, HFONT, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY,
+    BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject,
+    EndPaint, InvalidateRect, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+    HBITMAP, HDC, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_SPACE};
@@ -62,14 +63,13 @@ struct ScrollState {
     mem_dc: HDC,
     dib_bmp: HBITMAP,
     dib_bits: *mut u8,
-    font: HFONT,
+    font: Option<DWriteFont>,
     outcome: Option<ScrollOutcome>,
 }
 
 impl Drop for ScrollState {
     fn drop(&mut self) {
         unsafe {
-            if !self.font.is_invalid() { let _ = DeleteObject(self.font.into()); }
             if !self.dib_bmp.is_invalid() { let _ = DeleteObject(self.dib_bmp.into()); }
             if !self.mem_dc.is_invalid() { let _ = DeleteDC(self.mem_dc); }
         }
@@ -133,16 +133,11 @@ pub fn run_scroll_capture(
         let dib_bmp = CreateDIBSection(Some(mem_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
             .map_err(|e| format!("HUD DIB failed: {e}"))?;
         let _ = SelectObject(mem_dc, dib_bmp.into());
-        let face: Vec<u16> = "Microsoft YaHei UI".encode_utf16().chain(std::iter::once(0)).collect();
-        let font = CreateFontW(
-            -13, 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
-            PCWSTR(face.as_ptr()),
-        );
+        let font = create_dwrite_font(resolve_ui_font_face(), 12.5, 400);
 
         let mut preview = LivePreviewStrip::create(hinst.into(), screen_x, screen_y, w, h, vx, vy, vw, vh);
         if let Some(p) = preview.as_mut() {
-            p.redraw(&canvas, font);
+            p.redraw(&canvas, font.as_ref());
         }
 
         let mut st = Box::new(ScrollState {
@@ -182,7 +177,7 @@ impl ScrollState {
             StitchOutcome::Appended { .. } => {
                 self.idle_ticks = 0;
                 if let Some(p) = self.preview.as_mut() {
-                    p.redraw(&self.canvas, self.font);
+                    p.redraw(&self.canvas, self.font.as_ref());
                 }
                 unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
             }
@@ -220,7 +215,7 @@ impl ScrollState {
                 if let Some(first) = capture_region_bgra(self.region_x, self.region_y, self.region_w, self.region_h) {
                     self.last_raw = first.clone();
                     self.canvas = StitchCanvas::new(next_axis, self.region_w as u32, self.region_h as u32, first);
-                    if let Some(p) = self.preview.as_mut() { p.redraw(&self.canvas, self.font); }
+                    if let Some(p) = self.preview.as_mut() { p.redraw(&self.canvas, self.font.as_ref()); }
                 }
                 self.rebuild_btns();
             }
@@ -233,8 +228,8 @@ impl ScrollState {
             }
             HudCmd::Save => {
                 unsafe { let _ = KillTimer(Some(hwnd), TIMER_CAPTURE); let _ = ShowWindow(hwnd, SW_HIDE); }
-                if let Some(path) = prompt_save_png_path(None, &self.save_dir) {
-                    let _ = save_bgra_as_png(&path, self.canvas.width, self.canvas.height, &self.canvas.bgra);
+                if let Some(path) = prompt_save_image_path(None, &self.save_dir) {
+                    let _ = save_bgra_by_path(&path, self.canvas.width, self.canvas.height, &self.canvas.bgra);
                     let _ = copy_bgra_to_clipboard(self.canvas.width, self.canvas.height, &self.canvas.bgra);
                     self.outcome = Some(ScrollOutcome::Done);
                     unsafe { let _ = DestroyWindow(hwnd); }
@@ -337,7 +332,7 @@ unsafe extern "system" fn hud_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
-            paint_hud_canvas(st.dib_bits, st.mem_dc, st.font, &st.canvas, st.auto_scroll, &st.btns, st.hovered);
+            paint_hud_canvas(st.dib_bits, st.font.as_ref(), &st.canvas, st.auto_scroll, &st.btns, st.hovered);
             unsafe {
                 let _ = BitBlt(hdc, 0, 0, HUD_W, HUD_H, Some(st.mem_dc), 0, 0, SRCCOPY);
                 let _ = EndPaint(hwnd, &ps);

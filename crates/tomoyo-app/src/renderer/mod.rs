@@ -159,6 +159,7 @@ impl FluentRenderer {
         self.image_icons.clear();
         self.surface = None;
         self.fonts = None;
+        tomoyo_core::dwrite::trim_dwrite_scratch();
     }
 
     pub fn is_hibernated(&self) -> bool {

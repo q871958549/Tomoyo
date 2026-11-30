@@ -1,4 +1,4 @@
-//! Native OS Save-As dialog for screenshots & Pin windows, remembering the last chosen folder.
+//! Native OS multi-format Save-As dialog (`PNG / JPEG / BMP`) for screenshots & Pin windows.
 
 use crate::export::default_save_dir;
 use std::path::{Path, PathBuf};
@@ -31,12 +31,16 @@ pub fn preferred_save_dir(configured_dir: &str) -> PathBuf {
     load_last_save_dir_from(&last_save_dir_file()).unwrap_or_else(|| default_save_dir(configured_dir))
 }
 
-pub fn ensure_png_extension(path: PathBuf) -> PathBuf {
-    if path.extension().is_none() {
-        path.with_extension("png")
-    } else {
-        path
+pub fn ensure_image_extension(path: PathBuf, filter_idx: u32) -> PathBuf {
+    if path.extension().is_some() {
+        return path;
     }
+    let ext = match filter_idx {
+        2 => "jpg",
+        3 => "bmp",
+        _ => "png",
+    };
+    path.with_extension(ext)
 }
 
 #[cfg(windows)]
@@ -51,10 +55,10 @@ impl Drop for ComApartmentGuard {
     }
 }
 
-/// Opens the native Windows Save-As file dialog (`IFileSaveDialog`) defaulting to `Tomoyo_<ts>.png`
-/// in the last chosen folder (or configured save folder) and returns `None` if cancelled.
+/// Opens the native Windows Save-As file dialog (`IFileSaveDialog`) supporting PNG/JPEG/BMP,
+/// remembering the last chosen folder, and returns `None` if cancelled.
 #[cfg(windows)]
-pub fn prompt_save_png_path(
+pub fn prompt_save_image_path(
     owner: Option<windows::Win32::Foundation::HWND>,
     configured_dir: &str,
 ) -> Option<PathBuf> {
@@ -83,10 +87,11 @@ pub fn prompt_save_png_path(
             cur_opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR,
         );
         let _ = dialog.SetTitle(w!("保存截图"));
-        let filters = [COMDLG_FILTERSPEC {
-            pszName: w!("PNG 图片 (*.png)"),
-            pszSpec: w!("*.png"),
-        }];
+        let filters = [
+            COMDLG_FILTERSPEC { pszName: w!("PNG 无损图片 (*.png)"), pszSpec: w!("*.png") },
+            COMDLG_FILTERSPEC { pszName: w!("JPEG 图片 (*.jpg)"), pszSpec: w!("*.jpg;*.jpeg") },
+            COMDLG_FILTERSPEC { pszName: w!("BMP 位图 (*.bmp)"), pszSpec: w!("*.bmp") },
+        ];
         let _ = dialog.SetFileTypes(&filters);
         let _ = dialog.SetFileTypeIndex(1);
         let _ = dialog.SetDefaultExtension(w!("png"));
@@ -98,11 +103,12 @@ pub fn prompt_save_png_path(
         if dialog.Show(owner).is_err() {
             return None;
         }
+        let filter_idx = dialog.GetFileTypeIndex().unwrap_or(1);
         let item = dialog.GetResult().ok()?;
         let pwstr = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
         let picked = pwstr.to_string().ok();
         CoTaskMemFree(Some(pwstr.0 as *const c_void));
-        let final_path = ensure_png_extension(PathBuf::from(picked?));
+        let final_path = ensure_image_extension(PathBuf::from(picked?), filter_idx);
         if let Some(parent) = final_path.parent() {
             save_last_save_dir_to(&last_save_dir_file(), parent);
         }
@@ -111,7 +117,8 @@ pub fn prompt_save_png_path(
 }
 
 #[cfg(not(windows))]
-pub fn prompt_save_png_path(configured_dir: &str) -> Option<PathBuf> {
+#[allow(dead_code)]
+pub fn prompt_save_image_path(configured_dir: &str) -> Option<PathBuf> {
     Some(crate::export::default_save_path(configured_dir))
 }
 
@@ -120,14 +127,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ensures_png_extension_and_roundtrips_last_save_dir() {
+    fn ensures_image_extension_and_roundtrips_last_save_dir() {
         assert_eq!(
-            ensure_png_extension(PathBuf::from(r"C:\shot\demo")),
+            ensure_image_extension(PathBuf::from(r"C:\shot\demo"), 1),
             PathBuf::from(r"C:\shot\demo.png")
         );
         assert_eq!(
-            ensure_png_extension(PathBuf::from(r"C:\shot\demo.png")),
-            PathBuf::from(r"C:\shot\demo.png")
+            ensure_image_extension(PathBuf::from(r"C:\shot\demo"), 2),
+            PathBuf::from(r"C:\shot\demo.jpg")
+        );
+        assert_eq!(
+            ensure_image_extension(PathBuf::from(r"C:\shot\demo"), 3),
+            PathBuf::from(r"C:\shot\demo.bmp")
+        );
+        assert_eq!(
+            ensure_image_extension(PathBuf::from(r"C:\shot\demo.jpg"), 1),
+            PathBuf::from(r"C:\shot\demo.jpg")
         );
 
         let dir = std::env::temp_dir().join(format!("tomoyo_save_dir_{}", std::process::id()));

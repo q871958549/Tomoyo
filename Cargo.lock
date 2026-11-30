@@ -858,6 +858,7 @@ dependencies = [
  "tomoyo-protocol",
  "tracing",
  "windows",
+ "windows-core",
 ]
 
 [[package]]

@@ -137,22 +137,3 @@
   {/if}
 </div>
 
-<style>
-  .web-card { padding: 14px 16px; }
-  .web-bar {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding-bottom: 12px; border-bottom: 1px solid var(--border); margin-bottom: 10px;
-  }
-  .web-grid {
-    display: grid;
-    grid-template-columns: 84px 146px minmax(0, 1fr) auto;
-    gap: 8px;
-    align-items: center;
-  }
-  .web-head {
-    font-size: 11.5px; font-weight: 600; color: var(--muted);
-    padding: 0 2px 6px; border-bottom: 1px solid var(--border);
-  }
-  .web-rows { display: flex; flex-direction: column; gap: 7px; margin-top: 8px; }
-  .web-err { margin-top: 10px; font-size: 12px; color: var(--danger); }
-</style>

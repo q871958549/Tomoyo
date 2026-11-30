@@ -425,15 +425,3 @@
   </div>
 </div>
 
-<style>
-  .window-frame { display: flex; flex-direction: column; height: 100%; width: 100%; overflow: hidden; }
-  .shell { flex: 1; display: flex; width: 100%; min-height: 0; overflow: hidden; }
-  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  .scroll { flex: 1; overflow-y: auto; padding: 20px 28px; }
-  .container { max-width: 740px; }
-  .subbar { margin-bottom: 14px; }
-  .bottom-bar { height: 46px; padding: 0 24px; border-top: 1px solid var(--border); background: var(--sidebar); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0; }
-  .toast { font-size: 12.5px; color: var(--ok); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .toast.is-warn { color: var(--warn); }
-  .conflict-bar-btn { border: 1px solid rgba(220, 38, 38, 0.28); background: var(--danger-soft); color: var(--danger); border-radius: 999px; padding: 4px 12px; font-family: inherit; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-</style>

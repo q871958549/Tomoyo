@@ -261,25 +261,3 @@
   {/if}
 </div>
 
-<style>
-  .v2-drawer {
-    margin: 4px 0 10px; padding: 12px 14px; border-radius: 9px;
-    background: var(--canvas); border: 1px solid var(--border);
-    display: flex; flex-direction: column; gap: 12px;
-  }
-  .v2-sec { display: flex; flex-direction: column; gap: 8px; }
-  .v2-sec-title { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: var(--accent); }
-  .v3-section { font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; padding-top: 6px; }
-  .v2-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding-top: 8px; border-top: 1px dashed var(--border); }
-  .v2-meta { min-width: 0; flex: 1; }
-  .v2-lbl-row { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .v2-lbl { font-size: 12.5px; font-weight: 500; color: var(--text); }
-  .v2-desc { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
-  .v2-ctrl { flex-shrink: 0; }
-  .v2-input { width: 250px; }
-  .v2-input.sm { width: 196px; }
-  .v3-inline { display: flex; align-items: center; gap: 6px; }
-  .v3-ui-launch { display: flex; justify-content: flex-end; }
-  .v2-events { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 8px; border-top: 1px dashed var(--border); font-size: 11.5px; color: var(--muted); }
-  .t-pill.is-ok { color: var(--ok); border-color: rgba(16, 185, 129, 0.35); background: rgba(16, 185, 129, 0.1); }
-</style>

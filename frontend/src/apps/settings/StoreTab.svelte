@@ -300,35 +300,3 @@
   {/if}
 </div>
 
-<style>
-  .store-toolbar { padding: 12px 14px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 10px; }
-  .toolbar-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .cat-pills { display: flex; gap: 6px; flex-wrap: wrap; }
-  .cat-pill { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--canvas); color: var(--text-secondary); font-family: inherit; font-size: 12px; cursor: pointer; }
-  .cat-pill.is-active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-  .cat-n { opacity: 0.72; font-size: 11px; font-variant-numeric: tabular-nums; }
-  .detail-drawer { padding: 14px 16px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 10px; border-color: var(--accent); }
-  .detail-head { display: flex; align-items: center; gap: 10px; }
-  .detail-desc { font-size: 12.5px; color: var(--text-secondary); }
-  .detail-grid { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--muted); word-break: break-all; }
-  .detail-perms { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .detail-foot { display: flex; align-items: center; gap: 8px; padding-top: 6px; border-top: 1px solid var(--border); }
-  .d-k { font-size: 11.5px; font-weight: 600; color: var(--text-secondary); margin-right: 4px; }
-  .perm-risk { background: var(--warn-soft); color: var(--warn); }
-  .upd-pill { background: var(--ok-soft); color: var(--ok); }
-  .icon-x { width: 26px; height: 26px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); cursor: pointer; }
-  .icon-x:hover { background: var(--hover); color: var(--text); }
-  .store-wrap { padding: 14px 16px; }
-  .skel-list { display: flex; flex-direction: column; gap: 10px; }
-  .store-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
-  .store-row:last-child { border-bottom: 0; padding-bottom: 0; }
-  .store-row:first-child { padding-top: 0; }
-  .store-logo { width: 36px; height: 36px; border-radius: 9px; flex-shrink: 0; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; font-size: 14px; }
-  .store-logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .store-info { flex: 1; min-width: 0; }
-  .store-title { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-  .store-ver { font-size: 11.5px; color: var(--muted); }
-  .store-meta { margin-top: 4px; font-size: 11px; color: var(--muted); font-family: var(--font-mono); display: flex; gap: 6px; flex-wrap: wrap; }
-  .store-act { flex-shrink: 0; display: flex; align-items: center; gap: 6px; }
-  .pager { display: flex; align-items: center; justify-content: space-between; padding-top: 12px; margin-top: 8px; border-top: 1px solid var(--border); }
-</style>

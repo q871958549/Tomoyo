@@ -1,0 +1,157 @@
+//! Context menu & interactive action handlers (Save-As, OCR, Translate, Click-Through) for Pin windows.
+
+#![cfg(windows)]
+
+use crate::export::{
+    copy_bgra_to_clipboard, copy_text_to_clipboard, handoff_to_ocr_or_translate, save_bgra_by_path,
+};
+use crate::pin_clipboard::handoff_text_to_translator;
+use crate::pin_window::PinState;
+use crate::save_dialog::prompt_save_image_path;
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FrameRect, SetStretchBltMode,
+    StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HALFTONE, PAINTSTRUCT,
+    SRCCOPY,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyMenu, DestroyWindow, GetClientRect, GetCursorPos,
+    SetForegroundWindow, SetWindowPos, TrackPopupMenu, HWND_NOTOPMOST, HWND_TOPMOST, MF_CHECKED,
+    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, TPM_LEFTALIGN,
+    TPM_RETURNCMD,
+};
+
+const CMD_COPY: u32 = 1;
+const CMD_COPY_IMG: u32 = 8;
+const CMD_SAVE: u32 = 2;
+const CMD_OCR: u32 = 3;
+const CMD_TRANSLATE: u32 = 4;
+const CMD_TOPMOST: u32 = 5;
+const CMD_RESET: u32 = 6;
+const CMD_CLOSE: u32 = 7;
+const CMD_CLICK_THROUGH: u32 = 9;
+
+impl PinState {
+    pub(crate) fn show_context_menu(&mut self, hwnd: HWND) {
+        unsafe {
+            let Ok(menu) = CreatePopupMenu() else { return };
+            if self.source_text.is_some() {
+                let _ = AppendMenuW(menu, MF_STRING, CMD_COPY as usize, w!("复制原始文本 (Ctrl+C)"));
+                let _ = AppendMenuW(menu, MF_STRING, CMD_COPY_IMG as usize, w!("复制为图片"));
+            } else {
+                let _ = AppendMenuW(menu, MF_STRING, CMD_COPY as usize, w!("复制图片 (Ctrl+C)"));
+            }
+            let _ = AppendMenuW(menu, MF_STRING, CMD_SAVE as usize, w!("另存为图片 (Ctrl+S)"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            if self.source_text.is_none() {
+                let _ = AppendMenuW(menu, MF_STRING, CMD_OCR as usize, w!("OCR 识图取字 (O)"));
+            }
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                CMD_TRANSLATE as usize,
+                if self.source_text.is_some() { w!("翻译原文 (L)") } else { w!("截图翻译 (L)") },
+            );
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let ghost_flag = if self.click_through { MF_STRING | MF_CHECKED } else { MF_STRING | MF_UNCHECKED };
+            let _ = AppendMenuW(menu, ghost_flag, CMD_CLICK_THROUGH as usize, w!("鼠标穿透 (按住 Alt 可恢复操作)  Alt+X"));
+            let top_flag = if self.topmost { MF_STRING | MF_CHECKED } else { MF_STRING | MF_UNCHECKED };
+            let _ = AppendMenuW(menu, top_flag, CMD_TOPMOST as usize, w!("窗口置顶 (Topmost)"));
+            let _ = AppendMenuW(menu, MF_STRING, CMD_RESET as usize, w!("重置 100% 尺寸与不透明度"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, CMD_CLOSE as usize, w!("关闭贴图 (双击 / 中键 / Esc)"));
+
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            let _ = SetForegroundWindow(hwnd);
+            let cmd = TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_RETURNCMD, pt.x, pt.y, Some(0), hwnd, None).0 as u32;
+            let _ = DestroyMenu(menu);
+
+            match cmd {
+                CMD_COPY => {
+                    if let Some(txt) = &self.source_text {
+                        copy_text_to_clipboard(txt);
+                    } else {
+                        let _ = copy_bgra_to_clipboard(self.img_w, self.img_h, &self.bgra);
+                    }
+                }
+                CMD_COPY_IMG => { let _ = copy_bgra_to_clipboard(self.img_w, self.img_h, &self.bgra); }
+                CMD_SAVE => self.save_image_interactive(hwnd),
+                CMD_OCR => { let _ = handoff_to_ocr_or_translate(self.img_w, self.img_h, &self.bgra, false); }
+                CMD_TRANSLATE => {
+                    if let Some(txt) = &self.source_text {
+                        handoff_text_to_translator(txt);
+                    } else {
+                        let _ = handoff_to_ocr_or_translate(self.img_w, self.img_h, &self.bgra, true);
+                    }
+                }
+                CMD_CLICK_THROUGH => self.set_click_through(hwnd, !self.click_through),
+                CMD_TOPMOST => {
+                    self.topmost = !self.topmost;
+                    let after = if self.topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
+                    let _ = SetWindowPos(hwnd, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+                CMD_RESET => {
+                    if self.click_through {
+                        self.set_click_through(hwnd, false);
+                    }
+                    self.scale = 1.0;
+                    self.opacity_pct = 100;
+                    self.apply_opacity(hwnd);
+                    self.apply_zoom(hwnd, None);
+                }
+                CMD_CLOSE => { let _ = DestroyWindow(hwnd); }
+                _ => {}
+            }
+        }
+    }
+
+    pub(crate) fn save_image_interactive(&self, hwnd: HWND) {
+        let top = |z| unsafe { let _ = SetWindowPos(hwnd, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); };
+        if self.topmost { top(HWND_NOTOPMOST); }
+        if let Some(path) = prompt_save_image_path(Some(hwnd), &self.save_dir) {
+            let _ = save_bgra_by_path(&path, self.img_w, self.img_h, &self.bgra);
+        }
+        if self.topmost { top(HWND_TOPMOST); }
+    }
+
+    pub(crate) fn paint(&self, hwnd: HWND) {
+        let mut ps = PAINTSTRUCT::default();
+        let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
+        let mut rc = RECT::default();
+        unsafe { let _ = GetClientRect(hwnd, &mut rc); }
+        let cw = (rc.right - rc.left).max(1);
+        let ch = (rc.bottom - rc.top).max(1);
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: self.img_w as i32,
+                biHeight: -(self.img_h as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        unsafe {
+            let _ = SetStretchBltMode(hdc, HALFTONE);
+            StretchDIBits(
+                hdc, 0, 0, cw, ch, 0, 0, self.img_w as i32, self.img_h as i32,
+                Some(self.bgra.as_ptr() as *const std::ffi::c_void), &bmi, DIB_RGB_COLORS, SRCCOPY,
+            );
+            let outer_brush = CreateSolidBrush(COLORREF(0x003B_291E));
+            let _ = FrameRect(hdc, &rc, outer_brush);
+            let _ = DeleteObject(outer_brush.into());
+            if cw > 4 && ch > 4 {
+                let inner = RECT { left: 1, top: 1, right: cw - 1, bottom: ch - 1 };
+                let border_col = if self.click_through { 0x00F6_5C8B } else { 0x00F6_823B };
+                let accent_brush = CreateSolidBrush(COLORREF(border_col));
+                let _ = FrameRect(hdc, &inner, accent_brush);
+                let _ = DeleteObject(accent_brush.into());
+            }
+            let _ = EndPaint(hwnd, &ps);
+        }
+    }
+}

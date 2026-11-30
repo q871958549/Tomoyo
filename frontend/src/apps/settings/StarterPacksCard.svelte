@@ -149,19 +149,3 @@
   </div>
 </div>
 
-<style>
-  .packs-card { padding: 12px 14px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 10px; }
-  .packs-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-  .packs-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .pack-item {
-    display: flex; flex-direction: column; gap: 5px;
-    padding: 10px 12px; border-radius: 9px;
-    border: 1px solid var(--border); background: var(--canvas);
-  }
-  .pack-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .pack-name { font-size: 12.5px; font-weight: 600; color: var(--text); }
-  .pack-desc { font-size: 11.5px; color: var(--text-secondary); line-height: 1.45; flex: 1; }
-  .pack-foot { display: flex; align-items: center; justify-content: flex-end; margin-top: 2px; min-height: 26px; }
-  .pack-status { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 500; color: var(--ok); }
-  .is-ok { background: var(--ok-soft); color: var(--ok); }
-</style>

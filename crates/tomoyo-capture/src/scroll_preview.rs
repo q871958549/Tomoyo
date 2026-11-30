@@ -11,13 +11,13 @@ use crate::overlay_icons::{draw_capsule, fill_rounded_rect_aa, stroke_rounded_re
 use crate::screen::ScreenRect;
 use crate::stitch::{ScrollAxis, StitchCanvas};
 use std::ffi::c_void;
+use tomoyo_core::dwrite::{draw_text, DWriteAlign, DWriteFont};
 use windows::core::w;
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, DrawTextW,
-    EndPaint, InvalidateRect, SelectObject, SetBkMode, SetTextColor, BITMAPINFO, BITMAPINFOHEADER,
-    BI_RGB, DIB_RGB_COLORS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HBITMAP, HDC, HFONT, PAINTSTRUCT,
-    SRCCOPY, TRANSPARENT,
+    BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EndPaint,
+    InvalidateRect, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP,
+    HDC, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongPtrW, RegisterClassW,
@@ -223,7 +223,7 @@ impl LivePreviewStrip {
     }
 
     /// Re-renders the live stitched thumbnail and grows the docked window seamlessly with content.
-    pub fn redraw(&mut self, canvas: &StitchCanvas, font: HFONT) {
+    pub fn redraw(&mut self, canvas: &StitchCanvas, font: Option<&DWriteFont>) {
         let max_view_h = (self.max_win_h - HEAD_H - PAD).max(40);
         let lo = compute_preview_layout(canvas.width, canvas.height, canvas.axis, VIEW_W, max_view_h);
         let pw = self.width;
@@ -282,17 +282,12 @@ impl LivePreviewStrip {
         let thumb_h = ((view_h as f32) * lo.thumb_ratio).round().clamp(16.0, view_h as f32) as i32;
         fill_rounded_rect_aa(dst, pw, ph, ScreenRect { x: tx, y: view_y + view_h - thumb_h, w: TRACK_W, h: thumb_h }, 2.5, AnnotColor(0x3B, 0x82, 0xF6), 1.0);
 
-        unsafe {
-            let old = SelectObject(self.mem_dc, font.into());
-            SetBkMode(self.mem_dc, TRANSPARENT);
-            SetTextColor(self.mem_dc, COLORREF(0x00E2_E8F0));
+        if let Some(font) = font {
             let title = format!("实时预览 · {} 帧 ({}×{})", canvas.frames, canvas.width, canvas.height);
-            let mut rc = RECT { left: 10, top: 4, right: pw - 8, bottom: HEAD_H };
-            let mut tw: Vec<u16> = title.encode_utf16().collect();
-            DrawTextW(self.mem_dc, &mut tw, &mut rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            let _ = SelectObject(self.mem_dc, old);
-            let _ = InvalidateRect(Some(self.hwnd), None, false);
+            let rc = RECT { left: 10, top: 4, right: pw - 8, bottom: HEAD_H };
+            draw_text(dst, pw, ph, font, (0xE2, 0xE8, 0xF0), &title, rc, DWriteAlign::Left);
         }
+        unsafe { let _ = InvalidateRect(Some(self.hwnd), None, false); }
     }
 }
 

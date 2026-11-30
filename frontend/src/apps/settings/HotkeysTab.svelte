@@ -274,37 +274,3 @@
   {/if}
 </div>
 
-<style>
-  .kpi-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
-  .kpi-pill {
-    display: flex; align-items: center; justify-content: space-between; padding: 9px 12px;
-    border-radius: 9px; background: var(--surface); border: 1px solid var(--border); font-size: 12px; color: var(--muted);
-  }
-  .kpi-pill strong { font-size: 15px; color: var(--text); font-variant-numeric: tabular-nums; }
-  .kpi-pill.is-ov strong { color: #7c3aed; }
-  .kpi-pill.is-bad strong { color: var(--danger); }
-  .kpi-pill.is-ok strong { color: var(--ok); }
-  .sec-card { padding: 14px 16px; }
-  .probe-card { margin-top: 14px; padding: 14px 16px; border-color: var(--border-strong); }
-  .probe-card.is-hit { border-color: var(--accent); background: var(--accent-soft); }
-  .probe-card.is-free-hit { border-color: var(--ok); background: var(--ok-soft); }
-  .probe-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }
-  .probe-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .probe-body { font-size: 12.5px; display: flex; flex-direction: column; gap: 3px; }
-  .probe-meta { font-size: 11.5px; color: var(--text-secondary); word-break: break-all; }
-  .mat-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
-  .mat-list { display: flex; flex-direction: column; }
-  .mat-row { display: grid; grid-template-columns: 128px 94px 1fr 74px; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--border); font-size: 12px; }
-  .mat-sus { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
-  .mat-act { display: flex; justify-content: flex-end; }
-  .sus-tag { border: 1px solid var(--border); background: var(--canvas); color: var(--text-secondary); border-radius: 6px; padding: 2px 7px; font-family: inherit; font-size: 11.5px; cursor: pointer; }
-  .sus-tag:hover { border-color: var(--accent); color: var(--accent); }
-  .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 500; white-space: nowrap; }
-  .pill.is-ok, .pill.is-free { background: var(--ok-soft); color: var(--ok); }
-  .pill.is-override, .pill.is-overridden { background: rgba(124, 58, 237, 0.12); color: #7c3aed; }
-  .pill.is-bad, .pill.is-conflict { background: var(--danger-soft); color: var(--danger); }
-  .pill.is-occupied_external { background: var(--warn-soft); color: var(--warn); }
-  .pill.is-tomoyo { background: var(--accent-soft); color: var(--accent); }
-  .avoid-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 10px; }
-  .avoid-col { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
-</style>
