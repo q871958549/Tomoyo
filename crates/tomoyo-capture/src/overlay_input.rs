@@ -102,7 +102,7 @@ pub fn active_tool_reticle(st: &OverlayState) -> Option<ToolReticle> {
         && st.hovered_annot.is_none()
         && st.text_editor.is_none()
         && st.tool != ToolKind::Select
-        && matches!(st.drag, DragMode::None | DragMode::Drawing(_, _));
+        && st.drag == DragMode::None;
     visible.then(|| ToolReticle {
         tool: st.tool,
         color: COLOR_PRESETS[st.color_idx],

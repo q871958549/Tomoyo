@@ -63,25 +63,14 @@ pub fn text_bounds_estimate(x: i32, y: i32, text: &str, size: i32, bold: bool) -
 
 impl Annotation {
     pub fn arrow(x0: i32, y0: i32, x1: i32, y1: i32, color: AnnotColor, thickness: i32) -> Self {
-        Self::Arrow {
-            x0, y0,
-            cx: (x0 + x1) / 2,
-            cy: (y0 + y1) / 2,
-            x1, y1,
-            color,
-            thickness,
-        }
+        Self::Arrow { x0, y0, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, x1, y1, color, thickness }
     }
 
-    /// True if the arrow's bend control point is offset meaningfully from the straight chord.
-    #[cfg(test)]
     pub fn is_arrow_curved(&self) -> bool {
         if let Self::Arrow { x0, y0, cx, cy, x1, y1, .. } = *self {
             let (mx, my) = ((x0 + x1) as f32 * 0.5, (y0 + y1) as f32 * 0.5);
             ((cx as f32 - mx).powi(2) + (cy as f32 - my).powi(2)).sqrt() > 3.5
-        } else {
-            false
-        }
+        } else { false }
     }
 
     pub fn straighten_arrow(&mut self) {
@@ -91,10 +80,8 @@ impl Annotation {
         }
     }
 
-    /// Returns editable control handles:
-    /// - Rect/Ellipse/Mosaic: 8 handles (TL, TM, TR, ML, MR, BL, BM, BR)
-    /// - Arrow: 3 handles (0: Tail, 1: Middle Bend Point, 2: Tip)
-    /// - StepNumber/Text/Pen: 1 center/anchor handle
+    /// Returns all 8/3 canonical control handles (used by unit tests).
+    #[cfg(test)]
     pub fn control_points(&self) -> Vec<(i32, i32)> {
         match self {
             Self::Rect { rect, .. } | Self::Ellipse { rect, .. } | Self::Mosaic { rect, .. } => {
@@ -106,36 +93,43 @@ impl Annotation {
                 ]
             }
             Self::Arrow { x0, y0, cx, cy, x1, y1, .. } => vec![(*x0, *y0), (*cx, *cy), (*x1, *y1)],
-            Self::StepNumber { .. } | Self::Text { .. } => Vec::new(),
-            Self::Pen { points, .. } => {
-                if points.is_empty() { return Vec::new(); }
-                let (mut lx, mut ly, mut rx, mut ry) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
-                for &(px, py) in points {
-                    lx = lx.min(px); ly = ly.min(py);
-                    rx = rx.max(px); ry = ry.max(py);
-                }
-                vec![((lx + rx) / 2, (ly + ry) / 2)]
+            Self::StepNumber { .. } | Self::Text { .. } | Self::Pen { .. } => Vec::new(),
+        }
+    }
+
+    pub fn active_control_points(&self) -> Vec<(usize, i32, i32)> {
+        match self {
+            Self::Rect { rect, .. } | Self::Ellipse { rect, .. } | Self::Mosaic { rect, .. } => active_box_handles(*rect),
+            Self::Arrow { x0, y0, cx, cy, x1, y1, .. } => {
+                let chord = (((*x1 - *x0) as f32).powi(2) + ((*y1 - *y0) as f32).powi(2)).sqrt();
+                if chord >= 28.0 || self.is_arrow_curved() {
+                    vec![(0, *x0, *y0), (1, *cx, *cy), (2, *x1, *y1)]
+                } else { vec![(0, *x0, *y0), (2, *x1, *y1)] }
             }
+            _ => Vec::new(),
         }
     }
 
     pub fn hit_test_control(&self, px: i32, py: i32) -> Option<usize> {
-        self.control_points()
-            .into_iter()
-            .position(|(hx, hy)| (px - hx).abs() <= 9 && (py - hy).abs() <= 9)
+        let r = match self {
+            Self::Rect { rect, .. } | Self::Ellipse { rect, .. } | Self::Mosaic { rect, .. } => (rect.w.min(rect.h) / 4).clamp(4, 6),
+            Self::Arrow { .. } => 6,
+            _ => return None,
+        };
+        self.active_control_points().into_iter()
+            .filter_map(|(i, hx, hy)| { let d2 = (px - hx).pow(2) + (py - hy).pow(2); (d2 <= r * r).then_some((d2, i)) })
+            .min_by_key(|&(d2, _)| d2).map(|(_, i)| i)
     }
 
     pub fn hit_test(&self, px: i32, py: i32) -> bool {
-        if self.hit_test_control(px, py).is_some() {
-            return true;
-        }
+        if self.hit_test_control(px, py).is_some() { return true; }
         match self {
             Self::Rect { rect, thickness, filled, .. } => {
-                let tol = (*thickness).max(8);
-                if *filled {
-                    rect.contains(px, py)
-                } else {
-                    let outer = ScreenRect { x: rect.x - tol, y: rect.y - tol, w: rect.w + tol * 2, h: rect.h + tol * 2 };
+                let tol = (*thickness / 2 + 4).clamp(5, 9);
+                let outer = ScreenRect { x: rect.x - tol, y: rect.y - tol, w: rect.w + tol * 2, h: rect.h + tol * 2 };
+                if *filled { rect.contains(px, py) }
+                else if rect.w <= 28 && rect.h <= 28 { outer.contains(px, py) }
+                else {
                     let inner = ScreenRect { x: rect.x + tol, y: rect.y + tol, w: (rect.w - tol * 2).max(0), h: (rect.h - tol * 2).max(0) };
                     outer.contains(px, py) && !inner.contains(px, py)
                 }
@@ -256,6 +250,15 @@ impl Annotation {
     }
 }
 
+pub fn active_box_handles(r: ScreenRect) -> Vec<(usize, i32, i32)> {
+    let (mx, my, rb, bb) = (r.x + r.w / 2, r.y + r.h / 2, r.right(), r.bottom());
+    if r.w < 20 && r.h < 20 { return vec![(0, r.x, r.y), (7, rb, bb)]; }
+    let mut v = vec![(0, r.x, r.y), (2, rb, r.y), (5, r.x, bb), (7, rb, bb)];
+    if r.w >= 48 { v.push((1, mx, r.y)); v.push((6, mx, bb)); }
+    if r.h >= 48 { v.push((3, r.x, my)); v.push((4, rb, my)); }
+    v
+}
+
 #[derive(Debug, Default)]
 pub struct AnnotationStack {
     items: Vec<Annotation>,
@@ -306,16 +309,9 @@ impl AnnotationStack {
     }
 
     pub fn hit_test_any_control(&self, px: i32, py: i32) -> Option<(usize, usize)> {
-        if let Some(sel) = self.selected.filter(|&i| i < self.items.len())
-            && let Some(h) = self.items[sel].hit_test_control(px, py) {
-                return Some((sel, h));
-            }
-        for i in (0..self.items.len()).rev() {
-            if let Some(h) = self.items[i].hit_test_control(px, py) {
-                return Some((i, h));
-            }
-        }
-        None
+        self.selected
+            .filter(|&i| i < self.items.len())
+            .and_then(|sel| self.items[sel].hit_test_control(px, py).map(|h| (sel, h)))
     }
 
     pub fn next_step_number(&self) -> u32 { self.next_step + 1 }

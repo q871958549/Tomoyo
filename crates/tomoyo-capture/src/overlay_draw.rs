@@ -1,7 +1,7 @@
 //! Pure-Rust BGRA compositing + contextual AA SDF capsule chrome + magnifier loupe.
 
-use crate::annotate::{AnnotColor, Annotation};
-use crate::annotate_render::{draw_selection_handles, render_annotations, render_single};
+use crate::annotate::{active_box_handles, AnnotColor, Annotation};
+use crate::annotate_render::{draw_box_handles, draw_selection_handles, render_annotations, render_single};
 use crate::overlay_icons::{
     draw_capsule, draw_toolbar_icon, fill_box, fill_box_alpha, fill_circle_aa,
     fill_rounded_rect_aa, stroke_box, stroke_circle_aa, stroke_rounded_rect_aa,
@@ -112,11 +112,7 @@ pub fn compose_overlay_pixels_ex(
             stroke_box(dst, w, h, outer, 1, AnnotColor(0x0B, 0x0F, 0x19));
             stroke_box(dst, w, h, r, 2, border_col);
             if sel.is_some() {
-                for (hx, hy) in handle_points(r) {
-                    stroke_circle_aa(dst, w, h, hx as f32 + 0.5, hy as f32 + 0.5, 5.1, 1.1, AnnotColor(0x0B, 0x0F, 0x19), 0.78);
-                    fill_circle_aa(dst, w, h, hx as f32 + 0.5, hy as f32 + 0.5, 4.3, AnnotColor(0xFF, 0xFF, 0xFF), 1.0);
-                    stroke_circle_aa(dst, w, h, hx as f32 + 0.5, hy as f32 + 0.5, 4.3, 1.5, border_col, 1.0);
-                }
+                draw_box_handles(dst, w, h, r, border_col, 1.0, &active_box_handles(r));
                 let badge = dim_badge_rect(r, w);
                 fill_rounded_rect_aa(dst, w, h, badge, 6.0, AnnotColor(0x14, 0x16, 0x1E), 0.90);
                 stroke_rounded_rect_aa(dst, w, h, badge, 6.0, 1.0, AnnotColor(0x38, 0x3D, 0x4F), 0.9);
@@ -284,15 +280,6 @@ fn scale_dimmed_bgra(bgra: &[u8], factor_256: u16) -> Vec<u8> {
     out
 }
 
-pub fn handle_points(r: ScreenRect) -> [(i32, i32); 8] {
-    let (mx, my) = (r.x + r.w / 2, r.y + r.h / 2);
-    [
-        (r.x, r.y), (mx, r.y), (r.right(), r.y),
-        (r.x, my),             (r.right(), my),
-        (r.x, r.bottom()), (mx, r.bottom()), (r.right(), r.bottom()),
-    ]
-}
-
 pub fn loupe_rect(cursor: (i32, i32), screen_w: i32, screen_h: i32) -> ScreenRect {
     let (lw, lh) = (164, 192);
     let x = if cursor.0 + 22 + lw < screen_w { cursor.0 + 22 } else { (cursor.0 - 22 - lw).max(6) };
@@ -323,7 +310,14 @@ fn draw_magnifier_pixels(dst: &mut [u8], snap: &DesktopSnapshot, cursor: (i32, i
 }
 
 pub fn hit_test_handle(sel: ScreenRect, x: i32, y: i32) -> Option<usize> {
-    handle_points(sel).into_iter().position(|(hx, hy)| (x - hx).abs() <= 6 && (y - hy).abs() <= 6)
+    active_box_handles(sel)
+        .into_iter()
+        .filter_map(|(i, hx, hy)| {
+            let d2 = (x - hx) * (x - hx) + (y - hy) * (y - hy);
+            (d2 <= 36).then_some((d2, i))
+        })
+        .min_by_key(|&(d2, _)| d2)
+        .map(|(_, i)| i)
 }
 
 pub fn resize_rect_by_handle(orig: ScreenRect, idx: usize, x: i32, y: i32) -> ScreenRect {

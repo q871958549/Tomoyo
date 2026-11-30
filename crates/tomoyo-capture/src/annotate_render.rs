@@ -70,53 +70,92 @@ pub fn render_single(bgra: &mut [u8], w: i32, h: i32, ox: i32, oy: i32, ann: &An
     }
 }
 
+/// Sleek micro-geometric handle renderer shared between boxes and the capture region.
+/// Renders compact rounded white corner anchors (`5x5` / `7x7`) and micro-pill edge sliders (`11x5` / `5x11`).
+pub fn draw_box_handles(
+    bgra: &mut [u8],
+    w: i32,
+    h: i32,
+    r: ScreenRect,
+    accent: AnnotColor,
+    alpha: f32,
+    active: &[(usize, i32, i32)],
+) {
+    let shadow = AnnotColor(0x0F, 0x17, 0x2A);
+    let white = AnnotColor(0xFF, 0xFF, 0xFF);
+    let compact = r.w.min(r.h) < 32;
+    for &(idx, hx, hy) in active {
+        let (hw, hh, rad, stroke_w) = match idx {
+            1 | 6 => (5, 2, 2.5, 1.15),
+            3 | 4 => (2, 5, 2.5, 1.15),
+            _ if compact => (2, 2, 1.3, 1.15),
+            _ => (3, 3, 1.8, 1.25),
+        };
+        let (rw, rh) = (hw * 2 + 1, hh * 2 + 1);
+        let cushion = ScreenRect { x: hx - hw - 1, y: hy - hh - 1, w: rw + 2, h: rh + 2 };
+        let body = ScreenRect { x: hx - hw, y: hy - hh, w: rw, h: rh };
+        fill_rounded_rect_aa(bgra, w, h, cushion, rad + 0.7, shadow, alpha * 0.34);
+        fill_rounded_rect_aa(bgra, w, h, body, rad, white, alpha);
+        stroke_rounded_rect_aa(bgra, w, h, body, rad, stroke_w, accent, alpha);
+    }
+}
+
 pub fn draw_selection_handles(bgra: &mut [u8], w: i32, h: i32, ann: &Annotation, is_hover_only: bool) {
-    let alpha = if is_hover_only { 0.72 } else { 1.0 };
     if matches!(ann, Annotation::StepNumber { .. }) {
         return;
     }
     if let Annotation::Text { x, y, text, size, bold, .. } = ann {
         let r = text_bounds_estimate(*x, *y, text, *size, *bold);
-        draw_dashed_frame(bgra, w, h, r, AnnotColor(0x3B, 0x82, 0xF6), if is_hover_only { 0.65 } else { 0.95 });
+        draw_dashed_frame(bgra, w, h, r, AnnotColor(0x3B, 0x82, 0xF6), if is_hover_only { 0.55 } else { 0.90 });
         return;
     }
-    let pts = ann.control_points();
-    for (idx, (hx, hy)) in pts.iter().enumerate() {
-        let is_bend = matches!(ann, Annotation::Arrow { .. }) && idx == 1;
-        let rad = if is_hover_only { 4.2 } else { 5.0 };
+    if let Annotation::Pen { points, .. } = ann {
+        if points.len() >= 2 {
+            let (mut lx, mut ly, mut rx, mut ry) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+            for &(px, py) in points { lx = lx.min(px); ly = ly.min(py); rx = rx.max(px); ry = ry.max(py); }
+            let r = ScreenRect::from_points(lx - 3, ly - 3, rx + 3, ry + 3);
+            draw_dashed_frame(bgra, w, h, r, AnnotColor(0x3B, 0x82, 0xF6), if is_hover_only { 0.55 } else { 0.85 });
+        }
+        return;
+    }
+    if let Annotation::Rect { rect, .. } | Annotation::Ellipse { rect, .. } | Annotation::Mosaic { rect, .. } = ann {
+        if is_hover_only {
+            let hr = ScreenRect { x: rect.x - 2, y: rect.y - 2, w: rect.w + 4, h: rect.h + 4 };
+            draw_dashed_frame(bgra, w, h, hr, AnnotColor(0x3B, 0x82, 0xF6), 0.55);
+        } else {
+            if !matches!(ann, Annotation::Rect { .. }) {
+                draw_dashed_frame(bgra, w, h, *rect, AnnotColor(0x3B, 0x82, 0xF6), 0.45);
+            }
+            draw_box_handles(bgra, w, h, *rect, AnnotColor(0x25, 0x63, 0xEB), 1.0, &ann.active_control_points());
+        }
+        return;
+    }
+    let alpha = if is_hover_only { 0.70 } else { 1.0 };
+    for (idx, hx, hy) in ann.active_control_points() {
+        let is_bend = idx == 1;
+        let rad = if is_hover_only { 2.6 } else if is_bend { 3.4 } else { 3.2 };
         let fill = if is_bend { AnnotColor(0xF5, 0x9E, 0x0B) } else { AnnotColor(0xFF, 0xFF, 0xFF) };
         let ring = if is_bend { AnnotColor(0xFF, 0xFF, 0xFF) } else { AnnotColor(0x25, 0x63, 0xEB) };
-        stroke_circle_aa(bgra, w, h, *hx as f32 + 0.5, *hy as f32 + 0.5, rad + 1.0, 1.1, AnnotColor(0x0B, 0x0F, 0x19), alpha * 0.8);
-        fill_circle_aa(bgra, w, h, *hx as f32 + 0.5, *hy as f32 + 0.5, rad, fill, alpha);
-        stroke_circle_aa(bgra, w, h, *hx as f32 + 0.5, *hy as f32 + 0.5, rad, 1.6, ring, alpha);
+        let stroke_w = if is_bend { 1.15 } else { 1.25 };
+        stroke_circle_aa(bgra, w, h, hx as f32 + 0.5, hy as f32 + 0.5, rad + 0.8, 1.0, AnnotColor(0x0F, 0x17, 0x2A), alpha * 0.42);
+        fill_circle_aa(bgra, w, h, hx as f32 + 0.5, hy as f32 + 0.5, rad, fill, alpha);
+        stroke_circle_aa(bgra, w, h, hx as f32 + 0.5, hy as f32 + 0.5, rad, stroke_w, ring, alpha);
     }
 }
 
-/// Crisp dashed bounding frame (used for both active inline text editor & selected text annotations).
+/// Crisp `1px` dashed bounding frame (used for text editors, freehand paths, and subtle hover states).
 pub fn draw_dashed_frame(bgra: &mut [u8], w: i32, h: i32, r: ScreenRect, color: AnnotColor, alpha: f32) {
     if r.w < 4 || r.h < 4 { return; }
     let (x0, y0, x1, y1) = (r.x, r.y, r.right() - 1, r.bottom() - 1);
     let shadow = AnnotColor(0x0B, 0x0F, 0x19);
     let mut plot = |px: i32, py: i32, step: i32| {
-        if (step % 9) < 5 {
+        if (step % 8) < 4 {
             blend_px(bgra, w, h, px + 1, py + 1, shadow, alpha * 0.35);
             blend_px(bgra, w, h, px, py, color, alpha);
         }
     };
-    for x in x0..=x1 {
-        let s = x - x0;
-        plot(x, y0, s);
-        plot(x, y0 + 1, s);
-        plot(x, y1, s);
-        plot(x, y1 - 1, s);
-    }
-    for y in y0..=y1 {
-        let s = y - y0;
-        plot(x0, y, s);
-        plot(x0 + 1, y, s);
-        plot(x1, y, s);
-        plot(x1 - 1, y, s);
-    }
+    for x in x0..=x1 { let s = x - x0; plot(x, y0, s); plot(x, y1, s); }
+    for y in y0..=y1 { let s = y - y0; plot(x0, y, s); plot(x1, y, s); }
 }
 
 /// True Euclidean gradient-normalized ellipse SDF: uniform stroke width `t` around the entire
@@ -300,5 +339,40 @@ fn draw_step_badge(bgra: &mut [u8], w: i32, h: i32, (cx, cy): (i32, i32), number
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::annotate::{AnnotationStack, COLOR_PRESETS};
+
+    #[test]
+    fn small_boxes_adapt_handles_and_unselected_handles_never_steal_clicks() {
+        let small = Annotation::Rect { rect: ScreenRect { x: 40, y: 40, w: 30, h: 20 }, color: COLOR_PRESETS[0], thickness: 2, filled: false };
+        assert_eq!(small.active_control_points().iter().map(|&(i, _, _)| i).collect::<Vec<_>>(), vec![0, 2, 5, 7]);
+        assert_eq!(small.hit_test_control(55, 40), None);
+        assert!(small.hit_test(55, 40));
+        let tiny = Annotation::Rect { rect: ScreenRect { x: 40, y: 40, w: 14, h: 14 }, color: COLOR_PRESETS[0], thickness: 2, filled: false };
+        assert_eq!(tiny.active_control_points().iter().map(|&(i, _, _)| i).collect::<Vec<_>>(), vec![0, 7]);
+        assert!(tiny.hit_test(47, 47) && tiny.hit_test_control(47, 47).is_none());
+        let mut stack = AnnotationStack::default();
+        stack.push(small);
+        stack.push(Annotation::Rect { rect: ScreenRect { x: 140, y: 140, w: 60, h: 40 }, color: COLOR_PRESETS[1], thickness: 2, filled: false });
+        assert_eq!((stack.hit_test_any_control(40, 40), stack.hit_test_any_control(140, 140)), (None, Some((1, 0))));
+    }
+
+    #[test]
+    fn micro_handles_stay_compact_and_hover_uses_subtle_frame() {
+        let b = Annotation::Rect { rect: ScreenRect { x: 30, y: 30, w: 36, h: 28 }, color: COLOR_PRESETS[0], thickness: 2, filled: false };
+        let (mut sel_buf, mut hov_buf) = (vec![0u8; 40_000], vec![0u8; 40_000]);
+        draw_selection_handles(&mut sel_buf, 100, 100, &b, false);
+        let mut max_r = 0i32;
+        for y in 20i32..41 { for x in 20i32..41 {
+            if sel_buf[((y * 100 + x) * 4 + 3) as usize] > 0 { max_r = max_r.max((x - 30).abs()).max((y - 30).abs()); }
+        } }
+        assert!((2..=5).contains(&max_r), "corner radius <= 5px, got {max_r}");
+        draw_selection_handles(&mut hov_buf, 100, 100, &b, true);
+        assert_eq!(hov_buf[((30 * 100 + 30) * 4 + 3) as usize], 0);
     }
 }

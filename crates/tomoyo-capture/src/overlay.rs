@@ -318,7 +318,8 @@ unsafe extern "system" fn overlay_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, 
             compose_overlay_pixels(
                 dst, &st.snap, &st.dimmed, &st.hover_dimmed, st.sel,
                 st.snap_motion.visual_rect(), st.stack.items(),
-                st.stack.selected, st.hovered_annot, st.live_ann.as_ref(), st.cursor, show_loupe,
+                (!matches!(st.drag, DragMode::MoveAnnot(..) | DragMode::EditControl(..))).then_some(st.stack.selected).flatten(),
+                st.hovered_annot, st.live_ann.as_ref(), st.cursor, show_loupe,
                 st.snap_motion.fast_moving, &st.layout, st.hovered_cmd, st.wheel_hud.as_deref(),
             );
             if st.sel.is_some() {

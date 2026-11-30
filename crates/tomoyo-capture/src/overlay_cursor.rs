@@ -129,11 +129,11 @@ pub fn draw_active_tool_reticle(
             stroke_box(dst, w, h, inner, 1, white);
         }
         ToolKind::Rect | ToolKind::Ellipse | ToolKind::Arrow | ToolKind::Text => {
-            let pip_x = if cursor.0 + 18 < w { cx + 13.0 } else { (cx - 13.0).max(6.0) };
-            let pip_y = if cursor.1 + 18 < h { cy + 13.0 } else { (cy - 13.0).max(6.0) };
-            stroke_circle_aa(dst, w, h, pip_x, pip_y, 4.7, 1.1, halo, 0.92);
-            stroke_circle_aa(dst, w, h, pip_x, pip_y, 3.7, 1.1, white, 0.96);
-            fill_circle_aa(dst, w, h, pip_x, pip_y, 2.9, reticle.color, 1.0);
+            let pip_x = if cursor.0 + 16 < w { cx + 11.0 } else { (cx - 11.0).max(5.0) };
+            let pip_y = if cursor.1 + 16 < h { cy + 11.0 } else { (cy - 11.0).max(5.0) };
+            stroke_circle_aa(dst, w, h, pip_x, pip_y, 3.6, 1.0, halo, 0.85);
+            stroke_circle_aa(dst, w, h, pip_x, pip_y, 2.8, 1.0, white, 0.94);
+            fill_circle_aa(dst, w, h, pip_x, pip_y, 2.1, reticle.color, 1.0);
         }
     }
 }
@@ -304,6 +304,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn custom_cursors_create_and_destroy_cleanly() {
+        let _gui_guard = crate::PROCESS_GUI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         for _ in 0..5 {
             let c = OverlayCursors::new();
             assert!(c.has_custom_cursors(), "CreateIconIndirect should succeed for both cursors");
