@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { hydrateSettingsInit } from '../../lib/defaults';
   import { assignCoreHotkeyWithSwap, type CoreHotkeySlot } from '../../lib/hotkeys';
-  import { applyThemeClass, installErrorTelemetry, postHost, subscribeHost } from '../../lib/ipc';
+  import { applyThemeClass, applyTypographyFont, installErrorTelemetry, postHost, subscribeHost } from '../../lib/ipc';
   import { OFFICIAL_REPO, tr, type Lang } from '../../lib/i18n';
   import type { SettingSearchEntry } from '../../lib/settingsSearch';
   import type {
@@ -64,6 +64,7 @@
   let installProgress = $state<{ percent: number; message: string; done?: boolean; ok?: boolean } | null>(null);
 
   let lang = $derived<Lang>(cfg.language === 'en' ? 'en' : 'zh');
+  $effect(() => { applyTypographyFont(cfg.typography?.font_family); });
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
   let conflictSlots = $derived.by(() =>

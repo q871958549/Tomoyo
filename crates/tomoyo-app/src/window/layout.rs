@@ -65,7 +65,7 @@ impl AppShell {
             self.font_regular,
             self.font_medium,
         );
-        let new_font = create_edit_font(self.dpi_scale, face);
+        let new_font = create_edit_font(self.dpi_scale, &face);
         unsafe { let _ = SendMessageW(self.edit_hwnd, WM_SETFONT, Some(WPARAM(new_font.0 as usize)), Some(LPARAM(1)));
             if !self.edit_font.is_invalid() { let _ = DeleteObject(self.edit_font.into()); } }
         self.edit_font = new_font;

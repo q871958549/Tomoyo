@@ -1,6 +1,7 @@
 //! RAII GDI DIB surface, ClearType FontPack & text drawing helpers (strict zero-handle-leak Drop).
 
 use super::theme::Rgb;
+use std::borrow::Cow;
 use std::ffi::c_void;
 use tomoyo_core::TypographyConfig;
 use windows::core::PCWSTR;
@@ -120,17 +121,20 @@ pub fn resolve_face_and_weight<'a>(
     requested_weight: u16,
     regular_face: &'a str,
     medium_face: &'a str,
-) -> (&'a str, i32) {
-    let custom_primary = tomoyo_core::primary_gdi_face(custom_family);
-    if !custom_primary.is_empty() || regular_face == medium_face {
-        let face = if custom_primary.is_empty() { regular_face } else { custom_primary };
-        return (face, requested_weight as i32);
+) -> (Cow<'a, str>, i32) {
+    if !custom_family.trim().is_empty()
+        && let Some(resolved) = tomoyo_core::resolve_installed_gdi_face(custom_family)
+    {
+        return (Cow::Owned(resolved), requested_weight as i32);
+    }
+    if regular_face == medium_face {
+        return (Cow::Borrowed(regular_face), requested_weight as i32);
     }
     match requested_weight {
-        0..=449 => (regular_face, requested_weight as i32),
+        0..=449 => (Cow::Borrowed(regular_face), requested_weight as i32),
         // Standalone Medium face already has natural weight 500; FW_NORMAL avoids GDI faux-bold.
-        450..=549 => (medium_face, FW_NORMAL.0 as i32),
-        _ => (medium_face, requested_weight as i32),
+        450..=549 => (Cow::Borrowed(medium_face), FW_NORMAL.0 as i32),
+        _ => (Cow::Borrowed(medium_face), requested_weight as i32),
     }
 }
 
@@ -155,13 +159,13 @@ impl FontPack {
             resolve_face_and_weight(&typo.font_family, 400, regular_face, medium_face);
         Self {
             key,
-            title: make_gdi_font(title_px, title_w, title_face),
-            subtitle: make_gdi_font(sub_px, sub_w, sub_face),
-            chip: make_gdi_font(chip_px, sub_w.min(500), sub_face),
-            chip_active: make_gdi_font(chip_px, med_w, med_face),
-            badge: make_gdi_font(11.5 * dpi_scale, med_w, med_face),
-            footer: make_gdi_font(12.0 * dpi_scale, ui_w, ui_face),
-            preview_body: make_gdi_font(sub_px.max(12.5 * dpi_scale), ui_w, ui_face),
+            title: make_gdi_font(title_px, title_w, &title_face),
+            subtitle: make_gdi_font(sub_px, sub_w, &sub_face),
+            chip: make_gdi_font(chip_px, sub_w.min(500), &sub_face),
+            chip_active: make_gdi_font(chip_px, med_w, &med_face),
+            badge: make_gdi_font(11.5 * dpi_scale, med_w, &med_face),
+            footer: make_gdi_font(12.0 * dpi_scale, ui_w, &ui_face),
+            preview_body: make_gdi_font(sub_px.max(12.5 * dpi_scale), ui_w, &ui_face),
             preview_mono: make_gdi_font(12.5 * dpi_scale, FW_NORMAL.0 as i32, "Consolas"),
         }
     }

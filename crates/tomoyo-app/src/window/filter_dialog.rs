@@ -311,8 +311,8 @@ impl AppShell {
 
         let gfx = DlgGfx::new();
         let face = gfx.edit_font_face(&self.typography, self.font_regular, self.font_medium);
-        let edit_font = create_dlg_font(scale, 13.0, face);
-        let cue_font = create_dlg_font(scale, 12.0, face);
+        let edit_font = create_dlg_font(scale, 13.0, &face);
+        let cue_font = create_dlg_font(scale, 12.0, &face);
         let bg_brush = unsafe { CreateSolidBrush(pal.bg.to_colorref()) };
         let initial_vals = [
             existing.as_ref().map(|t| t.label.clone()).unwrap_or_default(),

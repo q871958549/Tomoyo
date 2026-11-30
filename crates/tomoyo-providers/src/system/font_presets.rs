@@ -1,9 +1,14 @@
 //! Quick `:font` launcher command builder backed by `tomoyo_core::BUILTIN_FONT_PRESETS`.
 
-use tomoyo_core::{Lang, BUILTIN_FONT_PRESETS};
+use tomoyo_core::{resolve_installed_gdi_face, Lang, BUILTIN_FONT_PRESETS};
 use tomoyo_protocol::{
     ActionKind, ActionSpec, IconSpec, InternalCommandKind, ResultCategory, ResultItem,
 };
+
+fn matches_preset(cur_family: &str, p: &tomoyo_core::FontPreset) -> bool {
+    let t = cur_family.trim();
+    t.eq_ignore_ascii_case(p.family) || (!p.legacy_family.is_empty() && t.eq_ignore_ascii_case(p.legacy_family))
+}
 
 pub(super) fn append_font_items(
     items: &mut Vec<ResultItem>,
@@ -34,15 +39,22 @@ pub(super) fn append_font_items(
             if !hit {
                 continue;
             }
-            let active = cur_family.trim().eq_ignore_ascii_case(p.family);
+            let active = matches_preset(cur_family, p);
+            let resolved_note = if p.family.is_empty() {
+                String::new()
+            } else if let Some(face) = resolve_installed_gdi_face(p.family) {
+                format!(" · {}: {face}", lang.pick("本机命中", "Resolved"))
+            } else {
+                format!(" · {}", lang.pick("未装，将回退系统默认", "Not installed"))
+            };
             items.push(ResultItem {
                 id: format!("diag:font:{}", p.id),
                 provider_id: provider_id.into(),
                 title: format!(":font {} — {name}", p.id),
                 subtitle: if active {
-                    format!("{} · {desc}", lang.pick("当前使用中", "Active"))
+                    format!("{} · {desc}{resolved_note}", lang.pick("当前使用中", "Active"))
                 } else {
-                    desc.into()
+                    format!("{desc}{resolved_note}")
                 },
                 category: ResultCategory::System,
                 score: 9_650 - (idx as i64) * 15,
@@ -68,7 +80,7 @@ pub(super) fn append_font_items(
 
     let active_label = BUILTIN_FONT_PRESETS
         .iter()
-        .find(|p| p.family.eq_ignore_ascii_case(cur_family.trim()))
+        .find(|p| matches_preset(cur_family, p))
         .map(|p| match lang {
             Lang::Zh => p.name_zh,
             Lang::En => p.name_en,

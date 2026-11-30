@@ -82,3 +82,21 @@ export function applyThemeClass(theme: string): void {
   else if (norm === 'midnight') document.body.classList.add('theme-midnight');
   document.documentElement.style.colorScheme = norm === 'light' ? 'light' : 'dark';
 }
+
+const DEFAULT_FONT_STACK = '"Inter", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei UI", system-ui, sans-serif';
+
+export function formatFontStack(family?: string): string {
+  const clean = (family || '')
+    .split(',')
+    .map((s) => s.trim().replace(/["'\\;{}]/g, ''))
+    .filter(Boolean)
+    .map((s) => `"${s}"`);
+  return clean.length ? `${clean.join(', ')}, ${DEFAULT_FONT_STACK}` : DEFAULT_FONT_STACK;
+}
+
+export function applyTypographyFont(family?: string): void {
+  const root = document.documentElement;
+  if (!root) return;
+  if ((family || '').trim()) root.style.setProperty('--font-ui', formatFontStack(family));
+  else root.style.removeProperty('--font-ui');
+}

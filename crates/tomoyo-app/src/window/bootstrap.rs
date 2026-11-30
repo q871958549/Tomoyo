@@ -10,8 +10,8 @@ use super::{
 use crate::actions::read_clipboard_text;
 use crate::preview_loader::AsyncPreviewLoader;
 use crate::renderer::{
-    FluentRenderer, ThemePalette, FOOTER_HEIGHT_DIP, HEADER_HEIGHT_DIP, MAX_WINDOW_WIDTH_DIP,
-    MIN_WINDOW_WIDTH_DIP,
+    resolve_face_and_weight, FluentRenderer, ThemePalette, FOOTER_HEIGHT_DIP, HEADER_HEIGHT_DIP,
+    MAX_WINDOW_WIDTH_DIP, MIN_WINDOW_WIDTH_DIP,
 };
 use crate::tray::TrayIcon;
 use std::ffi::c_void;
@@ -106,12 +106,8 @@ impl AppShell {
 
         let dpi = unsafe { GetDpiForWindow(hwnd) };
         let dpi_scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
-        let edit_face = if cfg_snap.typography.font_family.is_empty() {
-            font_regular
-        } else {
-            cfg_snap.typography.font_family.as_str()
-        };
-        let edit_font = create_edit_font(dpi_scale, edit_face);
+        let (edit_face, _) = resolve_face_and_weight(&cfg_snap.typography.font_family, 400, font_regular, font_medium);
+        let edit_font = create_edit_font(dpi_scale, &edit_face);
         let edit_bg_brush = unsafe { CreateSolidBrush(theme.bg.to_colorref()) };
 
         let edit_hwnd = unsafe {

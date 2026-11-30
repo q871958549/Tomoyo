@@ -159,6 +159,9 @@ pub fn list_system_font_families() -> Vec<String> {
         "Segoe UI Variable Display",
         "Segoe UI",
         "Microsoft YaHei UI",
+        "等线",
+        "楷体",
+        "仿宋",
         "Maple Mono NF CN",
         "Sarasa Term SC",
         "Sarasa Mono SC",
@@ -242,6 +245,14 @@ pub fn list_system_font_families() -> Vec<String> {
         out.push(name);
     }
     out
+}
+
+/// Resolves the best single GDI face name from `family_stack` using the process-cached
+/// list of OS-installed font families (zero repeated `EnumFontFamiliesExW` overhead).
+pub fn resolve_installed_gdi_face(family_stack: &str) -> Option<String> {
+    static INSTALLED_FONTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let installed = INSTALLED_FONTS.get_or_init(list_system_font_families);
+    crate::config::resolve_gdi_face_from_installed(family_stack, installed)
 }
 
 #[cfg(test)]

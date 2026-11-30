@@ -67,6 +67,7 @@ pub struct FontPreset {
     pub desc_zh: &'static str,
     pub desc_en: &'static str,
     pub family: &'static str,
+    pub legacy_family: &'static str,
 }
 
 /// Built-in one-click typography presets surfaced in `:font` and Settings UI.
@@ -78,38 +79,43 @@ pub const BUILTIN_FONT_PRESETS: &[FontPreset] = &[
         desc_zh: "跟随系统桌面默认字体栈 (Inter + 思源黑体 / 微软雅黑)",
         desc_en: "Follow host OS UI font stack",
         family: "",
+        legacy_family: "",
     },
     FontPreset {
         id: "modern",
         name_zh: "极简现代",
         name_en: "Minimal Modern",
-        desc_zh: "Geist + 鸿蒙黑体 · 通透耐看、近似苹方质感",
-        desc_en: "Geist + HarmonyOS Sans SC · Clean macOS-like poise",
-        family: "Geist, HarmonyOS Sans SC",
+        desc_zh: "Geist / 鸿蒙黑体 / 思源黑体 SC · 通透现代黑体栈（未装三方字体时自动落到思源黑体/等线）",
+        desc_en: "Geist / HarmonyOS / Noto Sans SC · Clean modern sans stack",
+        family: "Geist, HarmonyOS Sans SC, Noto Sans SC, Noto Sans CJK SC, PingFang SC, 等线, DengXian",
+        legacy_family: "Geist, HarmonyOS Sans SC",
     },
     FontPreset {
         id: "geek",
         name_zh: "极客清晰",
         name_en: "Crisp Geek",
-        desc_zh: "IBM Plex Sans + 更纱黑体 UI · 1x 屏幕锐利标杆",
-        desc_en: "IBM Plex Sans + Sarasa UI SC · Razor-sharp hinting",
-        family: "IBM Plex Sans, Sarasa UI SC",
+        desc_zh: "IBM Plex / 更纱黑体 / Cascadia Code · 屏幕锐利编程风",
+        desc_en: "IBM Plex / Sarasa / Cascadia Code · Crisp coding aesthetic",
+        family: "IBM Plex Sans, Sarasa UI SC, Maple Mono NF CN, Cascadia Code, Consolas",
+        legacy_family: "IBM Plex Sans, Sarasa UI SC",
     },
     FontPreset {
         id: "tech",
-        name_zh: "干练科技",
-        name_en: "Sharp Tech",
-        desc_zh: "Plus Jakarta Sans + MiSans · 几何利落、数字出彩",
-        desc_en: "Plus Jakarta Sans + MiSans · Geometric & crisp",
-        family: "Plus Jakarta Sans, MiSans",
+        name_zh: "干练轻盈",
+        name_en: "Clean Sans",
+        desc_zh: "Plus Jakarta / MiSans / 等线 / 正黑 · 几何利落轻盈排版",
+        desc_en: "Plus Jakarta / MiSans / DengXian / Bahnschrift · Light geometric sans",
+        family: "Plus Jakarta Sans, MiSans, 等线, DengXian, Microsoft JhengHei UI, Bahnschrift",
+        legacy_family: "Plus Jakarta Sans, MiSans",
     },
     FontPreset {
         id: "wenkai",
-        name_zh: "温润文楷",
-        name_en: "Warm WenKai",
-        desc_zh: "霞鹜文楷屏幕阅读版 · 温润舒展、长文舒适",
-        desc_en: "LXGW WenKai Screen · Warm editorial legibility",
-        family: "LXGW WenKai Screen",
+        name_zh: "温润书卷",
+        name_en: "Editorial Kai",
+        desc_zh: "霞鹜文楷 / 楷体 / 仿宋 · 温润书卷阅读感",
+        desc_en: "LXGW WenKai / KaiTi / FangSong · Warm editorial serif-kai",
+        family: "LXGW WenKai Screen, LXGW WenKai, 楷体, KaiTi, 仿宋, FangSong, Noto Serif CJK SC",
+        legacy_family: "LXGW WenKai Screen",
     },
 ];
 
@@ -131,6 +137,43 @@ pub fn format_css_font_stack(family: &str, fallback: &str) -> String {
     } else {
         format!("{}, {fallback}", parts.join(", "))
     }
+}
+
+fn is_cjk_capable_face(name: &str) -> bool {
+    if !name.is_ascii() {
+        return true;
+    }
+    let low = name.to_ascii_lowercase();
+    [
+        "sc", "tc", "cjk", "wenkai", "harmonyos", "sarasa", "misans", "oppo", "pingfang",
+        "yahei", "jhenghei", "dengxian", "kaiti", "fangsong", "simhei", "simsun", "source han",
+        "noto serif", "maple mono nf cn",
+    ]
+    .iter()
+    .any(|kw| low.contains(kw))
+}
+
+/// Resolves the best single GDI face name from a comma-separated stack against OS-installed fonts.
+///
+/// Prefers the first installed CJK-capable candidate so Chinese text also changes cleanly rather
+/// than silently falling back via Windows GDI Font Linking to `Microsoft YaHei UI`.
+pub fn resolve_gdi_face_from_installed(family_stack: &str, installed: &[String]) -> Option<String> {
+    let mut matched: Vec<&str> = Vec::new();
+    for raw in family_stack.split(',') {
+        let cand = raw.trim();
+        if cand.is_empty() {
+            continue;
+        }
+        if let Some(exact) = installed.iter().find(|f| f.trim().eq_ignore_ascii_case(cand)) {
+            matched.push(exact.as_str());
+        }
+    }
+    matched
+        .iter()
+        .copied()
+        .find(|f| is_cjk_capable_face(f))
+        .or_else(|| matched.first().copied())
+        .map(str::to_string)
 }
 
 /// Extracts the primary single face name for Win32 `CreateFontW` when a stack string is configured.
@@ -162,7 +205,7 @@ pub fn sanitize_typography(t: &mut TypographyConfig) {
         .trim()
         .chars()
         .filter(|c| !c.is_control() && !matches!(c, '"' | '\'' | ';' | '{' | '}' | '\\'))
-        .take(96)
+        .take(160)
         .collect();
     if cleaned.is_empty()
         || cleaned.starts_with('@')
@@ -218,5 +261,17 @@ mod tests {
             "\"Plus Jakarta Sans\", \"MiSans\", sans-serif"
         );
         assert_eq!(primary_gdi_face(&custom.font_family), "Plus Jakarta Sans");
+
+        let win_installed: Vec<String> = ["Microsoft YaHei UI", "Noto Sans SC", "等线", "楷体", "Cascadia Code", "Bahnschrift"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert_eq!(resolve_gdi_face_from_installed(BUILTIN_FONT_PRESETS[1].family, &win_installed).as_deref(), Some("Noto Sans SC"));
+        assert_eq!(resolve_gdi_face_from_installed(BUILTIN_FONT_PRESETS[2].family, &win_installed).as_deref(), Some("Cascadia Code"));
+        assert_eq!(resolve_gdi_face_from_installed(BUILTIN_FONT_PRESETS[3].family, &win_installed).as_deref(), Some("等线"));
+        assert_eq!(resolve_gdi_face_from_installed(BUILTIN_FONT_PRESETS[4].family, &win_installed).as_deref(), Some("楷体"));
+        let latin_and_cjk: Vec<String> = ["Geist", "HarmonyOS Sans SC"].into_iter().map(String::from).collect();
+        assert_eq!(resolve_gdi_face_from_installed("Geist, HarmonyOS Sans SC", &latin_and_cjk).as_deref(), Some("HarmonyOS Sans SC"));
+        assert_eq!(resolve_gdi_face_from_installed("MissingFontA, MissingFontB", &win_installed), None);
     }
 }

@@ -155,6 +155,19 @@ describe('Tomoyo Svelte 5 WebView UIs', () => {
       expect(btn.classList.contains('is-active')).toBe(true);
     }
 
+    // One-click font preset updates global --font-ui CSS variable immediately and saves config
+    document.querySelector<HTMLButtonElement>('button[data-tab="core"]')?.click();
+    flushSync();
+    const appSub = [...document.querySelectorAll<HTMLButtonElement>('.subbar button')].find((b) => b.textContent?.includes('外观'));
+    appSub?.click();
+    flushSync();
+    const wenkaiBtn = [...document.querySelectorAll<HTMLButtonElement>('.chip-grid button.t-chip')].find((b) => b.textContent?.includes('温润书卷'));
+    expect(wenkaiBtn).toBeDefined();
+    wenkaiBtn?.click();
+    flushSync();
+    expect(document.documentElement.style.getPropertyValue('--font-ui')).toContain('楷体');
+    expect(wv.posted.some((m) => m.cmd === 'save_settings' && String((m.config as { typography?: { font_family?: string } })?.typography?.font_family || '').includes('楷体'))).toBe(true);
+
     // Unified Plugin Center renders all installed Protocol v3 plugins uniformly (zero hardcoded OFFICIAL_PLUGINS!)
     document.querySelector<HTMLButtonElement>('button[data-tab="plugins"]')?.click();
     flushSync();

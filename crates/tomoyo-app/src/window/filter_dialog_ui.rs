@@ -186,7 +186,7 @@ impl DlgGfx {
         typo: &'a TypographyConfig,
         font_regular: &'a str,
         font_medium: &'a str,
-    ) -> &'a str {
+    ) -> std::borrow::Cow<'a, str> {
         resolve_face_and_weight(&typo.font_family, 400, font_regular, font_medium).0
     }
 

@@ -28,6 +28,20 @@ pub fn build_init_script(
   let is_win = cfg!(windows);
   let is_mac = cfg!(target_os = "macos");
   let is_lin = cfg!(target_os = "linux");
+  let font_stack_js = if cfg!(not(test)) {
+    let fam = tomoyo_core::TomoyoConfig::load_or_create().typography.font_family;
+    if fam.trim().is_empty() {
+      "\"\"".to_string()
+    } else {
+      serde_json::to_string(&tomoyo_core::format_css_font_stack(
+        &fam,
+        "\"Inter\", \"Segoe UI Variable Text\", \"Segoe UI\", \"Noto Sans SC\", \"Microsoft YaHei UI\", system-ui, sans-serif",
+      ))
+      .unwrap_or_else(|_| "\"\"".to_string())
+    }
+  } else {
+    "\"\"".to_string()
+  };
 
   format!(
         r#"(function() {{
@@ -38,6 +52,7 @@ pub fn build_init_script(
   const INITIAL_QUERY = {query_js};
   const IS_DARK = {dark_js};
   const UTOOLS_COMPAT = {utools_js};
+  const FONT_UI = {font_stack_js};
   const _store = {db_snapshot_json};
   const _enterHandlers = [];
   const _readyHandlers = [];
@@ -45,6 +60,13 @@ pub fn build_init_script(
   const _rpcPending = new Map();
   let _rpcSeq = 1;
   let _subInputBar = null;
+
+  function applyFontUi() {{
+    if (FONT_UI && document.documentElement) {{
+      document.documentElement.style.setProperty('--font-ui', FONT_UI);
+    }}
+  }}
+  applyFontUi();
 
   function post(msg) {{
     try {{
@@ -210,6 +232,7 @@ pub fn build_init_script(
   }}
 
   window.addEventListener('DOMContentLoaded', () => {{
+    applyFontUi();
     const payload = {{ code: PLUGIN_ID, type: 'text', payload: INITIAL_QUERY }};
     _readyHandlers.forEach(fn => {{ try {{ fn(); }} catch (e) {{ console.error(e); }} }});
     _enterHandlers.forEach(fn => {{ try {{ fn(payload); }} catch (e) {{ console.error(e); }} }});
