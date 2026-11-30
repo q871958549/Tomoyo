@@ -6,7 +6,8 @@
 
 #![cfg(windows)]
 
-use crate::export::{copy_bgra_to_clipboard, default_save_path, save_bgra_as_png};
+use crate::export::{copy_bgra_to_clipboard, save_bgra_as_png};
+use crate::save_dialog::prompt_save_png_path;
 use crate::scroll_hud::{
     build_hud_buttons, capture_region_bgra, frame_wndproc, paint_hud_canvas, send_scroll_step,
     HudBtn, HudCmd, HUD_H, HUD_W,
@@ -29,8 +30,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, GetWindowLongPtrW, KillTimer, LoadCursorW, PostQuitMessage, RegisterClassW,
     SetLayeredWindowAttributes, SetTimer, SetWindowDisplayAffinity, SetWindowLongPtrW, ShowWindow,
     TranslateMessage, GWLP_USERDATA, IDC_ARROW, LWA_COLORKEY, MA_NOACTIVATE, MSG,
-    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-    SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
+    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE,
+    SW_SHOW, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
     WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
@@ -231,11 +232,15 @@ impl ScrollState {
                 self.rebuild_btns();
             }
             HudCmd::Save => {
-                let path = default_save_path(&self.save_dir);
-                let _ = save_bgra_as_png(&path, self.canvas.width, self.canvas.height, &self.canvas.bgra);
-                let _ = copy_bgra_to_clipboard(self.canvas.width, self.canvas.height, &self.canvas.bgra);
-                self.outcome = Some(ScrollOutcome::Done);
-                unsafe { let _ = KillTimer(Some(hwnd), TIMER_CAPTURE); let _ = DestroyWindow(hwnd); }
+                unsafe { let _ = KillTimer(Some(hwnd), TIMER_CAPTURE); let _ = ShowWindow(hwnd, SW_HIDE); }
+                if let Some(path) = prompt_save_png_path(None, &self.save_dir) {
+                    let _ = save_bgra_as_png(&path, self.canvas.width, self.canvas.height, &self.canvas.bgra);
+                    let _ = copy_bgra_to_clipboard(self.canvas.width, self.canvas.height, &self.canvas.bgra);
+                    self.outcome = Some(ScrollOutcome::Done);
+                    unsafe { let _ = DestroyWindow(hwnd); }
+                } else {
+                    unsafe { let _ = ShowWindow(hwnd, SW_SHOW); let _ = SetTimer(Some(hwnd), TIMER_CAPTURE, 150, None); }
+                }
                 return;
             }
             HudCmd::Pin => {

@@ -4,12 +4,12 @@
 #![cfg(windows)]
 
 use crate::export::{
-    copy_bgra_to_clipboard, copy_text_to_clipboard, default_save_path, handoff_to_ocr_or_translate,
-    save_bgra_as_png,
+    copy_bgra_to_clipboard, copy_text_to_clipboard, handoff_to_ocr_or_translate, save_bgra_as_png,
 };
 use crate::pin_clipboard::{
     clamp_pin_origin, compute_pin_zoom_origin, handoff_text_to_translator, virtual_desktop_rect,
 };
+use crate::save_dialog::prompt_save_png_path;
 use tomoyo_core::TomoyoConfig;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -133,10 +133,7 @@ impl PinState {
                     }
                 }
                 CMD_COPY_IMG => { let _ = copy_bgra_to_clipboard(self.img_w, self.img_h, &self.bgra); }
-                CMD_SAVE => {
-                    let path = default_save_path(&self.save_dir);
-                    let _ = save_bgra_as_png(&path, self.img_w, self.img_h, &self.bgra);
-                }
+                CMD_SAVE => self.save_png_interactive(hwnd),
                 CMD_OCR => { let _ = handoff_to_ocr_or_translate(self.img_w, self.img_h, &self.bgra, false); }
                 CMD_TRANSLATE => {
                     if let Some(txt) = &self.source_text {
@@ -161,15 +158,18 @@ impl PinState {
             }
         }
     }
+
+    fn save_png_interactive(&self, hwnd: HWND) {
+        let top = |z| unsafe { let _ = SetWindowPos(hwnd, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); };
+        if self.topmost { top(HWND_NOTOPMOST); }
+        if let Some(path) = prompt_save_png_path(Some(hwnd), &self.save_dir) {
+            let _ = save_bgra_as_png(&path, self.img_w, self.img_h, &self.bgra);
+        }
+        if self.topmost { top(HWND_TOPMOST); }
+    }
 }
 
-pub fn run_pin_window(
-    width: u32,
-    height: u32,
-    bgra: Vec<u8>,
-    screen_x: i32,
-    screen_y: i32,
-) -> Result<(), String> {
+pub fn run_pin_window(width: u32, height: u32, bgra: Vec<u8>, screen_x: i32, screen_y: i32) -> Result<(), String> {
     run_pin_window_with_text(width, height, bgra, screen_x, screen_y, None)
 }
 
@@ -422,8 +422,7 @@ unsafe extern "system" fn pin_wndproc(
                     let _ = copy_bgra_to_clipboard(st.img_w, st.img_h, &st.bgra);
                 }
             } else if ctrl && vk == b'S' as u16 {
-                let path = default_save_path(&st.save_dir);
-                let _ = save_bgra_as_png(&path, st.img_w, st.img_h, &st.bgra);
+                st.save_png_interactive(hwnd);
             } else if vk == b'O' as u16 {
                 let _ = handoff_to_ocr_or_translate(st.img_w, st.img_h, &st.bgra, false);
             } else if vk == b'L' as u16 {

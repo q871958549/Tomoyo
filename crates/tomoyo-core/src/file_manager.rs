@@ -109,6 +109,29 @@ fn replace_shell_placeholders(args_tpl: &str, quoted: &str) -> String {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
+fn quote_win_cmdline_arg(arg: &str) -> String {
+    let mut out = String::with_capacity(arg.len() + 8);
+    out.push('"');
+    let mut bs = 0usize;
+    for ch in arg.chars() {
+        match ch {
+            '\\' => bs += 1,
+            '"' => { out.extend(std::iter::repeat_n('\\', bs * 2 + 1)); out.push('"'); bs = 0; }
+            _ => { out.extend(std::iter::repeat_n('\\', bs)); out.push(ch); bs = 0; }
+        }
+    }
+    out.extend(std::iter::repeat_n('\\', bs * 2));
+    out.push('"');
+    out
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn format_arke_reveal_args(path: &str) -> String {
+    let json = serde_json::json!({"v": 1, "cmd": "open", "path": path}).to_string();
+    format!("--api {}", quote_win_cmdline_arg(&json))
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn build_reveal_from_template(
     exe: &str,
     args_tpl: &str,
@@ -129,6 +152,7 @@ pub(crate) fn build_reveal_from_template(
         "xyplorer.exe" => Some((exe.into(), format!("/select=\"{path}\""))),
         "totalcmd64.exe" | "totalcmd.exe" => Some((exe.into(), format!("/O /T /L=\"{path}\""))),
         "files.exe" => Some((exe.into(), format!("\"{path}\""))),
+        "arke.exe" => Some((exe.into(), format_arke_reveal_args(path))),
         _ => {
             let dir = target_dir_for_generic(path);
             let quoted = format!("\"{dir}\"");
@@ -155,7 +179,7 @@ pub(crate) fn build_open_folder_from_template(
             Some((runner, format!("/acmd Go \"{dir}\" NEWTAB=findexisting")))
         }
         "dopusrt.exe" => Some((exe.into(), format!("/acmd Go \"{dir}\" NEWTAB=findexisting"))),
-        "xyplorer.exe" | "files.exe" => Some((exe.into(), format!("\"{dir}\""))),
+        "xyplorer.exe" | "files.exe" | "arke.exe" => Some((exe.into(), format!("\"{dir}\""))),
         "totalcmd64.exe" | "totalcmd.exe" => Some((exe.into(), format!("/O /T /L=\"{dir}\""))),
         _ => {
             let folder = target_dir_for_generic(dir);
@@ -167,37 +191,34 @@ pub(crate) fn build_open_folder_from_template(
 
 #[cfg(windows)]
 fn resolve_custom_windows_file_manager(path: &str, open_folder: bool) -> Option<(String, String)> {
-    use windows::Win32::System::Registry::{HKEY_CLASSES_ROOT, HKEY_CURRENT_USER};
-    let probes = [
+    use windows::Win32::System::Registry::{HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER};
+    let resolve_raw = |raw_cmd: &str| -> Option<(String, String)> {
+        let (exe, tpl) = parse_registered_command(raw_cmd)?;
+        if !Path::new(&exe).is_file() { return None; }
+        if open_folder { build_open_folder_from_template(&exe, &tpl, path) }
+        else { build_reveal_from_template(&exe, &tpl, path) }
+    };
+    let probes: &[(HKEY, &str)] = &[
         (HKEY_CURRENT_USER, "Software\\Classes\\Directory\\shell"),
         (HKEY_CURRENT_USER, "Software\\Classes\\Folder\\shell"),
         (HKEY_CLASSES_ROOT, "Directory\\shell"),
     ];
-    for (root, base) in probes {
-        let Some(verb) = read_reg_default_sz(root, base) else {
-            continue;
-        };
-        if verb.eq_ignore_ascii_case("none") || verb.eq_ignore_ascii_case("openinexplorer") {
-            continue;
-        }
-        let cmd_key = format!("{base}\\{verb}\\command");
-        let Some(raw_cmd) = read_reg_default_sz(root, &cmd_key) else {
-            continue;
-        };
-        let Some((exe, tpl)) = parse_registered_command(&raw_cmd) else {
-            continue;
-        };
-        if !Path::new(&exe).is_file() {
-            continue;
-        }
-        let pair = if open_folder {
-            build_open_folder_from_template(&exe, &tpl, path)
-        } else {
-            build_reveal_from_template(&exe, &tpl, path)
-        };
-        if let Some(resolved) = pair {
-            return Some(resolved);
-        }
+    for &(root, base) in probes {
+        let Some(verb) = read_reg_default_sz(root, base) else { continue };
+        if verb.eq_ignore_ascii_case("none") || verb.eq_ignore_ascii_case("openinexplorer") { continue; }
+        if let Some(raw) = read_reg_default_sz(root, &format!("{base}\\{verb}\\command"))
+            && let Some(pair) = resolve_raw(&raw) { return Some(pair); }
+    }
+    // Arke and similar HKCU default-handler overrides leave `Folder\shell` `(Default)` empty
+    // and register directly under `open\command` / `explore\command` / `opennewwindow\command`.
+    for cmd_key in [
+        "Software\\Classes\\Folder\\shell\\open\\command",
+        "Software\\Classes\\Directory\\shell\\open\\command",
+        "Software\\Classes\\Folder\\shell\\explore\\command",
+        "Software\\Classes\\CLSID\\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\\shell\\opennewwindow\\command",
+    ] {
+        if let Some(raw) = read_reg_default_sz(HKEY_CURRENT_USER, cmd_key)
+            && let Some(pair) = resolve_raw(&raw) { return Some(pair); }
     }
     None
 }
@@ -314,6 +335,13 @@ mod tests {
             Some((r"C:\tc\TOTALCMD64.EXE".into(), "/O /T /L=\"C:\\a\\b.txt\"".into()))
         );
         assert!(build_reveal_from_template(r"C:\Windows\Explorer.exe", "", r"C:\a\b.txt").is_none());
+        let (arke_exe, arke_arg) = build_reveal_from_template(
+            r"C:\Users\Admin\AppData\Local\Programs\Arke\arke.exe", "\"%1\"", r"C:\Users\Admin\Pictures\a b.png",
+        ).unwrap();
+        assert!(arke_exe.ends_with("arke.exe") && arke_arg.starts_with("--api \"") && arke_arg.ends_with('"'));
+        let payload: serde_json::Value = serde_json::from_str(&arke_arg[7..arke_arg.len() - 1].replace(r#"\""#, "\"")).unwrap();
+        assert_eq!((payload["cmd"].as_str(), payload["path"].as_str()), (Some("open"), Some(r"C:\Users\Admin\Pictures\a b.png")));
+        assert_eq!(quote_win_cmdline_arg(r#"a"b\"#), r#""a\"b\\""#);
     }
 
     #[test]
@@ -340,6 +368,10 @@ mod tests {
         assert_eq!(
             build_open_folder_from_template(r"C:\DO\dopusrt.exe", "\"%1\"", r"C:\Logs"),
             Some((r"C:\DO\dopusrt.exe".into(), "/acmd Go \"C:\\Logs\" NEWTAB=findexisting".into()))
+        );
+        assert_eq!(
+            build_open_folder_from_template(r"C:\Arke\arke.exe", "\"%1\"", r"C:\Logs"),
+            Some((r"C:\Arke\arke.exe".into(), "\"C:\\Logs\"".into()))
         );
         assert!(build_open_folder_from_template(r"C:\Windows\Explorer.exe", "", r"C:\Logs").is_none());
     }

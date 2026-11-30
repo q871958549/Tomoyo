@@ -5,20 +5,22 @@
 use crate::annotate::{Annotation, ToolKind, COLOR_PRESETS};
 use crate::annotate_render::render_annotations;
 use crate::export::{
-    copy_bgra_to_clipboard, default_save_path, handoff_ocr_copy_direct,
-    handoff_to_ocr_or_translate, save_bgra_as_png,
+    copy_bgra_to_clipboard, handoff_ocr_copy_direct, handoff_to_ocr_or_translate, save_bgra_as_png,
 };
 use crate::overlay::{CaptureOutcome, OverlayState, TIMER_WHEEL_HUD};
 use crate::overlay_draw::ToolbarCmd;
 use crate::overlay_text::render_text_annotations_bgra;
 use crate::overlay_text_editor::TIMER_TEXT_CARET;
+use crate::save_dialog::prompt_save_png_path;
 use crate::screen::ScreenRect;
 use crate::win_record::{RecAudio, RecFormat, RecordRequest};
 use tomoyo_core::TomoyoConfig;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
-use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, KillTimer, SetTimer};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DestroyWindow, KillTimer, SetForegroundWindow, SetTimer, ShowWindow, SW_HIDE, SW_SHOW,
+};
 
 impl OverlayState {
     pub(crate) fn restart_text_caret_timer(&mut self, hwnd: HWND) {
@@ -254,9 +256,20 @@ impl OverlayState {
             }
             ToolbarCmd::Save => {
                 if let Some((w, h, buf, _)) = self.finalize_cropped(hwnd) {
-                    let path = default_save_path(&self.save_dir);
-                    let _ = save_bgra_as_png(&path, w, h, &buf);
-                    let _ = copy_bgra_to_clipboard(w, h, &buf);
+                    unsafe { let _ = ShowWindow(hwnd, SW_HIDE); }
+                    if let Some(path) = prompt_save_png_path(None, &self.save_dir) {
+                        let _ = save_bgra_as_png(&path, w, h, &buf);
+                        let _ = copy_bgra_to_clipboard(w, h, &buf);
+                        self.outcome = Some(CaptureOutcome::Done);
+                        unsafe { let _ = DestroyWindow(hwnd); }
+                        return;
+                    }
+                    unsafe {
+                        let _ = ShowWindow(hwnd, SW_SHOW);
+                        let _ = SetForegroundWindow(hwnd);
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                    return;
                 }
                 self.outcome = Some(CaptureOutcome::Done);
                 unsafe { let _ = DestroyWindow(hwnd); }

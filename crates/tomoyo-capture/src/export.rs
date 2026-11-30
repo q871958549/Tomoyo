@@ -22,6 +22,7 @@ pub fn default_save_dir(custom_dir: &str) -> PathBuf {
     dir
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 pub fn default_save_path(custom_dir: &str) -> PathBuf {
     let dir = default_save_dir(custom_dir);
     let ts = chrono::Local::now().format("%Y%m%d_%H%M%S");
