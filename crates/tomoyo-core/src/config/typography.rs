@@ -176,6 +176,30 @@ pub fn resolve_gdi_face_from_installed(family_stack: &str, installed: &[String])
         .map(str::to_string)
 }
 
+/// Resolves a Windows GDI named sub-weight face (e.g. `Noto Sans SC Medium` or `等线 Light`)
+/// paired with `FW_NORMAL (400)` so GDI uses native strokes instead of collapsing `500 -> 400`
+/// or faux-bolding sub-weight faces.
+pub fn resolve_gdi_subweight_face(
+    base_face: &str,
+    requested_weight: u16,
+    installed: &[String],
+) -> (String, i32) {
+    let base = base_face.trim();
+    let suffixes: &[&str] = match requested_weight {
+        0..=349 => &["Light", "SemiLight", "DemiLight"],
+        450..=549 => &["Medium"],
+        550..=649 => &["SemiBold", "Semibold"],
+        _ => &[],
+    };
+    for suffix in suffixes {
+        let candidate = format!("{base} {suffix}");
+        if let Some(exact) = installed.iter().find(|f| f.trim().eq_ignore_ascii_case(&candidate)) {
+            return (exact.trim().to_string(), 400);
+        }
+    }
+    (base.to_string(), requested_weight as i32)
+}
+
 /// Extracts the primary single face name for Win32 `CreateFontW` when a stack string is configured.
 pub fn primary_gdi_face(family: &str) -> &str {
     family
@@ -273,5 +297,19 @@ mod tests {
         let latin_and_cjk: Vec<String> = ["Geist", "HarmonyOS Sans SC"].into_iter().map(String::from).collect();
         assert_eq!(resolve_gdi_face_from_installed("Geist, HarmonyOS Sans SC", &latin_and_cjk).as_deref(), Some("HarmonyOS Sans SC"));
         assert_eq!(resolve_gdi_face_from_installed("MissingFontA, MissingFontB", &win_installed), None);
+
+        let subweight_installed: Vec<String> = [
+            "Microsoft YaHei UI", "Noto Sans SC", "Noto Sans SC Light", "Noto Sans SC Medium",
+            "等线", "等线 Light", "Segoe UI", "Segoe UI Semibold",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert_eq!(resolve_gdi_subweight_face("Noto Sans SC", 500, &subweight_installed), ("Noto Sans SC Medium".into(), 400));
+        assert_eq!(resolve_gdi_subweight_face("Noto Sans SC", 300, &subweight_installed), ("Noto Sans SC Light".into(), 400));
+        assert_eq!(resolve_gdi_subweight_face("Noto Sans SC", 600, &subweight_installed), ("Noto Sans SC".into(), 600));
+        assert_eq!(resolve_gdi_subweight_face("等线", 300, &subweight_installed), ("等线 Light".into(), 400));
+        assert_eq!(resolve_gdi_subweight_face("Segoe UI", 600, &subweight_installed), ("Segoe UI Semibold".into(), 400));
+        assert_eq!(resolve_gdi_subweight_face("Microsoft YaHei UI", 500, &subweight_installed), ("Microsoft YaHei UI".into(), 500));
     }
 }

@@ -29,7 +29,7 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Gdi::{
     CreateFontW, CreateSolidBrush, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET,
-    DEFAULT_PITCH, FF_DONTCARE, FW_NORMAL, HFONT, OUT_DEFAULT_PRECIS,
+    DEFAULT_PITCH, FF_DONTCARE, HFONT, OUT_DEFAULT_PRECIS,
 };
 use windows::Win32::System::DataExchange::AddClipboardFormatListener;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -106,8 +106,13 @@ impl AppShell {
 
         let dpi = unsafe { GetDpiForWindow(hwnd) };
         let dpi_scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
-        let (edit_face, _) = resolve_face_and_weight(&cfg_snap.typography.font_family, 400, font_regular, font_medium);
-        let edit_font = create_edit_font(dpi_scale, &edit_face);
+        let (edit_face, edit_weight) = resolve_face_and_weight(
+            &cfg_snap.typography.font_family,
+            cfg_snap.typography.title_weight.min(500),
+            font_regular,
+            font_medium,
+        );
+        let edit_font = create_edit_font(dpi_scale, &edit_face, edit_weight);
         let edit_bg_brush = unsafe { CreateSolidBrush(theme.bg.to_colorref()) };
 
         let edit_hwnd = unsafe {
@@ -117,9 +122,9 @@ impl AppShell {
                 w!(""),
                 WS_CHILD | WS_VISIBLE | WINDOW_STYLE((ES_LEFT | ES_AUTOHSCROLL) as u32),
                 (62.0 * dpi_scale) as i32,
-                (18.0 * dpi_scale) as i32,
+                (15.0 * dpi_scale) as i32,
                 ((geom.list_width_dip - 190) as f32 * dpi_scale) as i32,
-                (28.0 * dpi_scale) as i32,
+                (34.0 * dpi_scale) as i32,
                 Some(hwnd),
                 Some(HMENU(EDIT_CTRL_ID as *mut c_void)),
                 Some(hinstance.into()),
@@ -394,8 +399,8 @@ pub(super) fn apply_dwm_attributes(hwnd: HWND, is_dark: bool) {
     }
 }
 
-pub(super) fn create_edit_font(dpi_scale: f32, face: &str) -> HFONT {
-    let height = -(20.5 * dpi_scale).round() as i32;
+pub(super) fn create_edit_font(dpi_scale: f32, face: &str, weight: i32) -> HFONT {
+    let height = -(19.0 * dpi_scale).round() as i32;
     let face_w: Vec<u16> = face.encode_utf16().chain(std::iter::once(0)).collect();
     unsafe {
         CreateFontW(
@@ -403,7 +408,7 @@ pub(super) fn create_edit_font(dpi_scale: f32, face: &str) -> HFONT {
             0,
             0,
             0,
-            FW_NORMAL.0 as i32,
+            weight,
             0,
             0,
             0,

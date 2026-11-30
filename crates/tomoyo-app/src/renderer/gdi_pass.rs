@@ -101,9 +101,9 @@ pub(super) fn paint_gdi_pass(
                 pal.accent,
                 &item.title,
                 &hl_spans,
-                dip_rect(lay.list_x0 + 62.0, y0 + 5.0, text_right, y0 + lay.row_h * 0.52, scale),
+                dip_rect(lay.list_x0 + 62.0, y0 + 3.0, text_right, y0 + lay.row_h * 0.55, scale),
             );
-            draw_text_gdi(dc, fonts.subtitle, pal.text_secondary, &item.subtitle, dip_rect(lay.list_x0 + 62.0, y0 + lay.row_h * 0.50, text_right, y0 + lay.row_h - 5.0, scale), DT_LEFT);
+            draw_text_gdi(dc, fonts.subtitle, pal.text_secondary, &item.subtitle, dip_rect(lay.list_x0 + 62.0, y0 + lay.row_h * 0.55, text_right, y0 + lay.row_h - 3.0, scale), DT_LEFT);
         }
 
         if lay.has_preview

@@ -21,7 +21,8 @@ pub use sections::{
 use sections::{default_plugin_registries, default_true};
 pub use typography::{
     format_css_font_stack, primary_gdi_face, quantize_font_weight, resolve_gdi_face_from_installed,
-    sanitize_typography, FontPreset, TypographyConfig, BUILTIN_FONT_PRESETS,
+    resolve_gdi_subweight_face, sanitize_typography, FontPreset, TypographyConfig,
+    BUILTIN_FONT_PRESETS,
 };
 pub use crate::translate::TranslateConfig;
 pub use hotkey::{

@@ -123,12 +123,19 @@ pub fn resolve_face_and_weight<'a>(
     medium_face: &'a str,
 ) -> (Cow<'a, str>, i32) {
     if !custom_family.trim().is_empty()
-        && let Some(resolved) = tomoyo_core::resolve_installed_gdi_face(custom_family)
+        && tomoyo_core::resolve_installed_gdi_face(custom_family).is_some()
     {
-        return (Cow::Owned(resolved), requested_weight as i32);
+        let (face, w) = tomoyo_core::resolve_installed_gdi_face_and_weight(
+            custom_family,
+            requested_weight,
+            regular_face,
+        );
+        return (Cow::Owned(face), w);
     }
     if regular_face == medium_face {
-        return (Cow::Borrowed(regular_face), requested_weight as i32);
+        let (face, w) =
+            tomoyo_core::resolve_installed_gdi_face_and_weight("", requested_weight, regular_face);
+        return (Cow::Owned(face), w);
     }
     match requested_weight {
         0..=449 => (Cow::Borrowed(regular_face), requested_weight as i32),

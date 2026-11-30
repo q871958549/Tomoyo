@@ -59,13 +59,13 @@ impl AppShell {
     }
 
     pub(super) fn refresh_edit_font(&mut self) {
-        let (face, _) = resolve_face_and_weight(
+        let (face, weight) = resolve_face_and_weight(
             &self.typography.font_family,
-            400,
+            self.typography.title_weight.min(500),
             self.font_regular,
             self.font_medium,
         );
-        let new_font = create_edit_font(self.dpi_scale, &face);
+        let new_font = create_edit_font(self.dpi_scale, &face, weight);
         unsafe { let _ = SendMessageW(self.edit_hwnd, WM_SETFONT, Some(WPARAM(new_font.0 as usize)), Some(LPARAM(1)));
             if !self.edit_font.is_invalid() { let _ = DeleteObject(self.edit_font.into()); } }
         self.edit_font = new_font;
@@ -185,7 +185,7 @@ impl AppShell {
 
     pub(super) fn layout_edit_control(&self, window_width_px: i32) {
         let left = (62.0 * self.dpi_scale) as i32;
-        let top = (18.0 * self.dpi_scale) as i32;
+        let top = (15.0 * self.dpi_scale) as i32;
         let mut right_pad_dip = 24.0f32;
         if self.active_mode_badge().is_some() {
             right_pad_dip += 132.0;
@@ -195,7 +195,7 @@ impl AppShell {
         }
         let right_pad = (right_pad_dip * self.dpi_scale) as i32;
         let w = (window_width_px - left - right_pad).max(120);
-        let h = (28.0 * self.dpi_scale) as i32;
+        let h = (34.0 * self.dpi_scale) as i32;
         unsafe {
             let _ = MoveWindow(self.edit_hwnd, left, top, w, h, true);
         }

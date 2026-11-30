@@ -137,45 +137,10 @@ fn register_private_font(_path: &std::path::Path) -> bool {
 #[cfg(all(not(windows), not(target_os = "linux")))]
 fn unregister_private_font(_path: &std::path::Path) {}
 
-/// Enumerates clean, non-vertical UI font families installed on the host OS, prioritized for CJK/UI legibility.
-pub fn list_system_font_families() -> Vec<String> {
-    const CURATED: &[&str] = &[
-        "Geist",
-        "IBM Plex Sans",
-        "Plus Jakarta Sans",
-        "Inter",
-        "Inter Variable",
-        "HarmonyOS Sans SC",
-        "Sarasa UI SC",
-        "MiSans",
-        "LXGW WenKai Screen",
-        "LXGW WenKai GB Screen",
-        "Noto Sans CJK SC",
-        "Noto Sans SC",
-        "Source Han Sans SC",
-        "OPPO Sans",
-        "PingFang SC",
-        "Segoe UI Variable Text",
-        "Segoe UI Variable Display",
-        "Segoe UI",
-        "Microsoft YaHei UI",
-        "等线",
-        "楷体",
-        "仿宋",
-        "Maple Mono NF CN",
-        "Sarasa Term SC",
-        "Sarasa Mono SC",
-        "JetBrainsMono Nerd Font",
-        "JetBrains Mono",
-        "Cascadia Mono",
-        "Cantarell",
-        "Ubuntu",
-        "Noto Sans",
-        "DejaVu Sans",
-        "Consolas",
-    ];
+/// Enumerates all clean, non-vertical UI font families installed on the host OS without truncation.
+fn enumerate_all_system_font_families() -> Vec<String> {
     #[cfg(windows)]
-    let mut raw: Vec<String> = {
+    let raw: Vec<String> = {
         use std::collections::HashSet;
         use windows::Win32::Foundation::LPARAM;
         use windows::Win32::Graphics::Gdi::{
@@ -220,16 +185,55 @@ pub fn list_system_font_families() -> Vec<String> {
         set.into_iter().collect()
     };
     #[cfg(target_os = "linux")]
-    let mut raw: Vec<String> = {
-        let fc = crate::linux_sys::fc_list_font_families();
-        if fc.is_empty() {
-            CURATED.iter().map(|s| (*s).to_string()).collect()
-        } else {
-            fc
-        }
-    };
+    let raw: Vec<String> = crate::linux_sys::fc_list_font_families();
     #[cfg(all(not(windows), not(target_os = "linux")))]
-    let mut raw: Vec<String> = CURATED.iter().map(|s| (*s).to_string()).collect();
+    let raw: Vec<String> = Vec::new();
+    raw
+}
+
+/// Enumerates clean, non-vertical UI font families installed on the host OS, prioritized for CJK/UI legibility.
+pub fn list_system_font_families() -> Vec<String> {
+    const CURATED: &[&str] = &[
+        "Geist",
+        "IBM Plex Sans",
+        "Plus Jakarta Sans",
+        "Inter",
+        "Inter Variable",
+        "HarmonyOS Sans SC",
+        "Sarasa UI SC",
+        "MiSans",
+        "LXGW WenKai Screen",
+        "LXGW WenKai GB Screen",
+        "Noto Sans CJK SC",
+        "Noto Sans SC",
+        "Source Han Sans SC",
+        "OPPO Sans",
+        "PingFang SC",
+        "Segoe UI Variable Text",
+        "Segoe UI Variable Display",
+        "Segoe UI",
+        "Microsoft YaHei UI",
+        "等线",
+        "楷体",
+        "仿宋",
+        "Maple Mono NF CN",
+        "Sarasa Term SC",
+        "Sarasa Mono SC",
+        "JetBrainsMono Nerd Font",
+        "JetBrains Mono",
+        "Cascadia Mono",
+        "Cantarell",
+        "Ubuntu",
+        "Noto Sans",
+        "DejaVu Sans",
+        "Consolas",
+    ];
+    let raw_all = enumerate_all_system_font_families();
+    let mut raw: Vec<String> = if raw_all.is_empty() {
+        CURATED.iter().map(|s| (*s).to_string()).collect()
+    } else {
+        raw_all
+    };
 
     let mut out = Vec::with_capacity(raw.len().min(160));
     for pref in CURATED {
@@ -247,12 +251,32 @@ pub fn list_system_font_families() -> Vec<String> {
     out
 }
 
+fn installed_gdi_families() -> &'static [String] {
+    static INSTALLED_FONTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    INSTALLED_FONTS.get_or_init(enumerate_all_system_font_families)
+}
+
 /// Resolves the best single GDI face name from `family_stack` using the process-cached
 /// list of OS-installed font families (zero repeated `EnumFontFamiliesExW` overhead).
 pub fn resolve_installed_gdi_face(family_stack: &str) -> Option<String> {
-    static INSTALLED_FONTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    let installed = INSTALLED_FONTS.get_or_init(list_system_font_families);
-    crate::config::resolve_gdi_face_from_installed(family_stack, installed)
+    crate::config::resolve_gdi_face_from_installed(family_stack, installed_gdi_families())
+}
+
+/// Resolves the best GDI face + weight pair (mapping Light/Medium/SemiBold onto installed
+/// Windows sub-weight faces at `FW_NORMAL` so GDI avoids collapsing 500 -> 400).
+pub fn resolve_installed_gdi_face_and_weight(
+    family_stack: &str,
+    requested_weight: u16,
+    fallback_face: &str,
+) -> (String, i32) {
+    let installed = installed_gdi_families();
+    let base = if family_stack.trim().is_empty() {
+        fallback_face.to_string()
+    } else {
+        crate::config::resolve_gdi_face_from_installed(family_stack, installed)
+            .unwrap_or_else(|| fallback_face.to_string())
+    };
+    crate::config::resolve_gdi_subweight_face(&base, requested_weight, installed)
 }
 
 #[cfg(test)]

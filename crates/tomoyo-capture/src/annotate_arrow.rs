@@ -4,7 +4,17 @@
 use crate::annotate::{bezier_ctrl_from_midpoint, eval_quad_bezier, AnnotColor};
 use crate::overlay_icons::blend_px;
 
-/// Closed-form analytic quadratic Bezier closest-point solver (Inigo Quilez Cardano cubic).
+#[inline]
+fn eval_qb_f64(a: (f64, f64), b: (f64, f64), c: (f64, f64), t: f64) -> (f64, f64) {
+    let u = 1.0 - t;
+    (
+        u * u * a.0 + 2.0 * u * t * b.0 + t * t * c.0,
+        u * u * a.1 + 2.0 * u * t * b.1 + t * t * c.1,
+    )
+}
+
+/// Closed-form analytic quadratic Bezier closest-point solver (Inigo Quilez Cardano cubic in `f64`).
+/// Uses `f64` and a relative-curvature linear fallback to prevent `f32` cancellation holes on slight bends.
 /// Returns `(euclidean_dist, closest_t)` for `t` clamped to `[0.0, t_end]`.
 #[inline]
 fn closest_quad_bezier(
@@ -14,26 +24,34 @@ fn closest_quad_bezier(
     c: (f32, f32),
     t_end: f32,
 ) -> (f32, f32) {
-    let eval = |raw_t: f32| -> (f32, f32) {
+    let (p, a, b, c) = (
+        (p.0 as f64, p.1 as f64),
+        (a.0 as f64, a.1 as f64),
+        (b.0 as f64, b.1 as f64),
+        (c.0 as f64, c.1 as f64),
+    );
+    let t_end = t_end as f64;
+    let eval = |raw_t: f64| -> (f64, f64) {
         let t = raw_t.clamp(0.0, t_end);
-        let q = eval_quad_bezier(a, b, c, t);
+        let q = eval_qb_f64(a, b, c, t);
         let (dx, dy) = (p.0 - q.0, p.1 - q.1);
         (dx * dx + dy * dy, t)
     };
     let (ax, ay) = (b.0 - a.0, b.1 - a.1);
     let (bx, by) = (a.0 - 2.0 * b.0 + c.0, a.1 - 2.0 * b.1 + c.1);
+    let aa = ax * ax + ay * ay;
     let bb = bx * bx + by * by;
-    if bb < 1e-4 {
+    if bb < 1e-6 * aa.max(1.0) {
         let (vx, vy) = (c.0 - a.0, c.1 - a.1);
-        let l2 = (vx * vx + vy * vy).max(1e-6);
+        let l2 = (vx * vx + vy * vy).max(1e-9);
         let t = (((p.0 - a.0) * vx + (p.1 - a.1) * vy) / l2).clamp(0.0, t_end);
         let (d2, ct) = eval(t);
-        return (d2.sqrt(), ct);
+        return (d2.sqrt() as f32, ct as f32);
     }
     let (dx, dy) = (a.0 - p.0, a.1 - p.1);
     let kk = 1.0 / bb;
     let kx = kk * (ax * bx + ay * by);
-    let ky = kk * (2.0 * (ax * ax + ay * ay) + (dx * bx + dy * by)) / 3.0;
+    let ky = kk * (2.0 * aa + (dx * bx + dy * by)) / 3.0;
     let kz = kk * (dx * ax + dy * ay);
     let p_c = ky - kx * kx;
     let p3 = p_c * p_c * p_c;
@@ -47,17 +65,17 @@ fn closest_quad_bezier(
         let uv = x1.cbrt() + x2.cbrt();
         eval(uv - kx)
     } else {
-        let z = (-p_c).max(1e-12).sqrt();
+        let z = (-p_c).max(1e-18).sqrt();
         let v = (q_c / (p_c * z * 2.0)).clamp(-1.0, 1.0).acos() / 3.0;
         let m = v.cos();
-        let n = v.sin() * 1.732_050_8;
+        let n = v.sin() * 3.0f64.sqrt();
         let r1 = eval((m + m) * z - kx);
         let r2 = eval((-n - m) * z - kx);
         let r3 = eval((n - m) * z - kx);
         let r12 = if r1.0 <= r2.0 { r1 } else { r2 };
         if r12.0 <= r3.0 { r12 } else { r3 }
     };
-    (best_d2.sqrt(), best_t)
+    (best_d2.sqrt() as f32, best_t as f32)
 }
 
 /// Exact analytic signed distance to a 4-vertex simple polygon (handles concave swept-back heads).
@@ -104,7 +122,13 @@ pub fn draw_modern_tapered_arrow(
     let chord = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt();
     if chord < 3.0 { return; }
 
-    let pc = bezier_ctrl_from_midpoint(p0, (mx, my), p1);
+    // Snap near-straight integer-truncated midpoints to exact collinearity so odd-delta drags never jitter.
+    let (mid_x, mid_y) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+    let pc = if ((mx - mid_x).powi(2) + (my - mid_y).powi(2)).sqrt() <= 1.5 {
+        (mid_x, mid_y)
+    } else {
+        bezier_ctrl_from_midpoint(p0, (mx, my), p1)
+    };
     const SAMPLES: usize = 64;
     let mut curve = [(0.0f32, 0.0f32); SAMPLES + 1];
     let mut total_len = 0.0f32;
@@ -190,6 +214,51 @@ pub fn draw_modern_tapered_arrow(
             }
             if d < 0.75 {
                 blend_px(bgra, w, h, x, y, c, (0.5 - d).clamp(0.0, 1.0));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_continuous_arrow_shaft(x0: i32, y0: i32, mx: f32, my: f32, x1: i32, y1: i32) {
+        let (w, h) = (1024i32, 600i32);
+        let mut bgra = vec![0u8; (w * h * 4) as usize];
+        draw_modern_tapered_arrow(
+            &mut bgra, w, h, x0 as f32, y0 as f32, mx, my, x1 as f32, y1 as f32,
+            AnnotColor(255, 68, 68), 4,
+        );
+        let pc = bezier_ctrl_from_midpoint((x0 as f32, y0 as f32), (mx, my), (x1 as f32, y1 as f32));
+        for s in 0..30 {
+            let t = 0.08 + (s as f32 / 29.0) * 0.72;
+            let (qx, qy) = eval_quad_bezier((x0 as f32, y0 as f32), pc, (x1 as f32, y1 as f32), t);
+            let (cx, cy) = (qx.round() as i32, qy.round() as i32);
+            let mut max_a = 0u8;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let (px, py) = (cx + dx, cy + dy);
+                    if px >= 0 && px < w && py >= 0 && py < h {
+                        max_a = max_a.max(bgra[((py * w + px) * 4 + 3) as usize]);
+                    }
+                }
+            }
+            assert!(max_a > 0, "arrow shaft hole at t={t:.2} ({qx:.1},{qy:.1}) for ({x0},{y0})->({x1},{y1}) mid=({mx},{my})");
+        }
+    }
+
+    #[test]
+    fn odd_delta_straight_and_slight_bend_arrows_have_no_shaft_holes() {
+        for (x0, y0, x1, y1) in [(100, 100, 801, 223), (100, 100, 451, 346), (60, 420, 913, 81)] {
+            assert_continuous_arrow_shaft(x0, y0, ((x0 + x1) / 2) as f32, ((y0 + y1) / 2) as f32, x1, y1);
+            let (dx, dy) = ((x1 - x0) as f32, (y1 - y0) as f32);
+            let len = (dx * dx + dy * dy).sqrt();
+            let (nx, ny) = (-dy / len, dx / len);
+            for bend in [2.0f32, 4.0, 20.0] {
+                assert_continuous_arrow_shaft(
+                    x0, y0, (x0 + x1) as f32 * 0.5 + nx * bend, (y0 + y1) as f32 * 0.5 + ny * bend, x1, y1,
+                );
             }
         }
     }
