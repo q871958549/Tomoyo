@@ -2,7 +2,9 @@
 
 use super::bootstrap::read_edit_text;
 use super::{AppShell, QueryJob};
-use crate::renderer::{compute_filter_counts, RenderState};
+use crate::renderer::{
+    clipboard_sidebar_tabs, compute_filter_counts, is_clipboard_mode_query, RenderState,
+};
 use tomoyo_core::Lang;
 use tomoyo_protocol::{build_visible_filter_tabs_ordered, SearchFilter, VisibleFilterTab};
 use windows::Win32::Graphics::Gdi::HDC;
@@ -22,6 +24,9 @@ impl AppShell {
 
     pub fn visible_filter_tabs(&self) -> Vec<VisibleFilterTab> {
         let zh = self.lang == Lang::Zh;
+        if is_clipboard_mode_query(&self.current_query) {
+            return clipboard_sidebar_tabs(zh);
+        }
         self.config
             .read()
             .map(|c| {
@@ -47,7 +52,9 @@ impl AppShell {
         self.results = out.items;
         self.inject_context_clipboard_card();
         self.inject_active_launches_into_empty_results();
-        if self.active_filter == SearchFilter::All {
+        if is_clipboard_mode_query(&self.current_query) {
+            self.inter.filter_counts = None;
+        } else if self.active_filter == SearchFilter::All {
             let tabs = self.visible_filter_tabs();
             self.inter.filter_counts = Some(compute_filter_counts(&self.results, &tabs));
         }

@@ -63,7 +63,7 @@ fn launch_ssh_terminal(alias: &str, preferred_term: &str) -> Result<String, Stri
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("启动 SSH 终端失败: {e}"))?;
-        return Ok("cmd".into());
+        Ok("cmd".into())
     }
     #[cfg(not(windows))]
     {

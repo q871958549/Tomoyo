@@ -1,6 +1,7 @@
-//! Clipboard semantic classification, structured `@type` / `#tag` query parsing,
+//! Clipboard semantic classification, structured `@type` / `@time` / `@app:` / `#tag` query parsing,
 //! Pinyin-aware multi-token matching, and single-line plain-text normalization.
 
+use chrono::{Local, TimeZone};
 use pinyin::ToPinyin;
 use serde::{Deserialize, Serialize};
 
@@ -121,10 +122,37 @@ fn looks_like_code(s: &str) -> bool {
     false
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipTimeRange {
+    Today,
+    Days7,
+    Days30,
+}
+
+impl ClipTimeRange {
+    pub fn since_unix(self, now_unix: i64) -> i64 {
+        match self {
+            Self::Today => {
+                let local_dt = Local.timestamp_opt(now_unix, 0).single().unwrap_or_else(Local::now);
+                local_dt
+                    .date_naive()
+                    .and_hms_opt(0, 0, 0)
+                    .and_then(|d| Local.from_local_datetime(&d).earliest())
+                    .map(|dt| dt.timestamp().min(now_unix))
+                    .unwrap_or(now_unix - 86_400)
+            }
+            Self::Days7 => now_unix - 7 * 86_400,
+            Self::Days30 => now_unix - 30 * 86_400,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ParsedClipQuery {
     pub pinned_only: bool,
     pub subtype: Option<ClipboardSubtype>,
+    pub time_range: Option<ClipTimeRange>,
+    pub source_app: Option<String>,
     pub tag: Option<String>,
     pub tokens: Vec<String>,
 }
@@ -136,15 +164,31 @@ impl ParsedClipQuery {
             let low = tok.to_ascii_lowercase();
             match low.as_str() {
                 "@pin" | "@fav" | "@置顶" | "@收藏" => out.pinned_only = true,
-                "@img" | "@image" | "@图片" => out.subtype = Some(ClipboardSubtype::Image),
-                "@text" | "@txt" | "@文本" => out.subtype = Some(ClipboardSubtype::Text),
-                "@link" | "@url" | "@链接" => out.subtype = Some(ClipboardSubtype::Link),
-                "@file" | "@files" | "@path" | "@文件" => {
-                    out.subtype = Some(ClipboardSubtype::Files)
-                }
-                "@color" | "@颜色" => out.subtype = Some(ClipboardSubtype::Color),
+                "@img" | "@image" | "@图片" | "@图" => out.subtype = Some(ClipboardSubtype::Image),
+                "@text" | "@txt" | "@文本" | "@文字" => out.subtype = Some(ClipboardSubtype::Text),
+                "@link" | "@url" | "@链接" | "@网址" => out.subtype = Some(ClipboardSubtype::Link),
+                "@file" | "@files" | "@文件" => out.subtype = Some(ClipboardSubtype::Files),
+                "@path" | "@路径" => out.subtype = Some(ClipboardSubtype::Path),
+                "@color" | "@颜色" | "@色值" => out.subtype = Some(ClipboardSubtype::Color),
                 "@code" | "@代码" => out.subtype = Some(ClipboardSubtype::Code),
+                "@today" | "@今天" | "@今日" => out.time_range = Some(ClipTimeRange::Today),
+                "@7d" | "@week" | "@近7天" | "@本周" => out.time_range = Some(ClipTimeRange::Days7),
+                "@30d" | "@month" | "@近30天" | "@本月" => out.time_range = Some(ClipTimeRange::Days30),
                 _ => {
+                    let app_val = tok.strip_prefix("@app:")
+                        .or_else(|| tok.strip_prefix("@APP:"))
+                        .or_else(|| tok.strip_prefix("@from:"))
+                        .or_else(|| tok.strip_prefix("@来自:"))
+                        .or_else(|| tok.strip_prefix("@应用:"))
+                        .or_else(|| low.strip_prefix("@app:"))
+                        .or_else(|| low.strip_prefix("@from:"));
+                    if let Some(app) = app_val {
+                        let clean = app.trim();
+                        if !clean.is_empty() {
+                            out.source_app = Some(clean.to_lowercase());
+                        }
+                        continue;
+                    }
                     if let Some(tag) = tok.strip_prefix('#') {
                         let clean = tag.trim();
                         if !clean.is_empty() && !is_color_literal(&low) {
@@ -219,5 +263,21 @@ mod tests {
         assert!(matches_clip_tokens("合同报价", "合同报价", &["htbj".into()]));
         assert!(matches_clip_tokens("合同报价", "合同报价", &["hetong".into()]));
         assert_eq!(normalize_single_line("  hello \r\n\t world "), "hello world");
+    }
+
+    #[test]
+    fn parses_combined_type_time_source_app_and_tag_filters() {
+        let q = ParsedClipQuery::parse("@pin @img @today @app:Chrome #设计 按钮");
+        assert!(q.pinned_only);
+        assert_eq!(q.subtype, Some(ClipboardSubtype::Image));
+        assert_eq!(q.time_range, Some(ClipTimeRange::Today));
+        assert_eq!(q.source_app.as_deref(), Some("chrome"));
+        assert_eq!(q.tag.as_deref(), Some("设计"));
+        assert_eq!(q.tokens, vec!["按钮"]);
+
+        let q2 = ParsedClipQuery::parse("@代码 @近7天 @来自:Code");
+        assert_eq!(q2.subtype, Some(ClipboardSubtype::Code));
+        assert_eq!(q2.time_range, Some(ClipTimeRange::Days7));
+        assert_eq!(q2.source_app.as_deref(), Some("code"));
     }
 }

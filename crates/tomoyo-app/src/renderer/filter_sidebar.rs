@@ -1,6 +1,7 @@
 //! Scrollable left category/tag sidebar rail (`SIDEBAR_WIDTH_DIP`), drag-reorder visuals, SDF & GDI.
 
 use super::canvas::Canvas;
+use super::cb_filter_rail::{is_clipboard_mode_query, is_clipboard_tab_active, is_clipboard_tabs};
 use super::filter_bar::FilterCounts;
 #[cfg(windows)]
 use super::gdi::{dip_rect, draw_text_gdi, FontPack};
@@ -32,9 +33,10 @@ pub fn should_show_filter_sidebar(
     if !show_pref || has_attached { return false; }
     let t = query.trim();
     if t.starts_with(':') { return false; }
+    if is_clipboard_mode_query(t) { return true; }
     let low = t.to_ascii_lowercase();
-    let is_ded = matches!(low.as_str(), "cb" | "w" | "kill" | "ps" | "port")
-        || ["cb ", "w ", "kill ", "ps ", "port ", "= ", "b64 ", "b64d "].iter().any(|p| low.starts_with(p));
+    let is_ded = matches!(low.as_str(), "w" | "kill" | "ps" | "port")
+        || ["w ", "kill ", "ps ", "port ", "= ", "b64 ", "b64d "].iter().any(|p| low.starts_with(p));
     if is_ded { return false; }
     if active_filter != SearchFilter::All { return true; }
     !t.is_empty() && result_count > 6
@@ -62,8 +64,9 @@ pub struct SidebarLayout {
 }
 
 pub fn compute_sidebar_layout(header_h: f32, fy0: f32, tabs: &[VisibleFilterTab], scroll: f32) -> SidebarLayout {
+    let cb_mode = is_clipboard_tabs(tabs);
     let list_top = header_h + 6.0;
-    let list_bot = (fy0 - ADD_AREA_H).max(list_top + 24.0);
+    let list_bot = (fy0 - if cb_mode { 6.0 } else { ADD_AREA_H }).max(list_top + 24.0);
     let step = TAB_ROW_H + TAB_GAP;
     let total_h = if tabs.is_empty() { 0.0 } else { tabs.len() as f32 * step - TAB_GAP };
     let max_scroll = (total_h - (list_bot - list_top).max(1.0)).max(0.0);
@@ -72,7 +75,7 @@ pub fn compute_sidebar_layout(header_h: f32, fy0: f32, tabs: &[VisibleFilterTab]
         let y0 = list_top + (i as f32) * step - clamped_scroll;
         SidebarItemRect {
             filter: tab.filter, label: tab.label.clone(),
-            is_custom: matches!(tab.filter, SearchFilter::Custom(_)), y0, y1: y0 + TAB_ROW_H,
+            is_custom: matches!(tab.filter, SearchFilter::Custom(_)) && !cb_mode, y0, y1: y0 + TAB_ROW_H,
         }
     }).collect();
     SidebarLayout {
@@ -93,9 +96,12 @@ pub fn hit_test_sidebar(
     x_dip: f32, y_dip: f32, header_h: f32, fy0: f32, tabs: &[VisibleFilterTab], scroll: f32,
 ) -> Option<SidebarHit> {
     if !(0.0..SIDEBAR_WIDTH_DIP).contains(&x_dip) || y_dip < header_h || y_dip >= fy0 { return None; }
+    let cb_mode = is_clipboard_tabs(tabs);
     let sl = compute_sidebar_layout(header_h, fy0, tabs, scroll);
-    let (ax0, ay0, ax1, ay1) = sl.add_btn;
-    if x_dip >= ax0 && x_dip <= ax1 && y_dip >= ay0 && y_dip <= ay1 { return Some(SidebarHit::AddTag); }
+    if !cb_mode {
+        let (ax0, ay0, ax1, ay1) = sl.add_btn;
+        if x_dip >= ax0 && x_dip <= ax1 && y_dip >= ay0 && y_dip <= ay1 { return Some(SidebarHit::AddTag); }
+    }
     if y_dip >= sl.list_top && y_dip <= sl.list_bot {
         for item in &sl.items {
             if item.y0 >= sl.list_top - 1.0 && item.y1 <= sl.list_bot + 1.0
@@ -148,12 +154,17 @@ pub(super) fn paint_sidebar_sdf(canvas: &mut Canvas<'_>, lay: &FrameLayout, stat
     canvas.fill_rect_dip(0.0, lay.header_h, lay.w_dip, lay.header_h + 1.0, pal.divider);
     canvas.fill_rect_dip(SIDEBAR_WIDTH_DIP - 1.0, lay.header_h, SIDEBAR_WIDTH_DIP, lay.fy0, pal.divider);
 
+    let cb_mode = is_clipboard_tabs(state.filter_tabs);
     let sl = compute_sidebar_layout(lay.header_h, lay.fy0, state.filter_tabs, state.sidebar_scroll);
     let drag = state.sidebar_drag;
     for item in &sl.items {
         if item.y0 < sl.list_top - 1.0 || item.y1 > sl.list_bot + 1.0 { continue; }
-        let is_dragged_src = drag.is_some_and(|d| d.dragged == item.filter);
-        let is_active = item.filter == state.active_filter;
+        let is_dragged_src = !cb_mode && drag.is_some_and(|d| d.dragged == item.filter);
+        let is_active = if cb_mode {
+            is_clipboard_tab_active(state.query, item.filter)
+        } else {
+            item.filter == state.active_filter
+        };
         let is_hover = drag.is_none() && state.hovered_filter == Some(item.filter);
         if is_dragged_src {
             canvas.fill_rounded_rect(7.0, item.y0 + 1.0, SIDEBAR_WIDTH_DIP - 8.0, item.y1 - 1.0, 7.0, pal.footer_bg);
@@ -166,12 +177,12 @@ pub(super) fn paint_sidebar_sdf(canvas: &mut Canvas<'_>, lay: &FrameLayout, stat
             canvas.fill_rounded_rect(7.0, item.y0 + 1.0, SIDEBAR_WIDTH_DIP - 8.0, item.y1 - 1.0, 7.0, pal.chip_hover_bg);
             canvas.stroke_rounded_rect(7.0, item.y0 + 1.0, SIDEBAR_WIDTH_DIP - 8.0, item.y1 - 1.0, 7.0, pal.chip_hover_border);
         }
-        if is_hover && item.filter != SearchFilter::All {
+        if !cb_mode && is_hover && item.filter != SearchFilter::All {
             draw_grip_dots(canvas, 11.0, (item.y0 + item.y1) * 0.5, blend_rgb(pal.text_muted, pal.preview_bg, 0.25));
         }
     }
 
-    if let Some(d) = drag {
+    if !cb_mode && let Some(d) = drag {
         if let Some(ly) = drag_line_y(d, &sl) {
             canvas.fill_rect_dip(12.0, ly - 1.1, SIDEBAR_WIDTH_DIP - 9.0, ly + 1.1, pal.accent);
             canvas.fill_rounded_rect(7.5, ly - 2.75, 13.0, ly + 2.75, 2.75, pal.accent);
@@ -188,6 +199,9 @@ pub(super) fn paint_sidebar_sdf(canvas: &mut Canvas<'_>, lay: &FrameLayout, stat
         draw_grip_dots(canvas, 12.5, (gy0 + gy1) * 0.5, pal.accent);
     }
 
+    if cb_mode {
+        return;
+    }
     canvas.fill_rect_dip(8.0, lay.fy0 - ADD_AREA_H, SIDEBAR_WIDTH_DIP - 8.0, lay.fy0 - ADD_AREA_H + 1.0, pal.divider);
     let (ax0, ay0, ax1, ay1) = sl.add_btn;
     let (btn_bg, btn_bd) = if state.hovered_add_tag && drag.is_none() {
@@ -238,28 +252,35 @@ unsafe fn paint_tab_gdi_row(
 #[cfg(windows)]
 pub(super) fn paint_sidebar_gdi(dc: HDC, fonts: &FontPack, lay: &FrameLayout, state: &RenderState<'_>, scale: f32) {
     let pal = state.theme;
+    let cb_mode = is_clipboard_tabs(state.filter_tabs);
     let sl = compute_sidebar_layout(lay.header_h, lay.fy0, state.filter_tabs, state.sidebar_scroll);
     let drag = state.sidebar_drag;
     unsafe {
         for item in &sl.items {
             if item.y0 < sl.list_top - 1.0 || item.y1 > sl.list_bot + 1.0 { continue; }
-            let is_rec = drag.is_some_and(|d| d.dragged == item.filter);
-            let is_act = item.filter == state.active_filter;
+            let is_rec = !cb_mode && drag.is_some_and(|d| d.dragged == item.filter);
+            let is_act = if cb_mode {
+                is_clipboard_tab_active(state.query, item.filter)
+            } else {
+                item.filter == state.active_filter
+            };
             let is_hov = drag.is_none() && state.hovered_filter == Some(item.filter);
-            let x_left = if is_hov && item.filter != SearchFilter::All { 19.0 } else { 16.0 };
+            let x_left = if !cb_mode && is_hov && item.filter != SearchFilter::All { 19.0 } else { 16.0 };
             paint_tab_gdi_row(dc, fonts, pal, item, item.y0, item.y1, is_act, is_hov, is_rec, x_left, state.filter_counts, scale);
         }
-        if let Some(d) = drag
+        if !cb_mode && let Some(d) = drag
             && let Some(item) = sl.items.iter().find(|it| it.filter == d.dragged)
         {
             let gy0 = d.ghost_y0.clamp(sl.list_top, (sl.list_bot - TAB_ROW_H).max(sl.list_top));
             paint_tab_gdi_row(dc, fonts, pal, item, gy0, gy0 + TAB_ROW_H, true, false, false, 20.0, state.filter_counts, scale);
         }
-        let (ax0, ay0, ax1, ay1) = sl.add_btn;
-        let add_lbl = match state.lang { Lang::Zh => "+ 添加标签", Lang::En => "+ Add Tag" };
-        let add_col = if state.hovered_add_tag && drag.is_none() { pal.accent } else { pal.text_primary };
-        let add_fnt = if state.hovered_add_tag && drag.is_none() { fonts.chip_active } else { fonts.chip };
-        draw_text_gdi(dc, add_fnt, add_col, add_lbl, dip_rect(ax0, ay0, ax1, ay1, scale), DT_CENTER);
+        if !cb_mode {
+            let (ax0, ay0, ax1, ay1) = sl.add_btn;
+            let add_lbl = match state.lang { Lang::Zh => "+ 添加标签", Lang::En => "+ Add Tag" };
+            let add_col = if state.hovered_add_tag && drag.is_none() { pal.accent } else { pal.text_primary };
+            let add_fnt = if state.hovered_add_tag && drag.is_none() { fonts.chip_active } else { fonts.chip };
+            draw_text_gdi(dc, add_fnt, add_col, add_lbl, dip_rect(ax0, ay0, ax1, ay1, scale), DT_CENTER);
+        }
     }
 }
 
@@ -302,7 +323,8 @@ mod tests {
         assert!(!should_show_filter_sidebar(true, false, "foo", SearchFilter::All, 6));
         assert!(should_show_filter_sidebar(true, false, "foo", SearchFilter::All, 7));
         assert!(!should_show_filter_sidebar(true, false, ":stats", SearchFilter::All, 12));
-        assert!(!should_show_filter_sidebar(true, false, "cb ", SearchFilter::All, 15));
+        assert!(should_show_filter_sidebar(true, false, "cb ", SearchFilter::All, 2));
+        assert!(!should_show_filter_sidebar(true, false, "cb :clear", SearchFilter::All, 2));
         assert!(!should_show_filter_sidebar(true, true, "foo", SearchFilter::All, 15));
         assert!(!should_show_filter_sidebar(false, false, "foo", SearchFilter::All, 15));
         assert!(should_show_filter_sidebar(true, false, "", SearchFilter::Pdf, 2));

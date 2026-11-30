@@ -31,7 +31,15 @@ fn full_event_query_rpc_and_privacy_filter_lifecycle() {
         })
         .unwrap();
     assert_eq!(list["total"], 1);
+    assert_eq!(list["counts"]["link"], 1);
+    assert_eq!(list["counts"]["today"], 1);
+    assert_eq!(list["apps"][0]["app"], "code");
     assert_eq!(list["items"][0]["subtype"], "link");
+
+    let filtered = plug.query(&QueryContext::new("cb @today @app:code @link", 1, 10).with_keyword("cb", "@today @app:code @link"));
+    assert_eq!(filtered.len(), 1);
+    let miss = plug.query(&QueryContext::new("cb @app:notepad", 1, 10).with_keyword("cb", "@app:notepad"));
+    assert_eq!(miss[0].id, "cb:empty");
 
     let _ = std::fs::remove_file(&tmp);
     let _ = std::fs::remove_file(tmp.with_extension("db-wal"));

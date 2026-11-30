@@ -1,47 +1,35 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import {
-    Code2, Copy, Download, ExternalLink, FileText, FolderOpen, Hash, Image, Languages, Layers,
-    Link2, Palette, Pin, Save, Settings, Star, Trash2, Upload, WrapText, X,
+    Copy, Download, ExternalLink, Languages, Pin, RotateCcw, Save, Settings, Star, Trash2, Upload, WrapText, X,
   } from '@lucide/svelte';
   import { applyThemeClass, installErrorTelemetry, postHost } from '../../lib/ipc';
   import type { ContextMenuItem } from '../../lib/types';
   import Button from '../../lib/ui/Button.svelte';
   import ContextMenu from '../../lib/ui/ContextMenu.svelte';
   import Input from '../../lib/ui/Input.svelte';
-
-  interface ClipItem {
-    key: string; kind: 'text' | 'image' | 'files'; subtype: string; preview: string;
-    text?: string; image_url?: string; image_path?: string; ts: number;
-    pinned: boolean; tag: string; note: string; source_app: string;
-  }
-  interface TagCount { tag: string; count: number; }
-  interface ClipBoot {
-    theme?: string; focus_key?: string; total?: number; capture_enabled?: boolean;
-    items?: ClipItem[]; tags?: TagCount[];
-  }
-  interface ClipMutateRes {
-    ok?: boolean; action?: string; key?: string; pinned?: boolean; count?: number; message?: string;
-  }
+  import ClipboardSidebar from './ClipboardSidebar.svelte';
+  import {
+    EMPTY_COUNTS, type AppCount, type ClipBoot, type ClipCounts, type ClipItem, type ClipMutateRes, type TagCount,
+  } from './clipTypes';
 
   const initialBoot = (window.__TOMOYO_CLIP_INIT__ ?? {}) as ClipBoot;
-
-  const typeFilters = [
-    { tok: '', label: '全部记录', icon: Layers },
-    { tok: '@pin', label: '置顶收藏', icon: Star },
-    { tok: '@text', label: '纯文本', icon: FileText },
-    { tok: '@img', label: '图片截图', icon: Image },
-    { tok: '@link', label: '网址链接', icon: Link2 },
-    { tok: '@file', label: '文件目录', icon: FolderOpen },
-    { tok: '@code', label: '代码 JSON', icon: Code2 },
-    { tok: '@color', label: '色值', icon: Palette },
-  ];
+  const TYPE_LABELS: Record<string, string> = {
+    '@text': '纯文本', '@img': '图片截图', '@link': '网址链接', '@file': '文件目录', '@code': '代码', '@color': '色值',
+  };
+  const TIME_LABELS: Record<string, string> = { '@today': '今天', '@7d': '近 7 天', '@30d': '近 30 天' };
 
   let items = $state<ClipItem[]>(initialBoot.items || []);
   let tags = $state<TagCount[]>(initialBoot.tags || []);
+  let apps = $state<AppCount[]>(initialBoot.apps || []);
+  let counts = $state<ClipCounts>(initialBoot.counts ?? EMPTY_COUNTS);
   let total = $state(initialBoot.total ?? (initialBoot.items?.length || 0));
   let captureEnabled = $state(initialBoot.capture_enabled !== false);
-  let activeFilter = $state('');
+  let typeFilter = $state('');
+  let pinnedOnly = $state(false);
+  let timeFilter = $state('');
+  let appFilter = $state('');
+  let tagFilter = $state('');
   let query = $state('');
   let selectedKey = $state(initialBoot.focus_key || initialBoot.items?.[0]?.key || '');
   let draftText = $state('');
@@ -50,12 +38,15 @@
   let clearArmed = $state(false);
   let importOpen = $state(false);
   let importJson = $state('');
-  let toast = $state('剪贴板工作台就绪 · Ctrl+F 搜索 · ↑↓ 切换 · Ctrl+S 保存');
+  let toast = $state('剪贴板工作台就绪 · Ctrl+F 搜索 · 支持类型/时间/应用/标签多维叠加筛选');
   let ctx = $state<{ open: boolean; x: number; y: number; item: ClipItem | null }>({ open: false, x: 0, y: 0, item: null });
   let searchEl: HTMLInputElement | undefined = $state();
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
   let current = $derived(items.find((i) => i.key === selectedKey) ?? null);
+  let hasFilters = $derived(
+    Boolean(typeFilter || pinnedOnly || timeFilter || appFilter || tagFilter || query.trim()),
+  );
 
   $effect(() => {
     if (current) {
@@ -72,16 +63,28 @@
     return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 
+  function composeFilterQuery(): string {
+    return [
+      pinnedOnly ? '@pin' : '',
+      typeFilter,
+      timeFilter,
+      appFilter ? `@app:${appFilter}` : '',
+      tagFilter ? `#${tagFilter}` : '',
+      query.trim(),
+    ].filter(Boolean).join(' ');
+  }
+
   async function reloadList(focusKey?: string) {
     if (!window.tomoyo?.callPlugin) return;
-    const q = [activeFilter, query.trim()].filter(Boolean).join(' ');
     try {
       const d = await window.tomoyo.callPlugin<ClipBoot>('list', {
-        query: q,
+        query: composeFilterQuery(),
         focus_key: focusKey ?? '',
       });
       items = Array.isArray(d?.items) ? d.items : [];
       tags = Array.isArray(d?.tags) ? d.tags : [];
+      apps = Array.isArray(d?.apps) ? d.apps : [];
+      if (d?.counts) counts = d.counts;
       total = d?.total ?? items.length;
       captureEnabled = d?.capture_enabled !== false;
       if (focusKey && items.some((i) => i.key === focusKey)) selectedKey = focusKey;
@@ -89,6 +92,16 @@
     } catch (err) {
       toast = `✗ 加载剪贴板失败：${String(err)}`;
     }
+  }
+
+  function resetFilters() {
+    typeFilter = '';
+    pinnedOnly = false;
+    timeFilter = '';
+    appFilter = '';
+    tagFilter = '';
+    query = '';
+    void reloadList();
   }
 
   function onSearchInput() {
@@ -191,38 +204,29 @@
   onMount(() => {
     installErrorTelemetry('clip_workbench');
     applyThemeClass(initialBoot.theme || window.tomoyo?.theme || 'dark');
-
     if (window.tomoyo?.callPlugin && !initialBoot.items) {
       void reloadList(window.tomoyo.initialQuery || '');
     }
-    window.tomoyo?.onEnter?.((action) => {
-      void reloadList(action?.payload || '');
-    });
+    window.tomoyo?.onEnter?.((action) => { void reloadList(action?.payload || ''); });
 
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const inTextarea = target?.tagName === 'TEXTAREA';
       const inOtherInput = target?.tagName === 'INPUT' && target !== searchEl;
       if (e.ctrlKey && e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        searchEl?.focus();
-        searchEl?.select();
+        e.preventDefault(); searchEl?.focus(); searchEl?.select();
       } else if (e.ctrlKey && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        saveDetail();
+        e.preventDefault(); saveDetail();
       } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 't') {
-        e.preventDefault();
-        postHost({ cmd: 'toggle_pin_topmost' });
+        e.preventDefault(); postHost({ cmd: 'toggle_pin_topmost' });
       } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !inTextarea && !inOtherInput && !importOpen && items.length > 0) {
         e.preventDefault();
         const curIdx = items.findIndex((i) => i.key === selectedKey);
         const delta = e.key === 'ArrowDown' ? 1 : -1;
-        const nextIdx = curIdx < 0 ? 0 : (curIdx + delta + items.length) % items.length;
-        selectedKey = items[nextIdx].key;
+        selectedKey = items[curIdx < 0 ? 0 : (curIdx + delta + items.length) % items.length].key;
         document.querySelector(`[data-clip-key="${CSS.escape(selectedKey)}"]`)?.scrollIntoView({ block: 'nearest' });
       } else if (e.key === 'Enter' && !inTextarea && !inOtherInput && !importOpen && current) {
-        e.preventDefault();
-        copyItem(current, false);
+        e.preventDefault(); copyItem(current, false);
       } else if (e.key === 'Escape' && !e.defaultPrevented) {
         if (importOpen) importOpen = false;
         else postHost({ cmd: 'close' });
@@ -237,7 +241,7 @@
   <header class="wb-head">
     <div class="cb-head-l">
       <strong>剪贴板工作台</strong>
-      <span class="t-pill">{total} 条</span>
+      <span class="t-pill">{items.length}{hasFilters ? ` / ${total}` : ''} 条</span>
       <span class="t-pill" style:color={captureEnabled ? 'var(--ok)' : 'var(--warn)'}>{captureEnabled ? '采集中' : '已暂停'}</span>
     </div>
     <div class="cb-head-r">
@@ -251,37 +255,28 @@
   </header>
 
   <div class="cb-main">
-    <aside class="cb-rail">
-      <div class="rail-grp">分类</div>
-      {#each typeFilters as f}
-        {@const Icon = f.icon}
-        <button
-          type="button"
-          class="rail-btn {activeFilter === f.tok ? 'is-active' : ''}"
-          onclick={() => { activeFilter = f.tok; void reloadList(); }}
-        >
-          <Icon size={14} /><span>{f.label}</span>
-        </button>
-      {/each}
-
-      <div class="rail-grp" style="margin-top:12px">标签</div>
-      {#each tags as t}
-        {@const tok = '#' + t.tag}
-        <button
-          type="button"
-          class="rail-btn {activeFilter === tok ? 'is-active' : ''}"
-          onclick={() => { activeFilter = tok; void reloadList(); }}
-        >
-          <Hash size={13} /><span style="flex:1;overflow:hidden;text-overflow:ellipsis">{t.tag}</span><span class="cnt">{t.count}</span>
-        </button>
-      {:else}
-        <div class="t-desc" style="padding:4px 8px">暂无标签</div>
-      {/each}
-    </aside>
+    <ClipboardSidebar
+      {typeFilter} {pinnedOnly} {timeFilter} {appFilter} {tagFilter} {counts} {apps} {tags}
+      onSelectType={(tok) => { typeFilter = typeFilter === tok ? '' : tok; void reloadList(); }}
+      onTogglePinned={() => { pinnedOnly = !pinnedOnly; void reloadList(); }}
+      onSelectTime={(tok) => { timeFilter = timeFilter === tok ? '' : tok; void reloadList(); }}
+      onSelectApp={(app) => { appFilter = app; void reloadList(); }}
+      onSelectTag={(tag) => { tagFilter = tag; void reloadList(); }}
+    />
 
     <section class="cb-list-pane">
       <div class="cb-search">
-        <Input type="search" size="sm" bind:inputEl={searchEl} bind:value={query} placeholder="搜索内容、拼音或 #标签… (Ctrl+F)" oninput={onSearchInput} />
+        <Input type="search" size="sm" bind:inputEl={searchEl} bind:value={query} placeholder="搜索内容、备注、#标签、@app:应用、@today…" oninput={onSearchInput} />
+        {#if hasFilters}
+          <div class="cb-chips">
+            {#if pinnedOnly}<button type="button" class="fchip" onclick={() => { pinnedOnly = false; void reloadList(); }}>仅置顶 ×</button>{/if}
+            {#if typeFilter}<button type="button" class="fchip" onclick={() => { typeFilter = ''; void reloadList(); }}>{TYPE_LABELS[typeFilter] ?? typeFilter} ×</button>{/if}
+            {#if timeFilter}<button type="button" class="fchip" onclick={() => { timeFilter = ''; void reloadList(); }}>{TIME_LABELS[timeFilter] ?? timeFilter} ×</button>{/if}
+            {#if appFilter}<button type="button" class="fchip" onclick={() => { appFilter = ''; void reloadList(); }}>来自 {appFilter} ×</button>{/if}
+            {#if tagFilter}<button type="button" class="fchip" onclick={() => { tagFilter = ''; void reloadList(); }}>#{tagFilter} ×</button>{/if}
+            <button type="button" class="fchip reset" onclick={resetFilters}><RotateCcw size={11} />重置</button>
+          </div>
+        {/if}
       </div>
       <div class="cb-scroll">
         {#each items as it}
@@ -308,7 +303,12 @@
             </div>
           </div>
         {:else}
-          <div class="wb-empty">当前条件下无剪贴板记录</div>
+          <div class="wb-empty">
+            <div>当前筛选条件下无剪贴板记录</div>
+            {#if hasFilters}
+              <div style="margin-top:8px"><Button variant="secondary" size="sm" onclick={resetFilters}>清空筛选条件</Button></div>
+            {/if}
+          </div>
         {/each}
       </div>
     </section>
@@ -336,17 +336,13 @@
             <Button variant="danger" size="sm" onclick={() => void runMutation('delete', { id_key: current.key })}><Trash2 size={13} /></Button>
           </div>
         </div>
-
         <div class="det-meta">
           <Input size="sm" bind:value={draftTag} placeholder="标签（如 work / api）" maxlength={24} />
           <Input size="sm" bind:value={draftNote} placeholder="备注说明…" maxlength={120} />
           <Button variant="secondary" size="sm" onclick={saveDetail}><Save size={13} />保存</Button>
         </div>
-
         {#if current.kind === 'image'}
-          <div class="img-stage">
-            <img src={current.image_url || ''} alt="Preview" />
-          </div>
+          <div class="img-stage"><img src={current.image_url || ''} alt="Preview" /></div>
           <div class="img-bar">
             <Button variant="secondary" size="sm" onclick={() => current.image_path && postHost({ cmd: 'open_path', path: current.image_path })}>
               <ExternalLink size={13} />打开原图文件
@@ -386,24 +382,19 @@
 <style>
   .cb-head-l, .cb-head-r { display: flex; align-items: center; gap: 7px; }
   .cb-main { flex: 1; display: flex; min-height: 0; overflow: hidden; }
-  .cb-rail {
-    width: 158px; flex-shrink: 0; background: var(--sidebar); border-right: 1px solid var(--border);
-    padding: 10px 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px;
-  }
-  .rail-grp { font-size: 11px; font-weight: 600; color: var(--muted); padding: 4px 8px; }
-  .rail-btn {
-    display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 9px; border: 0;
-    border-radius: 6px; background: transparent; color: var(--text-secondary); font-family: inherit;
-    font-size: 12.5px; text-align: left; white-space: nowrap; cursor: pointer;
-  }
-  .rail-btn:hover:not(.is-active) { background: var(--hover); color: var(--text); }
-  .rail-btn.is-active { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
-  .cnt { font-size: 11px; opacity: 0.75; }
   .cb-list-pane {
     width: 320px; flex-shrink: 0; border-right: 1px solid var(--border); background: var(--canvas);
     display: flex; flex-direction: column; min-height: 0;
   }
-  .cb-search { padding: 8px 10px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .cb-search { padding: 8px 10px; border-bottom: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; gap: 6px; }
+  .cb-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .fchip {
+    display: inline-flex; align-items: center; gap: 3px; height: 21px; padding: 0 7px; border-radius: 99px;
+    border: 1px solid var(--accent); background: var(--accent-soft); color: var(--accent);
+    font-family: inherit; font-size: 11px; cursor: pointer;
+  }
+  .fchip.reset { border-color: var(--border); background: var(--canvas); color: var(--text-secondary); margin-left: auto; }
+  .fchip.reset:hover { color: var(--text); border-color: var(--border-strong); }
   .cb-scroll { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
   .cb-card {
     background: var(--surface); border: 1px solid var(--border); border-radius: 9px;

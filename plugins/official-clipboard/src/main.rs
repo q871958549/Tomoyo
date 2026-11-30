@@ -5,6 +5,7 @@
 
 mod config;
 mod db_io;
+mod db_stats;
 mod filter;
 mod hints;
 mod image_gc;
@@ -81,9 +82,9 @@ impl TomoyoPlugin for ClipboardPlugin {
     fn query(&self, ctx: &QueryContext) -> Vec<ResultItem> {
         let cfg = ClipRuntimeConfig::from_settings(&ctx.plugin_settings);
         let trimmed = ctx.args.trim();
-        if trimmed == "@" || trimmed == "#" {
-            let tags = self.with_store(&cfg, |s| s.list_tags());
-            return build_filter_hints(&tags);
+        if trimmed == "@" || trimmed == "#" || trimmed == "@app" || trimmed == "@来源" {
+            let (tags, apps) = self.with_store(&cfg, |s| (s.list_tags(), s.list_source_apps()));
+            return build_filter_hints(&tags, &apps);
         }
         if trimmed.eq_ignore_ascii_case(":stack") || trimmed.eq_ignore_ascii_case("stack") {
             return paste_stack::build_stack_items(&paste_stack::PasteStack::default_path());
@@ -265,6 +266,12 @@ impl TomoyoPlugin for ClipboardPlugin {
                 let data = self.with_store(&cfg, |store| {
                     let entries = store.query_filtered(&parsed, 200);
                     let items: Vec<Value> = entries.into_iter().map(entry_to_json).collect();
+                    let counts = store.category_counts();
+                    let apps: Vec<Value> = store
+                        .list_source_apps()
+                        .into_iter()
+                        .map(|(app, count)| json!({ "app": app, "count": count }))
+                        .collect();
                     let tags: Vec<Value> = store
                         .list_tags()
                         .into_iter()
@@ -272,8 +279,11 @@ impl TomoyoPlugin for ClipboardPlugin {
                         .collect();
                     json!({
                         "focus_key": focus_key,
-                        "total": store.item_count(),
+                        "total": counts.all,
+                        "matched": items.len(),
+                        "counts": counts,
                         "capture_enabled": cfg.is_effectively_capturing(),
+                        "apps": apps,
                         "tags": tags,
                         "items": items,
                     })

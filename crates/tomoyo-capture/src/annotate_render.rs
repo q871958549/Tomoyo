@@ -86,6 +86,7 @@ pub fn draw_selection_handles(bgra: &mut [u8], w: i32, h: i32, ann: &Annotation,
         let rad = if is_hover_only { 4.2 } else { 5.0 };
         let fill = if is_bend { AnnotColor(0xF5, 0x9E, 0x0B) } else { AnnotColor(0xFF, 0xFF, 0xFF) };
         let ring = if is_bend { AnnotColor(0xFF, 0xFF, 0xFF) } else { AnnotColor(0x25, 0x63, 0xEB) };
+        stroke_circle_aa(bgra, w, h, *hx as f32 + 0.5, *hy as f32 + 0.5, rad + 1.0, 1.1, AnnotColor(0x0B, 0x0F, 0x19), alpha * 0.8);
         fill_circle_aa(bgra, w, h, *hx as f32 + 0.5, *hy as f32 + 0.5, rad, fill, alpha);
         stroke_circle_aa(bgra, w, h, *hx as f32 + 0.5, *hy as f32 + 0.5, rad, 1.6, ring, alpha);
     }

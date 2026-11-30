@@ -110,16 +110,21 @@ pub(super) fn paint_sidebar_pango(
     f_sub_num: PangoFont<'_>,
 ) {
     let pal = state.theme;
+    let cb_mode = crate::renderer::is_clipboard_tabs(state.filter_tabs);
     let sl = compute_sidebar_layout(lay.header_h, lay.fy0, state.filter_tabs, state.sidebar_scroll);
     let drag = state.sidebar_drag;
     for item in &sl.items {
         if item.y0 < sl.list_top - 1.0 || item.y1 > sl.list_bot + 1.0 {
             continue;
         }
-        let is_rec = drag.is_some_and(|d| d.dragged == item.filter);
-        let is_act = item.filter == state.active_filter;
+        let is_rec = !cb_mode && drag.is_some_and(|d| d.dragged == item.filter);
+        let is_act = if cb_mode {
+            crate::renderer::is_clipboard_tab_active(state.query, item.filter)
+        } else {
+            item.filter == state.active_filter
+        };
         let is_hov = drag.is_none() && state.hovered_filter == Some(item.filter);
-        let x_left = if is_hov && item.filter != SearchFilter::All { 19.0 } else { 16.0 };
+        let x_left = if !cb_mode && is_hov && item.filter != SearchFilter::All { 19.0 } else { 16.0 };
         paint_tab_pango_row(
             cr,
             scale,
@@ -137,7 +142,7 @@ pub(super) fn paint_sidebar_pango(
             f_sub_num,
         );
     }
-    if let Some(d) = drag
+    if !cb_mode && let Some(d) = drag
         && let Some(item) = sl.items.iter().find(|it| it.filter == d.dragged)
     {
         let gy0 = d.ghost_y0.clamp(sl.list_top, (sl.list_bot - TAB_ROW_H).max(sl.list_top));
@@ -157,6 +162,9 @@ pub(super) fn paint_sidebar_pango(
             f_chip_active,
             f_sub_num,
         );
+    }
+    if cb_mode {
+        return;
     }
     let (ax0, ay0, ax1, ay1) = sl.add_btn;
     let add_lbl = match state.lang {

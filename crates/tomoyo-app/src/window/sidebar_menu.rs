@@ -3,8 +3,9 @@
 use super::AppShell;
 use crate::popup_menu::PopupEntry;
 use crate::renderer::{
-    compute_drag_drop_slot, compute_sidebar_layout, SidebarDragVisual, SidebarHit,
-    FOOTER_HEIGHT_DIP, HEADER_HEIGHT_DIP,
+    compute_drag_drop_slot, compute_sidebar_layout, is_clipboard_mode_query,
+    toggle_clipboard_filter_in_query, SidebarDragVisual, SidebarHit, FOOTER_HEIGHT_DIP,
+    HEADER_HEIGHT_DIP,
 };
 use tomoyo_core::Lang;
 use tomoyo_protocol::SearchFilter;
@@ -56,6 +57,12 @@ impl AppShell {
     }
 
     pub(super) fn begin_sidebar_tab_press(&mut self, hwnd: HWND, filter: SearchFilter, y_dip: f32) {
+        if is_clipboard_mode_query(&self.current_query) {
+            let next = toggle_clipboard_filter_in_query(&self.current_query, filter);
+            self.set_query_text(&next);
+            unsafe { let _ = SetFocus(Some(self.edit_hwnd)); }
+            return;
+        }
         if filter == SearchFilter::All {
             self.set_active_filter(SearchFilter::All);
             unsafe { let _ = SetFocus(Some(self.edit_hwnd)); }
@@ -153,6 +160,9 @@ impl AppShell {
     }
 
     pub(super) fn show_sidebar_context_menu(&mut self, hit: SidebarHit) {
+        if is_clipboard_mode_query(&self.current_query) {
+            return;
+        }
         let l = self.lang;
         let tabs = self.visible_filter_tabs();
         let (hidden_list, has_custom_order) = self

@@ -253,27 +253,31 @@ pub(crate) fn query_sqlite_filtered(
     q: &ParsedClipQuery,
     cap: usize,
 ) -> Option<Vec<ClipboardEntry>> {
-    let mut clauses: Vec<&'static str> = Vec::new();
+    let mut clauses: Vec<String> = Vec::new();
     if q.pinned_only {
-        clauses.push("pinned = 1");
+        clauses.push("pinned = 1".into());
     }
     if let Some(st) = q.subtype {
         clauses.push(match st {
-            ClipboardSubtype::Image => "kind = 'image'",
-            ClipboardSubtype::Files => "(kind = 'files' OR subtype = 'path')",
-            ClipboardSubtype::Link => "subtype = 'link'",
-            ClipboardSubtype::Color => "subtype = 'color'",
-            ClipboardSubtype::Code => "subtype = 'code'",
-            ClipboardSubtype::Path => "subtype = 'path'",
-            ClipboardSubtype::Text => "kind = 'text'",
+            ClipboardSubtype::Image => "kind = 'image'".into(),
+            ClipboardSubtype::Files => "(kind = 'files' OR subtype = 'path')".into(),
+            ClipboardSubtype::Link => "subtype = 'link'".into(),
+            ClipboardSubtype::Color => "subtype = 'color'".into(),
+            ClipboardSubtype::Code => "subtype = 'code'".into(),
+            ClipboardSubtype::Path => "subtype = 'path'".into(),
+            ClipboardSubtype::Text => "kind = 'text'".into(),
         });
+    }
+    let now = Local::now().timestamp();
+    if let Some(tr) = q.time_range {
+        clauses.push(format!("captured_at >= {}", tr.since_unix(now)));
     }
     let where_sql = if clauses.is_empty() {
         String::new()
     } else {
         format!("WHERE {}", clauses.join(" AND "))
     };
-    let fetch_limit = if q.tokens.is_empty() && q.tag.is_none() { cap } else { 2000 };
+    let fetch_limit = if q.tokens.is_empty() && q.tag.is_none() && q.source_app.is_none() { cap } else { 2000 };
     let sql = format!(
         "SELECT text, captured_at, pinned, kind, image_path, img_w, img_h, subtype, tag, note, source_app, file_paths
          FROM clipboard_history {where_sql} ORDER BY pinned DESC, captured_at DESC LIMIT ?1"
@@ -282,7 +286,7 @@ pub(crate) fn query_sqlite_filtered(
     let rows = stmt.query_map(params![fetch_limit as i64], parse_db_row).ok()?;
     let mut out = Vec::with_capacity(cap.min(64));
     for entry in rows.flatten().filter_map(row_to_entry) {
-        if entry_matches_query(&entry, q) {
+        if entry_matches_query_at(&entry, q, now) {
             out.push(entry);
             if out.len() >= cap {
                 break;
@@ -293,6 +297,11 @@ pub(crate) fn query_sqlite_filtered(
 }
 
 pub(crate) fn entry_matches_query(e: &ClipboardEntry, q: &ParsedClipQuery) -> bool {
+    let now = q.time_range.map_or(0, |_| Local::now().timestamp());
+    entry_matches_query_at(e, q, now)
+}
+
+pub(crate) fn entry_matches_query_at(e: &ClipboardEntry, q: &ParsedClipQuery, now: i64) -> bool {
     if q.pinned_only && !e.pinned {
         return false;
     }
@@ -306,6 +315,12 @@ pub(crate) fn entry_matches_query(e: &ClipboardEntry, q: &ParsedClipQuery) -> bo
             return false;
         }
     }
+    if let Some(tr) = q.time_range && e.captured_at_unix < tr.since_unix(now) {
+        return false;
+    }
+    if let Some(app) = &q.source_app && !e.source_app.to_lowercase().contains(app.as_str()) {
+        return false;
+    }
     if let Some(tag) = &q.tag
         && !e.tag.to_lowercase().contains(tag.as_str()) {
             return false;
@@ -317,57 +332,7 @@ pub(crate) fn entry_matches_query(e: &ClipboardEntry, q: &ParsedClipQuery) -> bo
     matches_clip_tokens(&hay, &format!("{} {} {}", e.preview_line, e.note, e.tag), &q.tokens)
 }
 
-pub fn sanitize_tag(s: &str) -> String {
-    s.trim()
-        .trim_start_matches('#')
-        .chars()
-        .filter(|c| !c.is_control() && !c.is_whitespace())
-        .take(24)
-        .collect()
-}
-
-pub fn sanitize_note(s: &str) -> String {
-    s.trim().chars().filter(|c| !c.is_control()).take(160).collect()
-}
-
-pub(crate) fn sanitize_source(s: &str) -> String {
-    s.trim().chars().filter(|c| !c.is_control()).take(48).collect()
-}
-
-pub(crate) fn make_files_preview(paths: &[String]) -> String {
-    let first = paths
-        .first()
-        .and_then(|p| Path::new(p).file_name())
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    if paths.len() <= 1 {
-        format!("[文件] {first}")
-    } else {
-        format!("[{} 个文件] {first} 等", paths.len())
-    }
-}
-
-pub(crate) fn truncate_utf8(s: &str, max_bytes: usize) -> String {
-    if s.len() <= max_bytes {
-        return s.to_string();
-    }
-    let mut end = max_bytes;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    s[..end].to_string()
-}
-
-pub(crate) fn make_preview_line(s: &str) -> String {
-    let single: String = s
-        .chars()
-        .map(|c| if matches!(c, '\r' | '\n' | '\t') { ' ' } else { c })
-        .take(110)
-        .collect();
-    let trimmed = single.trim();
-    if s.chars().count() > 110 {
-        format!("{trimmed}...")
-    } else {
-        trimmed.to_string()
-    }
-}
+pub(crate) use crate::db_stats::{
+    make_files_preview, make_preview_line, sanitize_note, sanitize_source, sanitize_tag,
+    truncate_utf8,
+};

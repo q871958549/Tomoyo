@@ -7,12 +7,12 @@ use crate::annotate::{
 };
 use crate::export::copy_text_to_clipboard;
 use crate::overlay::{DragMode, OverlayState, TIMER_SNAP_MOTION};
+use crate::overlay_cursor::{CursorKind, ToolReticle};
 use crate::overlay_draw::{hit_test_handle, resize_rect_by_handle, ToolbarCmd};
 use crate::overlay_text_editor::{InlineTextEditor, TextHitZone};
 use crate::screen::ScreenRect;
 use crate::snap_motion::SnapTickRequest;
 use tomoyo_core::CaptureToolHotkeys;
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -20,46 +20,46 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_SHIFT, VK_SPACE, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    KillTimer, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS,
-    IDC_SIZENWSE, IDC_SIZEWE,
+    KillTimer, IDC_HAND, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE,
 };
 
-fn box_handle_cursor(h_idx: usize) -> PCWSTR {
-    match h_idx {
+fn box_handle_cursor(h_idx: usize) -> CursorKind {
+    let id = match h_idx {
         0 | 7 => IDC_SIZENWSE,
         2 | 5 => IDC_SIZENESW,
         1 | 6 => IDC_SIZENS,
         3 | 4 => IDC_SIZEWE,
         _ => IDC_SIZEALL,
-    }
+    };
+    CursorKind::System(id)
 }
 
-pub fn cursor_for_hover(st: &OverlayState) -> PCWSTR {
+pub fn cursor_for_hover(st: &OverlayState) -> CursorKind {
     if st.hovered_cmd.is_some() {
-        return IDC_HAND;
+        return CursorKind::System(IDC_HAND);
     }
     if let DragMode::EditControl(idx, h_idx) = st.drag {
         return match st.stack.items().get(idx) {
             Some(Annotation::Rect { .. } | Annotation::Ellipse { .. } | Annotation::Mosaic { .. }) => {
                 box_handle_cursor(h_idx)
             }
-            Some(Annotation::Arrow { .. }) => IDC_HAND,
-            _ => IDC_SIZEALL,
+            Some(Annotation::Arrow { .. }) => CursorKind::System(IDC_HAND),
+            _ => CursorKind::System(IDC_SIZEALL),
         };
     }
     if matches!(st.drag, DragMode::MoveAnnot(..) | DragMode::MoveTextEditor(..)) {
-        return IDC_SIZEALL;
+        return CursorKind::System(IDC_SIZEALL);
     }
     if let DragMode::Resizing(h_idx, _) = st.drag {
         return box_handle_cursor(h_idx);
     }
     if matches!(st.drag, DragMode::Moving(..)) {
-        return IDC_SIZEALL;
+        return CursorKind::System(IDC_SIZEALL);
     }
     if let Some(ed) = &st.text_editor {
         match ed.hit_test(st.cursor.0, st.cursor.1) {
-            TextHitZone::FrameDrag => return IDC_SIZEALL,
-            TextHitZone::Body => return IDC_IBEAM,
+            TextHitZone::FrameDrag => return CursorKind::System(IDC_SIZEALL),
+            TextHitZone::Body => return CursorKind::IBeam,
             TextHitZone::Outside => {}
         }
     }
@@ -69,12 +69,15 @@ pub fn cursor_for_hover(st: &OverlayState) -> PCWSTR {
                 Some(Annotation::Rect { .. } | Annotation::Ellipse { .. } | Annotation::Mosaic { .. }) => {
                     box_handle_cursor(h_idx)
                 }
-                Some(Annotation::Arrow { .. }) => IDC_HAND,
-                _ => IDC_SIZEALL,
+                Some(Annotation::Arrow { .. }) => CursorKind::System(IDC_HAND),
+                _ => CursorKind::System(IDC_SIZEALL),
             };
         }
         if st.hovered_annot.is_some() {
-            return IDC_SIZEALL;
+            return CursorKind::System(IDC_SIZEALL);
+        }
+        if st.tool == ToolKind::Text && st.sel.is_some_and(|s| s.contains(st.cursor.0, st.cursor.1)) {
+            return CursorKind::IBeam;
         }
         if st.tool == ToolKind::Select
             && let Some(s) = st.sel {
@@ -82,11 +85,30 @@ pub fn cursor_for_hover(st: &OverlayState) -> PCWSTR {
                     return box_handle_cursor(h_idx);
                 }
                 if s.contains(st.cursor.0, st.cursor.1) {
-                    return IDC_SIZEALL;
+                    return CursorKind::System(IDC_SIZEALL);
                 }
             }
     }
-    IDC_CROSS
+    CursorKind::Crosshair
+}
+
+pub fn active_tool_reticle(st: &OverlayState) -> Option<ToolReticle> {
+    let over_bar = st.layout.main_bar.is_some_and(|r| r.contains(st.cursor.0, st.cursor.1))
+        || st.layout.sub_bar.is_some_and(|r| r.contains(st.cursor.0, st.cursor.1));
+    let visible = !over_bar
+        && st.sel.is_some_and(|s| s.contains(st.cursor.0, st.cursor.1))
+        && st.hovered_cmd.is_none()
+        && st.hovered_ctrl.is_none()
+        && st.hovered_annot.is_none()
+        && st.text_editor.is_none()
+        && st.tool != ToolKind::Select
+        && matches!(st.drag, DragMode::None | DragMode::Drawing(_, _));
+    visible.then(|| ToolReticle {
+        tool: st.tool,
+        color: COLOR_PRESETS[st.color_idx],
+        thickness: st.thickness,
+        step_radius: st.step_radius,
+    })
 }
 
 pub fn handle_mouse_wheel(st: &mut OverlayState, hwnd: HWND, wheel_delta: i32) {

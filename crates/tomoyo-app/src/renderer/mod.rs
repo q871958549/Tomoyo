@@ -1,6 +1,7 @@
 //! Low-memory native renderer orchestrator (SDF 32-bit DIB + ClearType GDI + Async Shell Icons).
 
 mod canvas;
+pub(crate) mod cb_filter_rail;
 pub(crate) mod filter_bar;
 pub(crate) mod filter_sidebar;
 #[cfg(windows)]
@@ -12,6 +13,11 @@ mod sdf_pass;
 mod theme;
 
 pub use canvas::Canvas;
+pub use cb_filter_rail::{
+    clipboard_sidebar_tabs, is_clipboard_mode_query, toggle_clipboard_filter_in_query,
+};
+#[cfg(not(windows))]
+pub use cb_filter_rail::{is_clipboard_tab_active, is_clipboard_tabs};
 pub use filter_bar::{compute_filter_counts, FilterCounts};
 #[cfg(not(windows))]
 pub use filter_bar::item_matches_filter;

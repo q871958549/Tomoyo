@@ -85,7 +85,7 @@ fn launch_terminal_in(dir: &Path, preferred: &str, run_cmd: Option<&str>) -> Res
         }
         cmd.current_dir(dir);
         spawn_detached(cmd)?;
-        return Ok("Terminal".into());
+        Ok("Terminal".into())
     }
     #[cfg(not(windows))]
     {

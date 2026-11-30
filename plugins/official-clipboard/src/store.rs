@@ -5,11 +5,15 @@ use crate::db_io::{
     make_preview_line, open_clipboard_db, prune_sqlite_locked, query_sqlite_filtered,
     sanitize_note, sanitize_source, sanitize_tag, truncate_utf8, BackupRecord,
 };
+use crate::db_stats::{
+    compute_category_counts, list_source_apps as list_source_apps_facet, list_tags as list_tags_facet,
+    ClipCategoryCounts,
+};
 use crate::filter::{classify_text_subtype, ClipboardSubtype, ParsedClipQuery};
 use chrono::Local;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Mutex, RwLock};
 
@@ -327,24 +331,15 @@ impl ClipboardStore {
     }
 
     pub fn list_tags(&self) -> Vec<(String, usize)> {
-        if let Some(db_lock) = &self.db
-            && let Ok(conn) = db_lock.lock()
-            && let Ok(mut stmt) = conn.prepare(
-                "SELECT tag, COUNT(*) FROM clipboard_history WHERE tag != '' GROUP BY tag ORDER BY COUNT(*) DESC, tag ASC LIMIT 32",
-            )
-            && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize)))
-        {
-            return rows.flatten().collect();
-        }
-        let mut map: HashMap<String, usize> = HashMap::new();
-        if let Ok(g) = self.history.read() {
-            for e in g.iter().filter(|e| !e.tag.is_empty()) {
-                *map.entry(e.tag.clone()).or_insert(0) += 1;
-            }
-        }
-        let mut v: Vec<_> = map.into_iter().collect();
-        v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        v
+        list_tags_facet(self.db.as_ref(), &self.history)
+    }
+
+    pub fn list_source_apps(&self) -> Vec<(String, usize)> {
+        list_source_apps_facet(self.db.as_ref(), &self.history)
+    }
+
+    pub fn category_counts(&self) -> ClipCategoryCounts {
+        compute_category_counts(self.db.as_ref(), &self.history)
     }
 
     pub fn reload_from_db(&self) {
@@ -388,16 +383,6 @@ impl ClipboardStore {
         };
         self.reload_from_db();
         Ok(imported)
-    }
-
-    pub fn item_count(&self) -> usize {
-        if let Some(db_lock) = &self.db
-            && let Ok(conn) = db_lock.lock()
-            && let Ok(n) = conn.query_row("SELECT COUNT(*) FROM clipboard_history", [], |r| r.get::<_, i64>(0))
-        {
-            return n.max(0) as usize;
-        }
-        self.history.read().map(|g| g.len()).unwrap_or(0)
     }
 
     pub fn query_filtered(&self, q: &ParsedClipQuery, cap: usize) -> Vec<ClipboardEntry> {

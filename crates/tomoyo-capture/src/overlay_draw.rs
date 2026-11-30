@@ -113,6 +113,7 @@ pub fn compose_overlay_pixels_ex(
             stroke_box(dst, w, h, r, 2, border_col);
             if sel.is_some() {
                 for (hx, hy) in handle_points(r) {
+                    stroke_circle_aa(dst, w, h, hx as f32 + 0.5, hy as f32 + 0.5, 5.1, 1.1, AnnotColor(0x0B, 0x0F, 0x19), 0.78);
                     fill_circle_aa(dst, w, h, hx as f32 + 0.5, hy as f32 + 0.5, 4.3, AnnotColor(0xFF, 0xFF, 0xFF), 1.0);
                     stroke_circle_aa(dst, w, h, hx as f32 + 0.5, hy as f32 + 0.5, 4.3, 1.5, border_col, 1.0);
                 }
@@ -233,7 +234,7 @@ fn draw_hover_snap_accents(
 fn draw_crosshair_guides(dst: &mut [u8], w: i32, h: i32, cursor: (i32, i32), avoid: ScreenRect, fast_moving: bool) {
     let (cx, cy) = (cursor.0.clamp(0, w - 1), cursor.1.clamp(0, h - 1));
     let stride = (w as usize) * 4;
-    let (alpha, inv) = if fast_moving { (44u16, 212u16) } else { (72u16, 184u16) };
+    let (alpha, inv) = if fast_moving { (56u16, 200u16) } else { (92u16, 164u16) };
     let blend = |px: &mut [u8]| {
         px[0] = ((px[0] as u16 * inv + 253 * alpha) >> 8) as u8;
         px[1] = ((px[1] as u16 * inv + 189 * alpha) >> 8) as u8;

@@ -6,8 +6,9 @@ use crate::linux::{
     tomoyo_linux_ui_focus_entry, LinuxTrayMenuItem,
 };
 use crate::renderer::{
-    compute_drag_drop_slot, compute_sidebar_layout, SidebarDragVisual, SidebarHit,
-    FOOTER_HEIGHT_DIP, HEADER_HEIGHT_DIP,
+    compute_drag_drop_slot, compute_sidebar_layout, is_clipboard_mode_query,
+    toggle_clipboard_filter_in_query, SidebarDragVisual, SidebarHit, FOOTER_HEIGHT_DIP,
+    HEADER_HEIGHT_DIP,
 };
 use std::ffi::{c_void, CStr, CString};
 use std::time::Instant;
@@ -195,6 +196,11 @@ impl AppCore {
     }
 
     pub(super) fn begin_sidebar_tab_press(&mut self, filter: SearchFilter, y_dip: f32) {
+        if is_clipboard_mode_query(&self.current_query) {
+            let next = toggle_clipboard_filter_in_query(&self.current_query, filter);
+            self.set_query_text(&next);
+            return;
+        }
         if filter == SearchFilter::All {
             self.set_active_filter(SearchFilter::All);
             return;
@@ -289,6 +295,9 @@ impl AppCore {
     }
 
     pub(super) fn show_sidebar_context_menu(&mut self, hit: SidebarHit) {
+        if is_clipboard_mode_query(&self.current_query) {
+            return;
+        }
         let l = self.lang;
         let tabs = self.visible_filter_tabs();
         let (hidden_list, has_custom_order) = self

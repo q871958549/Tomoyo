@@ -28,6 +28,7 @@ mod linux_record_export;
 mod overlay;
 #[cfg(windows)]
 mod overlay_actions;
+mod overlay_cursor;
 mod overlay_draw;
 mod overlay_icons;
 #[cfg(windows)]
@@ -97,6 +98,7 @@ fn run_windows_main() {
                 windows::Win32::System::Console::ATTACH_PARENT_PROCESS,
             );
         }
+        drop(overlay_cursor::OverlayCursors::new());
         let before = current_process_stats();
         let (snap, cap_mode) = match capture_virtual_desktop() {
             Ok(s) => (s, "live-desktop"),
@@ -133,6 +135,9 @@ fn run_windows_main() {
         assert_eq!((dw, dh), (cw, ch));
         assert_eq!(decoded.len(), crop.len());
         let _ = std::fs::remove_file(&tmp);
+        for _ in 0..5 {
+            drop(overlay_cursor::OverlayCursors::new());
+        }
         let after = current_process_stats();
         let d_gdi = after.gdi_objects as i64 - before.gdi_objects as i64;
         let d_user = after.user_objects as i64 - before.user_objects as i64;
@@ -272,6 +277,7 @@ fn run_windows_main() {
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--self-test") {
+        drop(overlay_cursor::OverlayCursors::new());
         let before = current_process_stats();
         let snap = synthetic_dib_snapshot(320, 240).expect("synthetic snapshot failed");
         let mut sctx = snap_detect::SnapContext::new(vec![ScreenRect { x: 10, y: 10, w: 300, h: 220 }], vec![], 320, 240);

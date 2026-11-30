@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "name": "Tomoyo Registry Shard (official)",
-  "updated_at": "2026-11-29",
+  "updated_at": "2026-11-30",
   "total_count": null,
   "shards": [],
   "plugins": [
@@ -25,7 +25,7 @@
         "clipboard"
       ],
       "source": "plugins/builtin-ocr",
-      "sha256": "a19a333a12a76903a1b0d023c14fcdbe664dfbdeef604412f8345fd250e2e299",
+      "sha256": "06fb1b0db8979c00a79cf089cf2d351df1aa7fb97bc777e95b9d41a20cc3bcb9",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": null,
@@ -146,7 +146,7 @@
         "filesystem_write"
       ],
       "source": "plugins/official-clipboard",
-      "sha256": "b2b6e8d8f398858c9ec463813a9327529ec1fc5593c59897a083d45a580c5b12",
+      "sha256": "a50f528a24e69ba5c61b0e2bf505d93a93be5114f9d7e7d0dbc356ada24ecdb6",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",
@@ -294,7 +294,7 @@
         "shell_exec"
       ],
       "source": "plugins/official-projects",
-      "sha256": "b1776153d6a77f7f8abfbf56287adf7d9db5b6475a727743f7d2695a10abdc03",
+      "sha256": "832e3ab95c44bf83ac8dfc43057046d6053257b9d3331dfb8872f3595a24eaa6",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",
@@ -359,7 +359,7 @@
         "shell_exec"
       ],
       "source": "plugins/official-ssh",
-      "sha256": "8916123f8e226e8dc7c75b28b58087a1f91d46f5e24718d946c37a37d4ba3ce8",
+      "sha256": "ebf51082e0d17a0f0b1da65a07a31d370b4e07041b5710611a96f06553fe5672",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",
@@ -395,7 +395,7 @@
         "selection_read"
       ],
       "source": "plugins/official-translate",
-      "sha256": "35f6ce051a0c22639364b35522e3546e90fc1335672cf23cbfe03bdae6f638ae",
+      "sha256": "b9b796d6fe3324254811254e923ca1914988cfa972efa05f845df054539b56c4",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",

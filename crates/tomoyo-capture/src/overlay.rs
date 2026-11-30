@@ -3,14 +3,15 @@
 #![cfg(windows)]
 
 use crate::annotate::{Annotation, AnnotationStack, ToolKind};
+use crate::overlay_cursor::{draw_active_tool_reticle, OverlayCursors};
 use crate::overlay_draw::{
     build_toolbar_layout, compose_overlay_pixels, precompute_dimmed, precompute_hover_dimmed,
     ToolbarCmd, ToolbarLayout, ToolbarStyleState,
 };
 use crate::overlay_ime::{activate_overlay_window, disable_ime_for_window, resolve_physical_vk};
 use crate::overlay_input::{
-    cursor_for_hover, handle_key_down, handle_lbutton_dblclk, handle_lbutton_down,
-    handle_mouse_move, handle_mouse_wheel,
+    active_tool_reticle, cursor_for_hover, handle_key_down, handle_lbutton_dblclk,
+    handle_lbutton_down, handle_mouse_move, handle_mouse_wheel,
 };
 use crate::overlay_text::{paint_overlay_gdi_labels, render_text_annotations_bgra, TextMaskCache};
 use crate::overlay_text_editor::{
@@ -34,12 +35,12 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetFocus, VK_F4, VK_MENU};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetMessageW, GetWindowLongPtrW,
-    KillTimer, LoadCursorW, PostQuitMessage, RegisterClassW, SetCursor, SetTimer,
-    SetWindowLongPtrW, ShowWindow, TranslateMessage, CS_DBLCLKS, GWLP_USERDATA, IDC_CROSS, MSG,
-    SW_SHOW, WM_CHAR, WM_DESTROY, WM_ERASEBKGND, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
-    WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR,
-    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    KillTimer, PostQuitMessage, RegisterClassW, SetCursor, SetTimer, SetWindowLongPtrW, ShowWindow,
+    TranslateMessage, CS_DBLCLKS, GWLP_USERDATA, HCURSOR, MSG, SW_SHOW, WM_CHAR, WM_DESTROY,
+    WM_ERASEBKGND, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_SETCONTEXT,
+    WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 pub(crate) const TIMER_WHEEL_HUD: usize = 601;
@@ -112,7 +113,7 @@ pub(crate) struct OverlayState {
     pub wheel_hud: Option<String>,
     pub text_editor: Option<InlineTextEditor>,
     pub text_cache: TextMaskCache,
-    pub layout: ToolbarLayout,
+    pub layout: ToolbarLayout, pub cursors: OverlayCursors,
     pub mem_dc: HDC,
     pub dib_bmp: HBITMAP,
     pub dib_bits: *mut u8,
@@ -195,7 +196,7 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
         let cls = w!("TomoyoCaptureOverlayClass");
         let _ = RegisterClassW(&WNDCLASSW {
             style: CS_DBLCLKS, lpfnWndProc: Some(overlay_wndproc), hInstance: hinst.into(),
-            hCursor: LoadCursorW(None, IDC_CROSS).unwrap_or_default(), lpszClassName: cls,
+            hCursor: HCURSOR::default(), lpszClassName: cls,
             ..Default::default()
         });
         let (ox, oy, w, h) = (snap.origin_x, snap.origin_y, snap.width, snap.height);
@@ -216,7 +217,7 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
             drag: DragMode::None, cursor: init_cursor, hovered_cmd: None, hovered_annot: None,
             hovered_ctrl: None, wheel_hud: None,
             text_editor: None, text_cache: TextMaskCache::default(),
-            layout: ToolbarLayout::default(), mem_dc, dib_bmp,
+            layout: ToolbarLayout::default(), cursors: OverlayCursors::new(), mem_dc, dib_bmp,
             dib_bits: bits as *mut u8, font, outcome: None,
         });
         let hwnd = CreateWindowExW(
@@ -227,6 +228,7 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
         disable_ime_for_window(hwnd);
         let _ = ShowWindow(hwnd, SW_SHOW);
         activate_overlay_window(hwnd);
+        if let Some(cur) = st.cursors.resolve(cursor_for_hover(&st)) { SetCursor(Some(cur)); }
         let _ = InvalidateRect(Some(hwnd), None, false);
 
         let mut msg = MSG::default();
@@ -291,7 +293,7 @@ unsafe extern "system" fn overlay_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, 
             LRESULT(0)
         }
         WM_SETCURSOR => {
-            if let Ok(cur) = unsafe { LoadCursorW(None, cursor_for_hover(st)) } {
+            if let Some(cur) = st.cursors.resolve(cursor_for_hover(st)) {
                 unsafe { SetCursor(Some(cur)); }
             }
             LRESULT(1)
@@ -326,6 +328,9 @@ unsafe extern "system" fn overlay_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, 
                 );
                 if let Some(ed) = &st.text_editor {
                     ed.paint_into_bgra(dst, st.snap.width, st.snap.height, st.font_face, &mut st.text_cache);
+                }
+                if let Some(r) = active_tool_reticle(st) {
+                    draw_active_tool_reticle(dst, st.snap.width, st.snap.height, st.cursor, r);
                 }
             }
             paint_overlay_gdi_labels(

@@ -3,9 +3,9 @@
 use crate::linux::ipc::schedule_on_ui;
 use crate::linux::shell_state::{with_current_core, AppCore};
 use crate::renderer::{
-    compute_filter_counts, item_matches_filter, should_show_filter_sidebar, RenderState,
-    FOOTER_HEIGHT_DIP, HEADER_HEIGHT_DIP, MAX_WINDOW_WIDTH_DIP, MIN_WINDOW_WIDTH_DIP,
-    SIDEBAR_WIDTH_DIP,
+    clipboard_sidebar_tabs, compute_filter_counts, is_clipboard_mode_query, item_matches_filter,
+    should_show_filter_sidebar, RenderState, FOOTER_HEIGHT_DIP, HEADER_HEIGHT_DIP,
+    MAX_WINDOW_WIDTH_DIP, MIN_WINDOW_WIDTH_DIP, SIDEBAR_WIDTH_DIP,
 };
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -30,6 +30,9 @@ pub(super) struct QueryJob {
 impl AppCore {
     pub(super) fn visible_filter_tabs(&self) -> Vec<VisibleFilterTab> {
         let zh = self.lang == Lang::Zh;
+        if is_clipboard_mode_query(&self.current_query) {
+            return clipboard_sidebar_tabs(zh);
+        }
         self.config
             .read()
             .map(|c| {
@@ -227,7 +230,9 @@ impl AppCore {
         }
         self.scroll_offset = 0;
         let tabs = self.visible_filter_tabs();
-        if self.active_filter == SearchFilter::All {
+        if is_clipboard_mode_query(&self.current_query) {
+            self.filter_counts = None;
+        } else if self.active_filter == SearchFilter::All {
             self.counts_query = self.current_query.clone();
             self.filter_counts = Some(compute_filter_counts(&self.results, &tabs));
             self.cached_all_query = self.current_query.clone();
