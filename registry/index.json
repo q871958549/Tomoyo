@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "name": "Tomoyo 开源插件清单 v2（免登录直装 · 支持万级分片索引）",
-  "updated_at": "2026-11-30",
+  "updated_at": "2026-12-01",
   "total_count": 16,
   "shards": [
     {
@@ -9,14 +9,14 @@
       "category": "dev",
       "source": "registry/shards/examples.json",
       "count": 4,
-      "sha256": "c1385c2921a3f5934df1df8e70ab834a8a68868c6a10bcc58b743ff57fec0ca2"
+      "sha256": "122acf9217553284a1f662155d695e2cffc2a6c8fb4922e3725513088ed49788"
     },
     {
       "id": "official",
       "category": "ai",
       "source": "registry/shards/official.json",
       "count": 12,
-      "sha256": "2482b86236323f6dc492bf52334f92aa25e1ee7501bfe0dde15360d8f29ab5fe"
+      "sha256": "29d61187a2a4d5af8e300632d773eca7728188fc6d363a83457cfd24c03e9272"
     }
   ],
   "plugins": []

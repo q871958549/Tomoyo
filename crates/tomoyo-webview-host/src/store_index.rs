@@ -79,7 +79,13 @@ fn resolve_shard_source(parent: &str, shard_src: &str) -> String {
     if let Some((prefix, _)) = parent.rsplit_once('/')
         && (parent.starts_with("https://") || parent.starts_with("http://"))
     {
-        return format!("{prefix}/{}", shard_src.trim_start_matches('/'));
+        let rel = shard_src.trim_start_matches('/');
+        let trimmed = rel
+            .split_once('/')
+            .filter(|(first, _)| prefix.trim_end_matches('/').ends_with(&format!("/{first}")))
+            .map(|(_, rest)| rest)
+            .unwrap_or(rel);
+        return format!("{prefix}/{trimmed}");
     }
     if std::path::Path::new(shard_src).is_absolute() || std::path::Path::new(shard_src).exists() {
         return shard_src.to_string();
@@ -263,6 +269,8 @@ pub fn query_store_page_json(req: &StoreQuery) -> String {
         matched.sort_by(|a, b| b.0.downloads.cmp(&a.0.downloads).then_with(|| a.0.name.cmp(&b.0.name)));
     } else if req.sort.eq_ignore_ascii_case("name") {
         matched.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+    } else {
+        matched.sort_by_key(|(p, _)| p.id.to_ascii_lowercase().starts_with("dev.tomoyo.example-"));
     }
 
     let page_size = req.page_size.clamp(6, 48);
@@ -285,6 +293,11 @@ pub fn query_store_page_json(req: &StoreQuery) -> String {
                 Some((src, sha)) => (src, sha, true),
                 None => ("", "", false),
             };
+            let (source_kind, installable) = if platform_ok {
+                crate::store::probe_source_availability(&p.id, eff_source)
+            } else {
+                ("unsupported", false)
+            };
             let update_available = platform_ok
                 && inst_ver.as_deref().is_some_and(|v| is_newer_semver(&p.version, v));
             serde_json::json!({
@@ -296,6 +309,7 @@ pub fn query_store_page_json(req: &StoreQuery) -> String {
                 "tags": p.tags, "keywords": p.keywords, "permissions": p.permissions,
                 "homepage": p.homepage, "downloads": p.downloads, "updated_at": p.updated_at,
                 "source": eff_source, "sha256": eff_sha,
+                "source_kind": source_kind, "installable": installable,
                 "platform_compatible": platform_ok,
                 "supported_platforms": p.supported_platforms(),
                 "min_tomoyo_version": p.min_tomoyo_version,
@@ -391,5 +405,18 @@ mod tests {
         assert_eq!(pv["items"][0]["platform_compatible"].as_bool(), Some(false));
         assert_eq!(pv["items"][0]["source"].as_str(), Some(""));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolves_remote_shard_url_without_duplicate_prefix() {
+        let base = "https://raw.githubusercontent.com/q871958549/Tomoyo/main/registry/index.json";
+        assert_eq!(
+            resolve_shard_source(base, "registry/shards/examples.json"),
+            "https://raw.githubusercontent.com/q871958549/Tomoyo/main/registry/shards/examples.json"
+        );
+        assert_eq!(
+            resolve_shard_source(base, "shards/official.json"),
+            "https://raw.githubusercontent.com/q871958549/Tomoyo/main/registry/shards/official.json"
+        );
     }
 }

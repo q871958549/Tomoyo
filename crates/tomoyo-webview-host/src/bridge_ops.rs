@@ -4,27 +4,30 @@ use crate::bridge::{notify_parent_reload, HostAction};
 use crate::bridge_os::{set_clipboard_text, shell_open};
 use crate::store::{install_plugin_from_source, uninstall_user_plugin};
 
-pub(crate) fn handle_install_plugin(
+pub(crate) fn run_install_plugin_json(
     plugin_id: String,
     source: String,
     sha256: String,
     notify_hwnd: Option<isize>,
-) -> HostAction {
-    let res = install_plugin_from_source(&plugin_id, &source, &sha256);
-    if res.is_ok() {
-        crate::store_index::invalidate_catalog_cache();
-        if let Some(target) = notify_hwnd {
-            notify_parent_reload(target, true);
+) -> String {
+    let evt = match install_plugin_from_source(&plugin_id, &source, &sha256) {
+        Ok((resolved_id, dest)) => {
+            crate::store_index::invalidate_catalog_cache();
+            if let Some(target) = notify_hwnd {
+                notify_parent_reload(target, true);
+            }
+            let cfg = tomoyo_core::TomoyoConfig::load_or_create();
+            let plugins = crate::store_detail::collect_installed_plugins_json(&cfg.plugin_registries);
+            serde_json::json!({
+                "event": "store_action_result",
+                "ok": true,
+                "action": "install",
+                "plugin_id": resolved_id,
+                "requested_id": plugin_id,
+                "plugins": plugins,
+                "message": format!("校验通过，已安装并热重载到 {dest}")
+            })
         }
-    }
-    let evt = match res {
-        Ok(dest) => serde_json::json!({
-            "event": "store_action_result",
-            "ok": true,
-            "action": "install",
-            "plugin_id": plugin_id,
-            "message": format!("SHA-256 校验通过，已安装到 {dest}")
-        }),
         Err(e) => serde_json::json!({
             "event": "store_action_result",
             "ok": false,
@@ -33,16 +36,19 @@ pub(crate) fn handle_install_plugin(
             "message": e
         }),
     };
-    HostAction { reply_json: Some(evt.to_string()), ..Default::default() }
+    evt.to_string()
 }
 
 pub(crate) fn handle_uninstall_plugin(plugin_id: String, notify_hwnd: Option<isize>) -> HostAction {
     let res = uninstall_user_plugin(&plugin_id);
+    let mut plugins_opt = None;
     if res.is_ok() {
         crate::store_index::invalidate_catalog_cache();
         if let Some(target) = notify_hwnd {
             notify_parent_reload(target, true);
         }
+        let cfg = tomoyo_core::TomoyoConfig::load_or_create();
+        plugins_opt = Some(crate::store_detail::collect_installed_plugins_json(&cfg.plugin_registries));
     }
     let evt = match res {
         Ok(()) => serde_json::json!({
@@ -50,6 +56,7 @@ pub(crate) fn handle_uninstall_plugin(plugin_id: String, notify_hwnd: Option<isi
             "ok": true,
             "action": "uninstall",
             "plugin_id": plugin_id,
+            "plugins": plugins_opt,
             "message": "已卸载并热重载主窗口插件列表"
         }),
         Err(e) => serde_json::json!({

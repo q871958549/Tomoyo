@@ -568,6 +568,7 @@
      - **截图与桌面贴图日常顺手度升级**：选中矢量标注支持方向键 `1px` / `Shift+方向键 8px` 像素级微调与撤销/重做 HUD 提示（[`overlay_keys.rs`](../crates/tomoyo-capture/src/overlay_keys.rs)）；`Ctrl+S` 升级为 `PNG / JPEG (WIC) / BMP` 三格式可选另存（[`save_dialog.rs`](../crates/tomoyo-capture/src/save_dialog.rs) + [`wic_encode.rs`](../crates/tomoyo-core/src/wic_encode.rs)）；桌面贴图新增鼠标点击穿透模式（[`pin_window.rs`](../crates/tomoyo-capture/src/pin_window.rs) + [`pin_menu.rs`](../crates/tomoyo-capture/src/pin_menu.rs)，支持 `WS_EX_TRANSPARENT` + 柔紫微边、`Alt` 暂态悬停恢复、`Alt+X` 切换及老板键优先退出穿透）。
 
      - **插件专属设置直达闭环**：修复多例唤醒丢路由（[`single_instance.rs`](../crates/tomoyo-webview-host/src/single_instance.rs) + [`bridge_os.rs`](../crates/tomoyo-webview-host/src/bridge_os.rs) 原子交接与就绪队列），升级插件设置页为 **Master-Detail 专属配置视图**（[`PluginsTab.svelte`](../frontend/src/apps/settings/PluginsTab.svelte) + [`SettingsApp.svelte`](../frontend/src/apps/settings/SettingsApp.svelte)，支持大小写无关深链与一键恢复默认配置），并补齐 AI 工作台齿轮/空态跳转与启动器右键「配置插件」直达入口。
+     - **插件市场一键安装与双源闭环（[`store.rs`](../crates/tomoyo-webview-host/src/store.rs) + [`store_index.rs`](../crates/tomoyo-webview-host/src/store_index.rs) + [`StoreTab.svelte`](../frontend/src/apps/settings/StoreTab.svelte)）**：修复远程分片 URL 双重 `registry/` 404，补齐离线 `.zip` 兜底包（[`install-local.ps1`](../scripts/install-local.ps1) / [`release.yml`](../.github/workflows/release.yml)）、`tomoyo-cli registry build-shards --packages-dir --download-base-url`、后台非阻塞安装并实时同步已安装列表、官方优先排序以及界面直接「导入 `.zip` / URL 安装」与内联错误重试。
 
 ---
 

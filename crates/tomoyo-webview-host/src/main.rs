@@ -59,7 +59,6 @@ use tomoyo_core::{
     locate_fonts_dir, logs_dir, write_process_log_bytes, PrivateFonts, TomoyoConfig,
     CURRENT_VERSION, DEFAULT_SUB_LOG_BYTES,
 };
-use tomoyo_plugin_host::{default_plugin_dirs, PluginHost};
 
 #[derive(Clone, Copy)]
 struct WebviewLogMakeWriter;
@@ -203,56 +202,7 @@ pub fn build_settings_init_script() -> String {
 pub fn build_settings_init_script_for(initial_route: &str) -> String {
     let cfg = TomoyoConfig::load_or_create();
     let autostart = is_autostart_enabled();
-    let host = PluginHost::new(default_plugin_dirs());
-    let catalog_map = store_index::local_catalog_index_map(&cfg.plugin_registries);
-    let plugins: Vec<serde_json::Value> = host
-        .list_plugins()
-        .into_iter()
-        .map(|p| {
-            let icon_url = p
-                .icon_path
-                .as_deref()
-                .and_then(|ip| tomoyo_core::read_icon_data_url(std::path::Path::new(ip)))
-                .or_else(|| {
-                    tomoyo_core::resolve_bundled_module_icon(&p.id)
-                        .and_then(|ip| tomoyo_core::read_icon_data_url(&ip))
-                });
-            let cat_entry = catalog_map.get(&p.id.to_ascii_lowercase());
-            let resolved_upd =
-                cat_entry.and_then(|e| e.resolve_for_platform(tomoyo_protocol::current_platform_key()));
-            let upd_avail = resolved_upd.is_some()
-                && cat_entry.is_some_and(|e| store_cache::is_newer_semver(&e.version, &p.version));
-            serde_json::json!({
-                "id": p.id,
-                "name": p.name,
-                "version": p.version,
-                "latest_version": cat_entry.map(|e| e.version.as_str()),
-                "update_available": upd_avail,
-                "update_source": resolved_upd.map(|(s, _)| s),
-                "update_sha256": resolved_upd.map(|(_, h)| h),
-                "description": p.description,
-                "author": p.author,
-                "license": p.license,
-                "homepage": p.homepage,
-                "category": p.category,
-                "display_mode": p.display_mode,
-                "icon_url": icon_url,
-                "runtime": p.runtime_badge,
-                "keywords": p.keywords,
-                "max_memory_mb": p.max_memory_mb,
-                "declared_permissions": p.declared_permissions,
-                "granted_permissions": p.granted_permissions,
-                "bundled_trusted": p.bundled_trusted,
-                "declared_hotkeys": p.declared_hotkeys,
-                "declared_events": p.declared_events,
-                "settings_schema": p.settings_schema,
-                "has_ui": p.has_ui,
-                "tray_actions_count": p.tray_actions_count,
-                "file_actions_count": p.file_actions_count,
-            })
-        })
-        .collect();
-    host.shutdown_all();
+    let plugins = store_detail::collect_installed_plugins_json(&cfg.plugin_registries);
 
     let official_icons = serde_json::Map::new();
 

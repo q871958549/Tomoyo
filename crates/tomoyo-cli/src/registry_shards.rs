@@ -4,7 +4,52 @@ use crate::verify::validate_plugin_dir;
 use std::path::{Path, PathBuf};
 use tomoyo_protocol::{PluginRegistryIndex, RegistryPluginEntry};
 
-pub(crate) fn build_registry_shards(src_root: &Path, out_root: &Path) -> Result<(usize, usize), String> {
+fn populate_release_packages(
+    entry: &mut RegistryPluginEntry,
+    folder: &str,
+    packages_dir: &Path,
+    base_url: &str,
+) {
+    let base = base_url.trim_end_matches('/');
+    let id_slug = entry.id.replace('.', "-").to_ascii_lowercase();
+    let id_tail = entry.id.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let f_short = folder
+        .strip_prefix("official-")
+        .or_else(|| folder.strip_prefix("builtin-"))
+        .unwrap_or(folder)
+        .to_ascii_lowercase();
+    let f_trim = f_short.strip_suffix("-wasm").unwrap_or(&f_short);
+    let keys = [id_slug.as_str(), id_tail.as_str(), f_short.as_str(), f_trim];
+    let plats = ["windows-x86_64", "windows-aarch64", "linux-x86_64", "linux-aarch64", "macos-aarch64", "macos-x86_64", "any"];
+    let Ok(rd) = std::fs::read_dir(packages_dir) else { return };
+    for ent in rd.flatten() {
+        let p = ent.path();
+        let Some(fname) = p.file_name().and_then(|s| s.to_str()) else { continue };
+        let low = fname.to_ascii_lowercase();
+        if !p.is_file() || !low.ends_with(".zip") { continue; }
+        let stem = &low[..low.len() - 4];
+        let matched = keys.iter().any(|k| {
+            !k.is_empty() && (stem == *k || stem.starts_with(&format!("tomoyo-plugin-{k}-")) || stem == format!("tomoyo-plugin-{k}"))
+        });
+        if !matched { continue; }
+        let Ok(sha) = tomoyo_core::compute_file_sha256(&p) else { continue };
+        let url = format!("{base}/{fname}");
+        let plat = plats.iter().copied().find(|pl| stem.ends_with(pl));
+        if let Some(pl) = plat && pl != "any" {
+            entry.platforms.insert(pl.to_string(), tomoyo_protocol::PlatformPackage { source: url, sha256: sha });
+        } else {
+            entry.source = url;
+            entry.sha256 = sha;
+        }
+    }
+}
+
+pub(crate) fn build_registry_shards_with_options(
+    src_root: &Path,
+    out_root: &Path,
+    packages_dir: Option<&Path>,
+    download_base_url: Option<&str>,
+) -> Result<(usize, usize), String> {
     if !src_root.is_dir() {
         return Err(format!("Plugins directory not found: {}", src_root.display()));
     }
@@ -39,7 +84,7 @@ pub(crate) fn build_registry_shards(src_root: &Path, out_root: &Path) -> Result<
             .iter()
             .filter_map(|p| serde_json::to_value(p).ok()?.as_str().map(ToString::to_string))
             .collect();
-        let entry = RegistryPluginEntry {
+        let mut entry = RegistryPluginEntry {
             id: m.id,
             name: m.name,
             version: m.version,
@@ -65,6 +110,9 @@ pub(crate) fn build_registry_shards(src_root: &Path, out_root: &Path) -> Result<
             updated_at: String::new(),
             downloads: 0,
         };
+        if let (Some(pdir), Some(base)) = (packages_dir, download_base_url) {
+            populate_release_packages(&mut entry, folder, pdir, base);
+        }
         buckets.entry(shard_id).or_default().push(entry);
     }
 
@@ -138,10 +186,25 @@ mod tests {
         std::fs::write(pdir.join("index.html"), "<html>ok</html>").unwrap();
 
         let out_reg = tmp.join("registry");
-        let (sc, pc) = build_registry_shards(&tmp.join("plugins"), &out_reg).unwrap();
+        let (sc, pc) = build_registry_shards_with_options(&tmp.join("plugins"), &out_reg, None, None).unwrap();
         assert_eq!((sc, pc), (1, 1));
         let idx = out_reg.join("index.json").to_string_lossy().into_owned();
         assert_eq!(crate::registry::cmd_registry_check(&["--index".into(), idx]), 0);
+        let pkg_dir = tmp.join("pkgs");
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+        std::fs::write(pkg_dir.join("tomoyo-plugin-example-mini-v1-any.zip"), b"PKzipmock").unwrap();
+        build_registry_shards_with_options(
+            &tmp.join("plugins"),
+            &out_reg,
+            Some(&pkg_dir),
+            Some("https://example.invalid/dl"),
+        ).unwrap();
+        let shard_raw = std::fs::read_to_string(out_reg.join("shards").join("examples.json")).unwrap();
+        assert!(shard_raw.contains("https://example.invalid/dl/tomoyo-plugin-example-mini-v1-any.zip"));
+        assert_eq!(
+            crate::registry::resolve_shard_path("https://example.invalid/Tomoyo/main/registry/index.json", "registry/shards/examples.json"),
+            "https://example.invalid/Tomoyo/main/registry/shards/examples.json"
+        );
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

@@ -153,12 +153,15 @@ unsafe extern "C" fn pick_folder_idle_cb(ud: *mut c_void) {
         return;
     }
     let title = match mode {
+        5 => "选择 Tomoyo 插件压缩包 (.zip)",
         3 => "选择本地同步目录（Syncthing / Nextcloud / Git 等）",
         2 => "选择截图默认保存目录",
         _ => "选择自定义应用或便携软件目录",
     };
     let c_title = CString::new(title).unwrap();
-    let raw = unsafe { tomoyo_wv_pick_folder(wv, c_title.as_ptr()) };
+    let raw = unsafe {
+        if mode == 5 { tomoyo_wv_pick_file(wv, c_title.as_ptr()) } else { tomoyo_wv_pick_folder(wv, c_title.as_ptr()) }
+    };
     let chosen = if raw.is_null() {
         None
     } else {
@@ -166,6 +169,15 @@ unsafe extern "C" fn pick_folder_idle_cb(ud: *mut c_void) {
         unsafe { tomoyo_wv_free_str(raw); }
         Some(s)
     };
+    if mode == 5 {
+        if let Some(zp) = chosen {
+            let c = Arc::clone(&ch);
+            let _ = std::thread::Builder::new().name("tomoyo-plugin-install".into()).spawn(move || {
+                c.push(crate::bridge_ops::run_install_plugin_json(String::new(), zp, String::new(), c.notify_hwnd));
+            });
+        }
+        return;
+    }
     let reply = match mode {
         3 => match chosen {
             Some(p) => match set_sync_dir(Some(&p)) {
@@ -348,6 +360,12 @@ pub fn dispatch_async_workers(act: HostAction, ch: &Arc<HostChannel>) {
         let pid = ch.plugin_id.clone();
         let _ = std::thread::Builder::new().name("tomoyo-plugin-rpc".into()).spawn(move || {
             c.push(crate::plugin_rpc::execute_plugin_rpc(&pid, &req_id, &method, params));
+        });
+    }
+    if let Some((pid, src, sha)) = act.async_install_plugin {
+        let c = Arc::clone(ch);
+        let _ = std::thread::Builder::new().name("tomoyo-plugin-install".into()).spawn(move || {
+            c.push(crate::bridge_ops::run_install_plugin_json(pid, src, sha, c.notify_hwnd));
         });
     }
     if let Some(srv) = act.async_probe_mcp {

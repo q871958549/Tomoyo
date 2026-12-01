@@ -83,6 +83,35 @@ foreach ($p in $pluginsToCopy) {
         Copy-Item -Destination $dstP -Recurse -Force
 }
 
+# Build offline .zip install packages for Store-only example plugins so Store Install works offline out of the box
+$pkgDir = Join-Path $InstallDir "registry\packages"
+New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
+$offlineSpecs = @(
+    @{ IdSlug = "dev-tomoyo-example-webview-json"; Dir = "example-webview-json"; Files = @("tomoyo-plugin.toml", "icon.png", "index.html") },
+    @{ IdSlug = "dev-tomoyo-example-wasm"; Dir = "example-wasm"; Files = @("tomoyo-plugin.toml", "icon.png", "plugin.wasm") },
+    @{ IdSlug = "dev-tomoyo-example-python"; Dir = "example-python"; Files = @("tomoyo-plugin.toml", "icon.png", "main.py") },
+    @{ IdSlug = "dev-tomoyo-example-hello"; Dir = "example-hello"; Files = @("tomoyo-plugin.toml", "icon.png"); Bin = "tomoyo-plugin-hello.exe" }
+)
+foreach ($spec in $offlineSpecs) {
+    $srcDir = Join-Path $repoRoot "plugins\$($spec.Dir)"
+    $zipOut = Join-Path $pkgDir "$($spec.IdSlug).zip"
+    Remove-Item $zipOut -Force -ErrorAction SilentlyContinue
+    if ($WithExamples) { continue }
+    $stagePkg = Join-Path $env:TEMP "tomoyo-pkg-$($spec.IdSlug)-$PID"
+    Remove-Item $stagePkg -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $stagePkg | Out-Null
+    foreach ($f in $spec.Files) {
+        $fp = Join-Path $srcDir $f
+        if (Test-Path $fp) { Copy-Item $fp $stagePkg -Force }
+    }
+    if ($spec.Bin) {
+        $bp = Join-Path $releaseDir $spec.Bin
+        if (Test-Path $bp) { Copy-Item $bp $stagePkg -Force }
+    }
+    Compress-Archive -Path "$stagePkg\*" -DestinationPath $zipOut -Force
+    Remove-Item $stagePkg -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 # Create Start Menu & Desktop shortcuts
 $wsh = New-Object -ComObject WScript.Shell
 $exePath = Join-Path $InstallDir "tomoyo.exe"

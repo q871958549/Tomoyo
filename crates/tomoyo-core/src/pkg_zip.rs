@@ -37,13 +37,10 @@ pub fn unpack_zip_to_dir(zip_path: &Path, dest_dir: &Path) -> Result<(), String>
     write_entries_to_dir(unpacked, dest_dir)
 }
 
-/// Verifies `expected_sha256` (if non-empty) against a `.zip` file, unpacks safely, and validates
-/// `tomoyo-plugin.toml` before atomically installing into `dest_dir`.
-pub fn install_zip_file_verified(
+fn unpack_and_verify_zip(
     zip_path: &Path,
     expected_sha256: &str,
-    dest_dir: &Path,
-) -> Result<String, String> {
+) -> Result<(BTreeMap<PathBuf, Vec<u8>>, String), String> {
     let actual_sha = compute_file_sha256(zip_path)?;
     if !expected_sha256.trim().is_empty() && !expected_sha256.trim().eq_ignore_ascii_case(&actual_sha) {
         return Err(format!(
@@ -55,31 +52,89 @@ pub fn install_zip_file_verified(
     let bytes = std::fs::read(zip_path).map_err(|e| format!("读取压缩包失败: {e}"))?;
     let unpacked = extract_zip_entries(&bytes)?;
     let normalized = flatten_plugin_root(unpacked)?;
+    Ok((normalized, actual_sha))
+}
+
+pub fn extract_manifest_plugin_id(entries: &BTreeMap<PathBuf, Vec<u8>>) -> Result<String, String> {
+    let raw = entries
+        .get(Path::new("tomoyo-plugin.toml"))
+        .ok_or_else(|| "ZIP 缺少 tomoyo-plugin.toml 清单文件".to_string())?;
+    let text = std::str::from_utf8(raw).map_err(|_| "tomoyo-plugin.toml 不是合法 UTF-8".to_string())?;
+    let manifest: tomoyo_protocol::PluginManifest =
+        toml::from_str(text).map_err(|e| format!("解析 tomoyo-plugin.toml 失败: {e}"))?;
+    let id = manifest.id.trim();
+    if id.is_empty() || id.contains("..") || id.contains(['/', '\\']) {
+        return Err("插件清单中的 id 无效".into());
+    }
+    Ok(id.to_string())
+}
+
+/// Verifies `expected_sha256` (if non-empty) against a `.zip` file, unpacks safely, and validates
+/// `tomoyo-plugin.toml` before atomically installing into `dest_dir`.
+pub fn install_zip_file_verified(
+    zip_path: &Path,
+    expected_sha256: &str,
+    dest_dir: &Path,
+) -> Result<String, String> {
+    let (normalized, actual_sha) = unpack_and_verify_zip(zip_path, expected_sha256)?;
     write_entries_to_dir(normalized, dest_dir)?;
     Ok(actual_sha)
 }
 
-/// Downloads a remote community plugin `.zip` URL via native WinHTTP, enforces SHA-256 verification,
-/// and unpacks into `dest_dir` (`expected_sha256` is mandatory for remote packages unless explicitly allowed).
-pub fn download_and_install_remote_zip(
+/// Verifies `.zip` (optional `expected_sha256`), reads `tomoyo-plugin.toml` id, and unpacks to `plugins_root/<slug>`.
+pub fn install_zip_auto_id(
+    zip_path: &Path,
+    expected_sha256: &str,
+    plugins_root: &Path,
+) -> Result<(String, PathBuf, String), String> {
+    let (normalized, actual_sha) = unpack_and_verify_zip(zip_path, expected_sha256)?;
+    let plugin_id = extract_manifest_plugin_id(&normalized)?;
+    let dest_dir = plugins_root.join(plugin_id.replace('.', "-"));
+    write_entries_to_dir(normalized, &dest_dir)?;
+    Ok((plugin_id, dest_dir, actual_sha))
+}
+
+fn download_zip_with<T>(
     url: &str,
     expected_sha256: &str,
     require_sha256: bool,
-    dest_dir: &Path,
-) -> Result<String, String> {
+    installer: impl FnOnce(&Path, &str) -> Result<T, String>,
+) -> Result<T, String> {
     if require_sha256 && expected_sha256.trim().is_empty() {
         return Err("安全阻断：远程社区插件包必须提供 SHA-256 校验摘要".into());
     }
     let tmp_dir = std::env::temp_dir().join("tomoyo-plugin-dl");
     let _ = std::fs::create_dir_all(&tmp_dir);
     let tmp_zip = tmp_dir.join(format!("pkg_{}.zip", std::process::id()));
-    let dl_res = http_download_to_file(url, &tmp_zip, 30_000, MAX_ZIP_BYTES);
-    let res = match dl_res {
-        Ok(_) => install_zip_file_verified(&tmp_zip, expected_sha256, dest_dir),
-        Err(e) => Err(e),
-    };
+    let res = http_download_to_file(url, &tmp_zip, 30_000, MAX_ZIP_BYTES)
+        .and_then(|_| installer(&tmp_zip, expected_sha256));
     let _ = std::fs::remove_file(&tmp_zip);
     res
+}
+
+/// Downloads a remote community plugin `.zip` URL via native WinHTTP, enforces SHA-256 verification,
+/// and unpacks into `dest_dir`.
+pub fn download_and_install_remote_zip(
+    url: &str,
+    expected_sha256: &str,
+    require_sha256: bool,
+    dest_dir: &Path,
+) -> Result<String, String> {
+    download_zip_with(url, expected_sha256, require_sha256, |p, sha| {
+        install_zip_file_verified(p, sha, dest_dir)
+    })
+}
+
+/// Downloads a remote `.zip`, verifies mandatory SHA-256, reads plugin id from manifest, and installs under `plugins_root`.
+pub fn download_and_install_remote_zip_auto_id(
+    url: &str,
+    expected_sha256: &str,
+    require_sha256: bool,
+    plugins_root: &Path,
+) -> Result<(String, PathBuf, String), String> {
+    download_zip_with(url, expected_sha256, require_sha256, |p, sha| {
+        install_zip_auto_id(p, sha, plugins_root)
+    })
 }
 
 fn sanitize_zip_rel_path(raw: &str) -> Result<Option<PathBuf>, String> {
@@ -321,5 +376,21 @@ mod tests {
         let zip = build_test_zip(&[("../../evil.txt", b"boom", false)]);
         let err = extract_zip_entries(&zip).unwrap_err();
         assert!(err.contains("非法越权路径"));
+    }
+
+    #[test]
+    fn auto_id_zip_installs_and_checks_sha() {
+        let dir = std::env::temp_dir().join(format!("tomoyo_zip_aid_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = b"id = \"dev.test.auto\"\nname = \"Auto\"\nversion = \"0.1.0\"\n[runtime]\nkind = \"webview\"\nentry = \"index.html\"\n[triggers]\nkeywords = [\"a\"]\n";
+        let zip_path = dir.join("pkg.zip");
+        std::fs::write(&zip_path, build_test_zip(&[("root/tomoyo-plugin.toml", manifest, false), ("root/index.html", b"<html/>", false)])).unwrap();
+        assert!(install_zip_auto_id(&zip_path, &"f".repeat(64), &dir).unwrap_err().contains("不匹配"));
+        let sha = compute_file_sha256(&zip_path).unwrap();
+        let (id, dest, _) = install_zip_auto_id(&zip_path, &sha, &dir).unwrap();
+        assert_eq!(id, "dev.test.auto");
+        assert!(dest.ends_with("dev-test-auto") && dest.join("tomoyo-plugin.toml").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

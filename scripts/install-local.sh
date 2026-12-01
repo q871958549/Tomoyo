@@ -127,6 +127,30 @@ for p in "${PLUGINS_TO_INSTALL[@]}"; do
   rm -rf "$DATA_DIR/plugins/$p/target" "$DATA_DIR/plugins/$p/__pycache__"
 done
 
+PKG_DIR="$DATA_DIR/registry/packages"
+mkdir -p "$PKG_DIR"
+rm -f "$PKG_DIR"/dev-tomoyo-example-*.zip
+if [ "$WITH_EXAMPLES" -eq 0 ] && command -v python3 >/dev/null 2>&1; then
+  for pair in \
+    "dev-tomoyo-example-webview-json:example-webview-json:" \
+    "dev-tomoyo-example-wasm:example-wasm:" \
+    "dev-tomoyo-example-python:example-python:" \
+    "dev-tomoyo-example-hello:example-hello:tomoyo-plugin-hello"; do
+    IFS=: read -r slug dir bin <<<"$pair"
+    python3 - "$REPO_ROOT/plugins/$dir" "$PKG_DIR/$slug.zip" "$RELEASE_DIR/$bin" <<'PY' || true
+import os, sys, zipfile
+src, out, bin_path = sys.argv[1], sys.argv[2], sys.argv[3]
+files = ("tomoyo-plugin.toml", "icon.png", "index.html", "plugin.wasm", "main.py")
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+    for f in files:
+        p = os.path.join(src, f)
+        if os.path.isfile(p): zf.write(p, f)
+    if os.path.basename(bin_path) and os.path.isfile(bin_path):
+        zf.write(bin_path, os.path.basename(bin_path))
+PY
+  done
+fi
+
 install -Dm644 "$REPO_ROOT/assets/tomoyo-icon-transparent.png" "$XDG_DATA/icons/hicolor/512x512/apps/tomoyo.png"
 install -Dm644 "$REPO_ROOT/assets/tomoyo-icon-transparent.png" "$XDG_DATA/icons/hicolor/256x256/apps/tomoyo.png"
 install -Dm644 "$REPO_ROOT/assets/tomoyo-icon.svg" "$XDG_DATA/icons/hicolor/scalable/apps/tomoyo.svg"

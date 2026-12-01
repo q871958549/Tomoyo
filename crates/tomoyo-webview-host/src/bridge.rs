@@ -1,8 +1,8 @@
 //! Dispatches incoming WebView2 host messages safely to native OS helpers, DB, and Plugin Store.
 
 use crate::bridge_ops::{
-    handle_clear_logs, handle_copy_diag_bundle, handle_install_plugin, handle_open_logs_dir,
-    handle_read_logs, handle_set_plugin_permission, handle_uninstall_plugin,
+    handle_clear_logs, handle_copy_diag_bundle, handle_open_logs_dir, handle_read_logs,
+    handle_set_plugin_permission, handle_uninstall_plugin,
 };
 use crate::bridge_os::{notify_parent_mode, set_clipboard_text, shell_open};
 use crate::db::PluginDb;
@@ -26,6 +26,7 @@ pub enum HostMessage {
     ProbeMcpServer { server: crate::mcp_ops::McpServerRow },
     PickFolder,
     PickSyncDir,
+    PickPluginPackage,
     PickPluginPath { plugin_id: String, key: String, #[serde(default)] kind: String },
     PluginRpc { req_id: String, method: String, #[serde(default)] params: Value },
     OpenPluginUi { plugin_id: String, #[serde(default)] query: String },
@@ -88,6 +89,7 @@ pub struct HostAction {
     pub async_fetch_plugin_detail: Option<(String, Vec<String>)>,
     pub async_check_plugin_health: Option<Vec<String>>,
     pub async_check_plugin_updates: Option<Vec<String>>,
+    pub async_install_plugin: Option<(String, String, String)>,
     pub async_refresh_hotkey_health: bool,
     /// `1` = start temporary exclusive WH_KEYBOARD_LL capture, `-1` = stop.
     pub hotkey_capture_cmd: i8,
@@ -169,6 +171,7 @@ pub fn handle_host_message(raw: &str, db: &mut PluginDb, notify_hwnd: Option<isi
         },
         HostMessage::PickFolder => HostAction { pick_folder_mode: 1, ..Default::default() },
         HostMessage::PickSyncDir => HostAction { pick_folder_mode: 3, ..Default::default() },
+        HostMessage::PickPluginPackage => HostAction { pick_folder_mode: 5, ..Default::default() },
         HostMessage::PickPluginPath { plugin_id, key, kind } => HostAction {
             pick_plugin_path: Some((plugin_id, key, kind.eq_ignore_ascii_case("file"))),
             ..Default::default()
@@ -227,9 +230,10 @@ pub fn handle_host_message(raw: &str, db: &mut PluginDb, notify_hwnd: Option<isi
             async_check_plugin_updates: Some(sources),
             ..Default::default()
         },
-        HostMessage::InstallPlugin { plugin_id, source, sha256 } => {
-            handle_install_plugin(plugin_id, source, sha256, notify_hwnd)
-        }
+        HostMessage::InstallPlugin { plugin_id, source, sha256 } => HostAction {
+            async_install_plugin: Some((plugin_id, source, sha256)),
+            ..Default::default()
+        },
         HostMessage::UninstallPlugin { plugin_id } => handle_uninstall_plugin(plugin_id, notify_hwnd),
         HostMessage::SetPluginPermission { plugin_id, permission, allowed } => {
             handle_set_plugin_permission(plugin_id, permission, allowed, notify_hwnd)

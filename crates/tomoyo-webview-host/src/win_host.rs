@@ -121,7 +121,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let st = unsafe { &mut *ptr };
                 if !st.picking_folder {
                     st.picking_folder = true;
-                    let reply = if wparam.0 == 4 {
+                    let reply = if wparam.0 == 5 {
+                        if let Some(zp) = crate::folder_picker::pick_plugin_package_zip(hwnd) {
+                            crate::win_workers::spawn_install_plugin_worker(String::new(), zp, String::new(), st.notify_hwnd, st.event_tx.clone(), hwnd.0 as usize, WM_APP_WEBVIEW_EVENT);
+                        }
+                        String::new()
+                    } else if wparam.0 == 4 {
                         if let Some((pid, key, is_file)) = st.pending_plugin_path.take() {
                             crate::folder_picker::pick_plugin_path(hwnd, &pid, &key, is_file)
                         } else {
@@ -129,14 +134,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         }
                     } else if wparam.0 == 3 {
                         let (r, changed) = crate::folder_picker::pick_sync_folder(hwnd);
-                        if changed
-                            && let Some(t) = st.notify_hwnd { crate::bridge_os::notify_parent_mode(t, 1); }
+                        if changed && let Some(t) = st.notify_hwnd { crate::bridge_os::notify_parent_mode(t, 1); }
                         r
                     } else {
                         crate::folder_picker::pick_scan_folder(hwnd)
                     };
                     st.picking_folder = false;
-                    if let Some(wv) = &st.webview {
+                    if !reply.is_empty() && let Some(wv) = &st.webview {
                         let rw = HSTRING::from(&reply);
                         let _ = unsafe { wv.PostWebMessageAsJson(PCWSTR(rw.as_ptr())) };
                     }

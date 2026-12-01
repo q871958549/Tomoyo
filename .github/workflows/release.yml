@@ -363,16 +363,22 @@ jobs:
 
             New-Item -ItemType Directory -Force -Path "dist/plugins" | Out-Null
             $pluginSpecs = @(
-              @{ Slug = "ocr"; Dir = "builtin-ocr"; Bins = @("tomoyo-plugin-ocr.exe") },
-              @{ Slug = "notes"; Dir = "official-notes"; Bins = @("tomoyo-plugin-notes.exe") },
-              @{ Slug = "md-editor"; Dir = "official-md-editor"; Bins = @("tomoyo-plugin-md-editor.exe") },
-              @{ Slug = "translate"; Dir = "official-translate"; Bins = @("tomoyo-plugin-translate.exe") },
-              @{ Slug = "capture"; Dir = "official-capture"; Bins = @("tomoyo-plugin-capture.exe", "tomoyo-capture.exe") },
-              @{ Slug = "clipboard"; Dir = "official-clipboard"; Bins = @("tomoyo-plugin-clipboard.exe") },
-              @{ Slug = "winlayout"; Dir = "official-winlayout"; Bins = @("tomoyo-plugin-winlayout.exe") },
-              @{ Slug = "ai"; Dir = "official-ai"; Bins = @("tomoyo-plugin-ai.exe") },
-              @{ Slug = "projects"; Dir = "official-projects"; Bins = @("tomoyo-plugin-projects.exe") },
-              @{ Slug = "ssh"; Dir = "official-ssh"; Bins = @("tomoyo-plugin-ssh.exe") }
+              @{ Slug = "ocr"; Dir = "builtin-ocr"; Bins = @("tomoyo-plugin-ocr.exe"); Files = @() },
+              @{ Slug = "notes"; Dir = "official-notes"; Bins = @("tomoyo-plugin-notes.exe"); Files = @() },
+              @{ Slug = "md-editor"; Dir = "official-md-editor"; Bins = @("tomoyo-plugin-md-editor.exe"); Files = @() },
+              @{ Slug = "translate"; Dir = "official-translate"; Bins = @("tomoyo-plugin-translate.exe"); Files = @() },
+              @{ Slug = "capture"; Dir = "official-capture"; Bins = @("tomoyo-plugin-capture.exe", "tomoyo-capture.exe"); Files = @() },
+              @{ Slug = "clipboard"; Dir = "official-clipboard"; Bins = @("tomoyo-plugin-clipboard.exe"); Files = @() },
+              @{ Slug = "devtools"; Dir = "official-devtools-wasm"; Bins = @(); Files = @("plugin.wasm") },
+              @{ Slug = "regex"; Dir = "official-regex-wasm"; Bins = @(); Files = @("plugin.wasm") },
+              @{ Slug = "winlayout"; Dir = "official-winlayout"; Bins = @("tomoyo-plugin-winlayout.exe"); Files = @() },
+              @{ Slug = "ai"; Dir = "official-ai"; Bins = @("tomoyo-plugin-ai.exe"); Files = @() },
+              @{ Slug = "projects"; Dir = "official-projects"; Bins = @("tomoyo-plugin-projects.exe"); Files = @() },
+              @{ Slug = "ssh"; Dir = "official-ssh"; Bins = @("tomoyo-plugin-ssh.exe"); Files = @() },
+              @{ Slug = "example-hello"; Dir = "example-hello"; Bins = @("tomoyo-plugin-hello.exe"); Files = @() },
+              @{ Slug = "example-python"; Dir = "example-python"; Bins = @(); Files = @("main.py") },
+              @{ Slug = "example-wasm"; Dir = "example-wasm"; Bins = @(); Files = @("plugin.wasm") },
+              @{ Slug = "example-webview-json"; Dir = "example-webview-json"; Bins = @(); Files = @("index.html") }
             )
             $pluginZips = @()
             foreach ($spec in $pluginSpecs) {
@@ -382,7 +388,8 @@ jobs:
               Copy-Item "plugins/$($spec.Dir)/tomoyo-plugin.toml" "$ps/"
               if (Test-Path "plugins/$($spec.Dir)/icon.png") { Copy-Item "plugins/$($spec.Dir)/icon.png" "$ps/" }
               if (Test-Path "plugins/$($spec.Dir)/ui") { Copy-Item "plugins/$($spec.Dir)/ui" "$ps/ui" -Recurse -Force }
-              foreach ($b in $spec.Bins) { Copy-Item "$stage/$b" "$ps/" }
+              foreach ($f in $spec.Files) { if (Test-Path "plugins/$($spec.Dir)/$f") { Copy-Item "plugins/$($spec.Dir)/$f" "$ps/" } }
+              foreach ($b in $spec.Bins) { if (Test-Path "$stage/$b") { Copy-Item "$stage/$b" "$ps/" } }
               $pz = "dist/plugins/tomoyo-plugin-$($spec.Slug)-$tag-windows-x86_64.zip"
               Compress-Archive -Path "$ps/*" -DestinationPath $pz -Force
               $pluginZips += $pz

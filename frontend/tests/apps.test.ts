@@ -258,6 +258,35 @@ describe('Tomoyo Svelte 5 WebView UIs', () => {
     document.querySelector<HTMLButtonElement>('[data-pack="writing-ocr"] button')?.click();
     flushSync();
     expect(wv.posted.some((m) => m.cmd === 'install_plugin' && m.plugin_id === 'dev.tomoyo.markdown-editor')).toBe(true);
+    document.querySelector<HTMLButtonElement>('button.store-import-btn')?.click();
+    flushSync();
+    expect(wv.posted.some((m) => m.cmd === 'pick_plugin_package')).toBe(true);
+    document.querySelector<HTMLButtonElement>('button.store-url-btn')?.click();
+    flushSync();
+    const urlInput = document.querySelector<HTMLInputElement>('.manual-url-in input');
+    if (urlInput) {
+      urlInput.value = 'https://example.invalid/plug.zip';
+      urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    const shaInput = document.querySelector<HTMLInputElement>('.manual-sha-in input');
+    if (shaInput) {
+      shaInput.value = 'a'.repeat(64);
+      shaInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    flushSync();
+    document.querySelector<HTMLButtonElement>('button.store-url-submit')?.click();
+    flushSync();
+    expect(wv.posted.some((m) => m.cmd === 'install_plugin' && m.plugin_id === '' && m.source === 'https://example.invalid/plug.zip')).toBe(true);
+    wv.emit({ event: 'store_action_result', ok: false, action: 'install', plugin_id: 'dev.tomoyo.markdown-editor', message: '未找到插件离线包：测试完整错误提示' });
+    flushSync();
+    expect(document.body.textContent).toContain('未找到插件离线包：测试完整错误提示');
+    wv.emit({
+      event: 'store_action_result', ok: true, action: 'install', plugin_id: 'dev.tomoyo.markdown-editor',
+      plugins: [{ id: 'dev.tomoyo.markdown-editor', name: 'Quiet.md Markdown 编辑器', version: '2.6.0', description: 'MD', runtime: 'STDIO', keywords: ['md'], has_ui: false }],
+      message: '已安装',
+    });
+    flushSync();
+    expect(document.querySelectorAll('.store-err-box').length).toBe(0);
 
     // Search & Web sub-tabs
     document.querySelector<HTMLButtonElement>('button[data-tab="search"]')?.click();

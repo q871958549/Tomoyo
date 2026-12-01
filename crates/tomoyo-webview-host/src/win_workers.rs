@@ -220,6 +220,28 @@ pub fn spawn_hotkey_probe_worker(
         });
 }
 
+pub fn spawn_install_plugin_worker(
+    plugin_id: String,
+    source: String,
+    sha256: String,
+    parent_hwnd: Option<isize>,
+    tx: mpsc::Sender<String>,
+    hwnd_raw: usize,
+    notify_msg: u32,
+) {
+    let _ = std::thread::Builder::new()
+        .name("tomoyo-plugin-install".into())
+        .spawn(move || {
+            let reply = crate::bridge_ops::run_install_plugin_json(
+                plugin_id,
+                source,
+                sha256,
+                parent_hwnd,
+            );
+            push_evt(&tx, hwnd_raw, notify_msg, reply);
+        });
+}
+
 pub fn dispatch_async_workers(
     act: crate::bridge::HostAction,
     plugin_id: &str,
@@ -271,6 +293,9 @@ pub fn dispatch_async_workers(
             let reply = crate::plugin_rpc::execute_plugin_rpc(&pid, &req_id, &method, params);
             push_evt(&tx_c, hwnd_raw, notify_msg, reply);
         });
+    }
+    if let Some((pid, src, sha)) = act.async_install_plugin {
+        spawn_install_plugin_worker(pid, src, sha, parent_hwnd, tx.clone(), hwnd_raw, notify_msg);
     }
     if let Some(srv) = act.async_probe_mcp {
         let tx_c = tx.clone();

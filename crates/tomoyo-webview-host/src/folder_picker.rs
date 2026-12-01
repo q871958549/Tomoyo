@@ -116,6 +116,10 @@ fn show_folder_dialog(owner: HWND, title: windows::core::PCWSTR) -> Option<Strin
     show_path_dialog(owner, title, true)
 }
 
+pub fn pick_plugin_package_zip(owner: HWND) -> Option<String> {
+    show_path_dialog(owner, w!("选择 Tomoyo 插件压缩包 (.zip)"), false)
+}
+
 fn show_path_dialog(owner: HWND, title: windows::core::PCWSTR, folders_only: bool) -> Option<String> {
     unsafe {
         let dialog: IFileOpenDialog =

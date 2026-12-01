@@ -173,13 +173,14 @@
     });
   }
   function inspectStoreDetail(pluginId: string) {
-    storeDetailLoading = true;
-    storeDetail = null;
-    postHost({
-      cmd: 'fetch_plugin_detail',
-      plugin_id: pluginId,
-      sources: cfg.plugin_registries?.length ? cfg.plugin_registries : ['registry/index.json'],
-    });
+    storeDetailLoading = true; storeDetail = null;
+    postHost({ cmd: 'fetch_plugin_detail', plugin_id: pluginId, sources: cfg.plugin_registries?.length ? cfg.plugin_registries : ['registry/index.json'] });
+  }
+  let installingIds = $state<string[]>([]), installErrors = $state<Record<string, string>>({});
+  function runStoreInstall(id: string, source: string, sha256: string) {
+    const k = id || '__manual__'; installErrors = { ...installErrors, [k]: '' };
+    if (!installingIds.includes(k)) installingIds = [...installingIds, k];
+    postHost({ cmd: 'install_plugin', plugin_id: id, source, sha256 });
   }
   function checkPluginHealth() {
     checkingPluginHealth = true;
@@ -282,8 +283,16 @@
         const sm = (data.summary || {}) as { healthy?: number; total?: number; mirrors_ok?: number; mirrors_total?: number };
         setToast(lang === 'en' ? `✓ Plugin health: ${sm.healthy ?? 0}/${sm.total ?? 0} healthy` : `✓ 插件体检完成：${sm.healthy ?? 0}/${sm.total ?? 0} 健康 · 镜像 ${sm.mirrors_ok ?? 0}/${sm.mirrors_total ?? 0} 可达`);
       } else if (ev === 'store_action_result' || ev === 'perm_action_result') {
+        if (ev === 'store_action_result') {
+          const pid = String(data.plugin_id || ''), req = String(data.requested_id || ''), k = req || pid || '__manual__';
+          installingIds = installingIds.filter((x) => x !== pid && x !== req && x !== '__manual__');
+          if (data.ok) {
+            installErrors = { ...installErrors, [pid]: '', [req]: '', __manual__: '' };
+            if (Array.isArray(data.plugins)) plugins = data.plugins as typeof plugins;
+            fetchStore();
+          } else installErrors = { ...installErrors, [k]: String(data.message || '') };
+        }
         setToast(`${data.ok ? '✓ ' : '✗ '}${data.message || ''}`, !data.ok);
-        if (ev === 'store_action_result' && data.ok) fetchStore();
       } else if (ev === 'logs_loaded') {
         const iss = (data.issues || {}) as { warnings?: number; errors?: number; has_crash_report?: boolean };
         logMeta = `${data.source || logSource} · ERROR ${iss.errors || 0} / WARN ${iss.warnings || 0}${iss.has_crash_report ? ' · 存在崩溃快照' : ''} · ${data.logs_dir || init.logs_dir}`;
@@ -405,7 +414,7 @@
           {#if subPlugins === 'installed'}
             <PluginsTab {cfg} {lang} {plugins} officialIcons={init.official_icons || {}} {configPath} pluginsDir={init.plugins_dir} {secretsStatus} expandedId={expandedPlugin} healthReport={pluginHealth} checkingHealth={checkingPluginHealth} onCheckHealth={checkPluginHealth} onToggleExpand={(id) => (expandedPlugin = id)} {onTogglePlugin} {onUpdatePluginConfig} {onResetPluginConfig} />
           {:else}
-            <StoreTab {lang} items={storeItems} installedIds={plugins.map((p) => p.id)} meta={storeMeta} statusText={storeStatus} loading={storeLoading} detail={storeDetail} detailLoading={storeDetailLoading} onQuery={fetchStore} onInspectDetail={inspectStoreDetail} onCloseDetail={() => (storeDetail = null)} />
+            <StoreTab {lang} items={storeItems} installedIds={plugins.map((p) => p.id)} meta={storeMeta} statusText={storeStatus} loading={storeLoading} detail={storeDetail} detailLoading={storeDetailLoading} {installingIds} {installErrors} onQuery={fetchStore} onInspectDetail={inspectStoreDetail} onCloseDetail={() => (storeDetail = null)} onInstall={(p) => runStoreInstall(p.id, p.source, p.sha256)} onInstallManual={(u, s) => runStoreInstall('', u, s)} onPickLocalZip={() => postHost({ cmd: 'pick_plugin_package' })} onDismissError={(k) => (installErrors = { ...installErrors, [k]: '' })} />
           {/if}
         {:else if activeTab === 'system'}
           <div class="subbar">

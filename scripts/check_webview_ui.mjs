@@ -143,6 +143,12 @@ const settingsPosted = await runCompiledHtml(
         }
         win.document.querySelector('button[data-back-plugins]')?.click();
         await new Promise((r) => setTimeout(r, 5));
+        const storeSeg = [...win.document.querySelectorAll('.subbar button')].find((b) => b.textContent?.includes('插件市场'));
+        storeSeg?.click();
+        await new Promise((r) => setTimeout(r, 5));
+        if (!win.document.querySelector('button.store-import-btn')) {
+          throw new Error('settings.html: StoreTab missing .store-import-btn button');
+        }
       }
     }
     if (!posted.some((m) => m.cmd === 'check_hotkey_health')) {

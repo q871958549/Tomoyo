@@ -1,7 +1,6 @@
 //! Decentralized sharded registry loader & recursive integrity verifier (`tomoyo-cli registry check`).
 
 use crate::hash::compute_plugin_sha256;
-pub(crate) use crate::registry_shards::build_registry_shards;
 use crate::verify::validate_plugin_dir;
 use crate::{flag_val, load_registry};
 use sha2::{Digest, Sha256};
@@ -26,7 +25,13 @@ pub(crate) fn resolve_shard_path(index_source: &str, shard_source: &str) -> Stri
     if (index_source.starts_with("https://") || index_source.starts_with("http://"))
         && let Some((prefix, _)) = index_source.rsplit_once('/')
     {
-        return format!("{prefix}/{}", shard_source.trim_start_matches('/'));
+        let rel = shard_source.trim_start_matches('/');
+        let trimmed = rel
+            .split_once('/')
+            .filter(|(first, _)| prefix.trim_end_matches('/').ends_with(&format!("/{first}")))
+            .map(|(_, rest)| rest)
+            .unwrap_or(rel);
+        return format!("{prefix}/{trimmed}");
     }
     if Path::new(shard_source).is_absolute() || Path::new(shard_source).exists() {
         return shard_source.to_string();
@@ -252,12 +257,19 @@ pub(crate) fn cmd_registry_check(args: &[String]) -> i32 {
     }
 }
 
-/// `tomoyo-cli registry build-shards --dir plugins --out registry`
+/// `tomoyo-cli registry build-shards --dir plugins --out registry [--packages-dir dist/plugins --download-base-url https://...]`
 /// Scans plugin subdirectories, verifies manifests, hashes bundles, and emits sharded v2 JSONs.
 pub(crate) fn cmd_registry_build_shards(args: &[String]) -> i32 {
     let src_dir = PathBuf::from(flag_val(args, "--dir").unwrap_or("plugins"));
     let out_dir = PathBuf::from(flag_val(args, "--out").unwrap_or("registry"));
-    match build_registry_shards(&src_dir, &out_dir) {
+    let pkg_dir = flag_val(args, "--packages-dir").map(PathBuf::from);
+    let base_url = flag_val(args, "--download-base-url");
+    match crate::registry_shards::build_registry_shards_with_options(
+        &src_dir,
+        &out_dir,
+        pkg_dir.as_deref(),
+        base_url,
+    ) {
         Ok((shard_count, plugin_count)) => {
             println!(
                 "[OK] Built {shard_count} registry shard(s) covering {plugin_count} plugin(s) -> {}",
