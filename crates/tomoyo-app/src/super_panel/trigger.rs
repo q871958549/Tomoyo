@@ -338,10 +338,10 @@ unsafe extern "system" fn mouse_ll_proc(code: i32, wparam: WPARAM, lparam: LPARA
                         release_swallowed_into_real_down();
                     }
                 }
-                WM_LBUTTONDOWN | WM_XBUTTONDOWN => {
-                    if ARM_BUTTON.load(Ordering::Relaxed) != BTN_NONE {
-                        release_swallowed_into_real_down();
-                    }
+                WM_LBUTTONDOWN | WM_XBUTTONDOWN
+                    if ARM_BUTTON.load(Ordering::Relaxed) != BTN_NONE =>
+                {
+                    release_swallowed_into_real_down();
                 }
                 _ => {}
             }

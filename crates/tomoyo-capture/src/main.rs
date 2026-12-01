@@ -216,7 +216,6 @@ fn run_windows_main() {
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--self-test") {
-        drop(overlay_cursor::OverlayCursors::new());
         let before = current_process_stats();
         let snap = synthetic_dib_snapshot(320, 240).expect("synthetic snapshot failed");
         let mut sctx = snap_detect::SnapContext::new(vec![ScreenRect { x: 10, y: 10, w: 300, h: 220 }], vec![], 320, 240);
@@ -319,7 +318,7 @@ fn run_windows_main() {
     eprintln!("tomoyo-capture requires Windows or Linux");
 }
 
-#[cfg(all(windows, test))]
+#[cfg(test)]
 pub(crate) static PROCESS_GUI_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn main() {

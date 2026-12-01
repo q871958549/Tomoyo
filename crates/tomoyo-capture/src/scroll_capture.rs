@@ -1,8 +1,7 @@
 //! Live Vertical & Horizontal Scrolling Long-Screenshot capture session (`tomoyo-capture.exe`).
 //!
-//! Renders a click-through hollow border outside the capture region plus a floating minimalist
-//! dark capsule HUD (excluded from capture via `WDA_EXCLUDEFROMCAPTURE`) with adaptive smooth-scroll
-//! settling, safe target cycling, and direct Copy / Save PNG / Pin output (0 idle RAM).
+//! Frameless DWM rounded Light/Dark adaptive HUD + interactive preview strip,
+//! anti-cursor-fight pause, `Ctrl+Z` 5-step undo, horizontal `Shift+Wheel` fallback, and 0 idle RAM.
 
 #![cfg(windows)]
 
@@ -11,10 +10,10 @@ use crate::pin_card::resolve_ui_font_face;
 use crate::save_dialog::prompt_save_image_path;
 use crate::screen::ScreenRect;
 use crate::scroll_hud::{
-    build_hud_buttons, capture_region_bgra, frame_wndproc, paint_hud_canvas, pick_scroll_target,
-    send_scroll_step, HudBtn, HudCmd, HUD_H, HUD_W,
+    apply_scroll_dwm, build_hud_buttons, capture_region_bgra, cursor_pos, frame_wndproc,
+    paint_hud_canvas, pick_scroll_target, send_scroll_step, HudBtn, HudCmd, HUD_H, HUD_W,
 };
-use crate::scroll_preview::LivePreviewStrip;
+use crate::scroll_preview::{LivePreviewStrip, WM_APP_PREVIEW_TOGGLE, WM_APP_PREVIEW_WHEEL};
 use crate::stitch::{frame_changed_ratio, ScrollAxis, StitchCanvas, StitchOutcome};
 use std::ffi::c_void;
 use tomoyo_core::dwrite::{create_dwrite_font, DWriteFont};
@@ -26,12 +25,12 @@ use windows::Win32::Graphics::Gdi::{
     HBITMAP, HDC, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_SPACE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_SPACE};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
     GetSystemMetrics, GetWindowLongPtrW, KillTimer, LoadCursorW, PostQuitMessage, RegisterClassW,
     SetLayeredWindowAttributes, SetTimer, SetWindowDisplayAffinity, SetWindowLongPtrW, ShowWindow,
-    TranslateMessage, GWLP_USERDATA, IDC_ARROW, LWA_COLORKEY, MA_NOACTIVATE, MSG,
+    TranslateMessage, CS_DROPSHADOW, GWLP_USERDATA, IDC_ARROW, LWA_COLORKEY, MA_NOACTIVATE, MSG,
     SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE,
     SW_SHOW, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
     WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
@@ -39,8 +38,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const TIMER_CAPTURE: usize = 701;
-const HINT_MANUAL: &str = "滚动目标窗口 或点「自动滚动」";
-const HINT_AUTO: &str = "自动滚动拼接中… (Space 暂停)";
+const HINT_MANUAL: &str = "手动滚动或点自动 (Ctrl+Z 撤销)";
+const HINT_AUTO: &str = "自动滚动中… (Space 暂停)";
 
 pub enum ScrollOutcome {
     Done,
@@ -48,10 +47,7 @@ pub enum ScrollOutcome {
 }
 
 struct ScrollState {
-    region_x: i32,
-    region_y: i32,
-    region_w: i32,
-    region_h: i32,
+    region: ScreenRect,
     hud_rect: ScreenRect,
     save_dir: String,
     canvas: StitchCanvas,
@@ -64,6 +60,8 @@ struct ScrollState {
     no_move_steps: u32,
     no_stitch_steps: u32,
     target_attempt: u8,
+    horiz_shift_mode: bool,
+    last_auto_cursor: Option<(i32, i32)>,
     status_hint: &'static str,
     hovered: Option<HudCmd>,
     btns: Vec<HudBtn>,
@@ -93,6 +91,7 @@ pub fn run_scroll_capture(
     let last_raw = first.clone();
     let last_stitched = first.clone();
     let canvas = StitchCanvas::new(ScrollAxis::Vertical, w as u32, h as u32, first);
+    let is_light = canvas.is_light_content();
 
     unsafe {
         let hinst = GetModuleHandleW(None).map_err(|e| format!("{e}"))?;
@@ -103,6 +102,7 @@ pub fn run_scroll_capture(
         });
         let hud_cls = w!("TomoyoScrollHudClass");
         let _ = RegisterClassW(&WNDCLASSW {
+            style: CS_DROPSHADOW,
             lpfnWndProc: Some(hud_wndproc), hInstance: hinst.into(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: hud_cls,
             ..Default::default()
@@ -115,19 +115,23 @@ pub fn run_scroll_capture(
             screen_x - pad, screen_y - pad, w + pad * 2, h + pad * 2,
             None, None, Some(hinst.into()), None,
         ).map_err(|e| format!("Scroll frame create failed: {e}"))?;
+        SetWindowLongPtrW(frame_hwnd, GWLP_USERDATA, 0);
         let _ = SetLayeredWindowAttributes(frame_hwnd, COLORREF(0x00FF_00FF), 0, LWA_COLORKEY);
         let _ = SetWindowDisplayAffinity(frame_hwnd, WDA_EXCLUDEFROMCAPTURE);
         let _ = ShowWindow(frame_hwnd, SW_SHOWNOACTIVATE);
 
-        let (vx, vy) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
-        let (vw, vh) = (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
-        let hud_x = (screen_x + (w - HUD_W) / 2).clamp(vx + 8, (vx + vw - HUD_W - 8).max(vx + 8));
-        let hud_y = if screen_y + h + 10 + HUD_H <= vy + vh - 8 {
+        let vscreen = ScreenRect {
+            x: GetSystemMetrics(SM_XVIRTUALSCREEN), y: GetSystemMetrics(SM_YVIRTUALSCREEN),
+            w: GetSystemMetrics(SM_CXVIRTUALSCREEN), h: GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        };
+        let region = ScreenRect { x: screen_x, y: screen_y, w, h };
+        let hud_x = (screen_x + (w - HUD_W) / 2).clamp(vscreen.x + 8, (vscreen.right() - HUD_W - 8).max(vscreen.x + 8));
+        let hud_y = if screen_y + h + 10 + HUD_H <= vscreen.bottom() - 8 {
             screen_y + h + 10
-        } else if screen_y - 10 - HUD_H >= vy + 8 {
+        } else if screen_y - 10 - HUD_H >= vscreen.y + 8 {
             screen_y - 10 - HUD_H
         } else {
-            vy + 14
+            vscreen.y + 14
         };
         let hud_rect = ScreenRect { x: hud_x, y: hud_y, w: HUD_W, h: HUD_H };
 
@@ -144,27 +148,29 @@ pub fn run_scroll_capture(
         let dib_bmp = CreateDIBSection(Some(mem_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
             .map_err(|e| format!("HUD DIB failed: {e}"))?;
         let _ = SelectObject(mem_dc, dib_bmp.into());
-        let font = create_dwrite_font(resolve_ui_font_face(), 12.5, 400);
-
-        let mut preview = LivePreviewStrip::create(hinst.into(), screen_x, screen_y, w, h, vx, vy, vw, vh);
-        if let Some(p) = preview.as_mut() {
-            p.redraw(&canvas, font.as_ref());
-        }
-
-        let mut st = Box::new(ScrollState {
-            region_x: screen_x, region_y: screen_y, region_w: w, region_h: h, hud_rect, save_dir,
-            canvas, last_raw, last_stitched, auto_scroll: false, awaiting_settle: false,
-            settle_ticks: 0, wheel_delta: 120, no_move_steps: 0, no_stitch_steps: 0,
-            target_attempt: 0, status_hint: HINT_MANUAL, hovered: None, btns: Vec::new(),
-            frame_hwnd, preview, mem_dc, dib_bmp, dib_bits: bits as *mut u8, font, outcome: None,
-        });
-        st.rebuild_btns();
+        let font = create_dwrite_font(resolve_ui_font_face(), 12.0, 400);
 
         let hud_hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, hud_cls, w!("Tomoyo Long Capture"), WS_POPUP,
             hud_x, hud_y, HUD_W, HUD_H, None, None, Some(hinst.into()), None,
         ).map_err(|e| format!("HUD window create failed: {e}"))?;
         let _ = SetWindowDisplayAffinity(hud_hwnd, WDA_EXCLUDEFROMCAPTURE);
+        apply_scroll_dwm(hud_hwnd, !is_light);
+
+        let mut preview = LivePreviewStrip::create(hinst.into(), hud_hwnd, region, hud_rect, vscreen, is_light);
+        if let Some(p) = preview.as_mut() {
+            p.redraw(&canvas, font.as_ref());
+        }
+
+        let mut st = Box::new(ScrollState {
+            region, hud_rect, save_dir, canvas, last_raw, last_stitched,
+            auto_scroll: false, awaiting_settle: false, settle_ticks: 0, wheel_delta: 120,
+            no_move_steps: 0, no_stitch_steps: 0, target_attempt: 0, horiz_shift_mode: false,
+            last_auto_cursor: None, status_hint: HINT_MANUAL, hovered: None, btns: Vec::new(),
+            frame_hwnd, preview, mem_dc, dib_bmp, dib_bits: bits as *mut u8, font, outcome: None,
+        });
+        st.rebuild_btns();
+
         SetWindowLongPtrW(hud_hwnd, GWLP_USERDATA, &mut *st as *mut ScrollState as isize);
         let _ = ShowWindow(hud_hwnd, SW_SHOWNOACTIVATE);
         let _ = SetTimer(Some(hud_hwnd), TIMER_CAPTURE, 150, None);
@@ -181,28 +187,29 @@ pub fn run_scroll_capture(
 
 impl ScrollState {
     fn rebuild_btns(&mut self) {
-        self.btns = build_hud_buttons(self.canvas.axis, self.auto_scroll);
+        self.btns = build_hud_buttons(self.canvas.axis, self.auto_scroll, self.canvas.can_undo());
     }
 
     fn stop_auto(&mut self, hwnd: HWND, hint: &'static str) {
         self.auto_scroll = false;
         self.awaiting_settle = false;
         self.settle_ticks = 0;
+        self.last_auto_cursor = None;
         self.status_hint = hint;
         self.rebuild_btns();
         unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
     }
 
     fn feed_settled_frame(&mut self, hwnd: HWND, frame: &[u8]) {
-        match self.canvas.push_frame(frame, self.region_w as u32, self.region_h as u32) {
+        match self.canvas.push_frame(frame, self.region.w as u32, self.region.h as u32) {
             StitchOutcome::Appended { delta_px } => {
                 self.last_stitched = frame.to_vec();
                 self.no_move_steps = 0;
                 self.no_stitch_steps = 0;
                 let extent = if self.canvas.axis == ScrollAxis::Vertical {
-                    self.region_h.max(1) as u32
+                    self.region.h.max(1) as u32
                 } else {
-                    self.region_w.max(1) as u32
+                    self.region.w.max(1) as u32
                 };
                 if delta_px < extent / 7 {
                     self.wheel_delta = (self.wheel_delta + 60).min(240);
@@ -212,38 +219,37 @@ impl ScrollState {
                 if self.auto_scroll {
                     self.status_hint = HINT_AUTO;
                 }
-                if let Some(p) = self.preview.as_mut() {
-                    p.redraw(&self.canvas, self.font.as_ref());
-                }
+                self.rebuild_btns();
+                if let Some(p) = self.preview.as_mut() { p.redraw(&self.canvas, self.font.as_ref()); }
                 unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
             }
             StitchOutcome::LimitReached => {
-                self.stop_auto(hwnd, "已达最大高度 · 可直接复制或保存");
+                self.stop_auto(hwnd, "已达最大高度 · 可复制");
             }
             StitchOutcome::Unchanged => {
                 if self.auto_scroll {
                     let moved = frame_changed_ratio(
-                        &self.last_stitched,
-                        frame,
-                        self.region_w as u32,
-                        self.region_h as u32,
+                        &self.last_stitched, frame, self.region.w as u32, self.region.h as u32,
                     ) > 0.0015;
                     if !moved {
                         self.no_move_steps += 1;
-                        self.target_attempt = self.target_attempt.wrapping_add(1);
-                        if self.no_move_steps >= 3 {
-                            let hint = if self.canvas.frames <= 1 {
-                                "目标窗口未响应滚轮 · 请先点击文档或手动滚动"
-                            } else {
-                                "已自动滚到底部 · 可直接复制或保存"
-                            };
-                            self.stop_auto(hwnd, hint);
+                        if self.canvas.axis == ScrollAxis::Horizontal && !self.horiz_shift_mode && self.no_move_steps == 1 {
+                            self.horiz_shift_mode = true;
+                            self.target_attempt = 0;
+                            self.status_hint = "切换 Shift+滚轮横滚…";
+                            unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+                        } else {
+                            self.target_attempt = self.target_attempt.wrapping_add(1);
+                            if self.no_move_steps >= 3 {
+                                let hint = if self.canvas.frames <= 1 { "未响应滚轮 · 先点击窗口" } else { "已滚到底部 · 可复制" };
+                                self.stop_auto(hwnd, hint);
+                            }
                         }
                     } else {
                         self.wheel_delta = 60;
                         self.no_stitch_steps += 1;
                         if self.no_stitch_steps >= 3 {
-                            self.stop_auto(hwnd, "画面跳变过大已暂停 · 请手动微调滚轮续接");
+                            self.stop_auto(hwnd, "跳变已暂停 · 微调续接");
                         }
                     }
                 }
@@ -254,37 +260,40 @@ impl ScrollState {
     fn execute(&mut self, hwnd: HWND, cmd: HudCmd) {
         match cmd {
             HudCmd::ToggleAxis => {
-                let next_axis = if self.canvas.axis == ScrollAxis::Vertical {
-                    ScrollAxis::Horizontal
-                } else {
-                    ScrollAxis::Vertical
-                };
-                self.auto_scroll = false;
-                self.awaiting_settle = false;
-                self.settle_ticks = 0;
-                self.wheel_delta = 120;
-                self.no_move_steps = 0;
-                self.no_stitch_steps = 0;
-                self.target_attempt = 0;
+                let next_axis = if self.canvas.axis == ScrollAxis::Vertical { ScrollAxis::Horizontal } else { ScrollAxis::Vertical };
+                unsafe {
+                    SetWindowLongPtrW(self.frame_hwnd, GWLP_USERDATA, i32::from(next_axis == ScrollAxis::Horizontal) as isize);
+                    let _ = InvalidateRect(Some(self.frame_hwnd), None, false);
+                }
+                (self.auto_scroll, self.awaiting_settle, self.settle_ticks, self.wheel_delta) = (false, false, 0, 120);
+                (self.no_move_steps, self.no_stitch_steps, self.target_attempt, self.horiz_shift_mode) = (0, 0, 0, false);
+                self.last_auto_cursor = None;
                 self.status_hint = HINT_MANUAL;
-                if let Some(first) = capture_region_bgra(self.region_x, self.region_y, self.region_w, self.region_h) {
+                if let Some(first) = capture_region_bgra(self.region.x, self.region.y, self.region.w, self.region.h) {
                     self.last_raw = first.clone();
                     self.last_stitched = first.clone();
-                    self.canvas = StitchCanvas::new(next_axis, self.region_w as u32, self.region_h as u32, first);
+                    self.canvas = StitchCanvas::new(next_axis, self.region.w as u32, self.region.h as u32, first);
                     if let Some(p) = self.preview.as_mut() { p.redraw(&self.canvas, self.font.as_ref()); }
                 }
                 self.rebuild_btns();
             }
             HudCmd::ToggleAuto => {
                 self.auto_scroll = !self.auto_scroll;
-                self.awaiting_settle = false;
-                self.settle_ticks = 0;
-                self.wheel_delta = 120;
-                self.no_move_steps = 0;
-                self.no_stitch_steps = 0;
-                self.target_attempt = 0;
+                (self.awaiting_settle, self.settle_ticks, self.wheel_delta) = (false, 0, 120);
+                (self.no_move_steps, self.no_stitch_steps, self.target_attempt, self.horiz_shift_mode) = (0, 0, 0, false);
+                self.last_auto_cursor = None;
                 self.status_hint = if self.auto_scroll { HINT_AUTO } else { HINT_MANUAL };
                 self.rebuild_btns();
+            }
+            HudCmd::Undo => {
+                if self.canvas.undo_last() {
+                    let prev = self.canvas.prev_frame_slice().to_vec();
+                    self.last_stitched = prev.clone();
+                    self.last_raw = prev;
+                    self.status_hint = "已撤销上一帧";
+                    self.rebuild_btns();
+                    if let Some(p) = self.preview.as_mut() { p.redraw(&self.canvas, self.font.as_ref()); }
+                }
             }
             HudCmd::Save => {
                 unsafe { let _ = KillTimer(Some(hwnd), TIMER_CAPTURE); let _ = ShowWindow(hwnd, SW_HIDE); }
@@ -301,11 +310,9 @@ impl ScrollState {
             HudCmd::Pin => {
                 let _ = copy_bgra_to_clipboard(self.canvas.width, self.canvas.height, &self.canvas.bgra);
                 self.outcome = Some(ScrollOutcome::Pin {
-                    width: self.canvas.width,
-                    height: self.canvas.height,
+                    width: self.canvas.width, height: self.canvas.height,
                     bgra: std::mem::take(&mut self.canvas.bgra),
-                    screen_x: self.region_x,
-                    screen_y: self.region_y,
+                    screen_x: self.region.x, screen_y: self.region.y,
                 });
                 unsafe { let _ = KillTimer(Some(hwnd), TIMER_CAPTURE); let _ = DestroyWindow(hwnd); }
                 return;
@@ -333,15 +340,31 @@ unsafe extern "system" fn hud_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
     match msg {
         WM_ERASEBKGND => LRESULT(1),
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_APP_PREVIEW_TOGGLE => {
+            if let Some(p) = st.preview.as_mut() { p.toggle_collapsed(&st.canvas, st.font.as_ref()); }
+            LRESULT(0)
+        }
+        WM_APP_PREVIEW_WHEEL => {
+            let delta = (wparam.0 as i32) as i16;
+            if let Some(p) = st.preview.as_mut() { p.scroll_review(delta, &st.canvas, st.font.as_ref()); }
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == TIMER_CAPTURE => {
-            if let Some(frame) = capture_region_bgra(st.region_x, st.region_y, st.region_w, st.region_h) {
-                let changed = frame_changed_ratio(&st.last_raw, &frame, st.region_w as u32, st.region_h as u32);
+            if let Some(frame) = capture_region_bgra(st.region.x, st.region.y, st.region.w, st.region.h) {
+                let changed = frame_changed_ratio(&st.last_raw, &frame, st.region.w as u32, st.region.h as u32);
                 if st.auto_scroll {
                     if !st.awaiting_settle {
+                        if let Some((lx, ly)) = st.last_auto_cursor
+                            && let Some((mx, my)) = cursor_pos()
+                            && ((mx - lx).abs() > 24 || (my - ly).abs() > 24 || st.hud_rect.contains(mx, my))
+                        {
+                            st.stop_auto(hwnd, "移动鼠标已暂停");
+                            return LRESULT(0);
+                        }
                         st.last_raw = frame;
-                        let reg = ScreenRect { x: st.region_x, y: st.region_y, w: st.region_w, h: st.region_h };
-                        let (tx, ty) = pick_scroll_target(reg, st.target_attempt, st.hud_rect, st.preview.as_ref().map(|p| p.rect()));
-                        send_scroll_step(tx, ty, st.canvas.axis, st.wheel_delta);
+                        let (tx, ty) = pick_scroll_target(st.region, st.target_attempt, st.hud_rect, st.preview.as_ref().map(|p| p.rect()));
+                        send_scroll_step(tx, ty, st.canvas.axis, st.wheel_delta, st.horiz_shift_mode);
+                        st.last_auto_cursor = cursor_pos().or(Some((tx, ty)));
                         st.awaiting_settle = true;
                         st.settle_ticks = 0;
                     } else if st.settle_ticks == 0 || (changed > 0.0015 && st.settle_ticks < 6) {
@@ -365,31 +388,28 @@ unsafe extern "system" fn hud_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         }
         WM_MOUSEMOVE => {
             let (x, y) = ((lparam.0 & 0xFFFF) as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as i16 as i32);
-            let next = st.btns.iter().find(|b| b.rect.contains(x, y)).map(|b| b.cmd);
-            if next != st.hovered {
-                st.hovered = next;
-                unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
-            }
+            let next = st.btns.iter().find(|b| b.enabled && b.rect.contains(x, y)).map(|b| b.cmd);
+            if next != st.hovered { st.hovered = next; unsafe { let _ = InvalidateRect(Some(hwnd), None, false); } }
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
             let (x, y) = ((lparam.0 & 0xFFFF) as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as i16 as i32);
-            if let Some(b) = st.btns.iter().find(|b| b.rect.contains(x, y)).copied() {
-                st.execute(hwnd, b.cmd);
-            }
+            if let Some(b) = st.btns.iter().find(|b| b.enabled && b.rect.contains(x, y)).copied() { st.execute(hwnd, b.cmd); }
             LRESULT(0)
         }
         WM_KEYDOWN => {
             let vk = wparam.0 as u16;
+            let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) < 0 };
             if vk == VK_ESCAPE.0 { st.execute(hwnd, HudCmd::Cancel); }
             else if vk == VK_RETURN.0 { st.execute(hwnd, HudCmd::Copy); }
             else if vk == VK_SPACE.0 { st.execute(hwnd, HudCmd::ToggleAuto); }
+            else if ctrl && vk == b'Z' as u16 { st.execute(hwnd, HudCmd::Undo); }
             LRESULT(0)
         }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
-            paint_hud_canvas(st.dib_bits, st.font.as_ref(), &st.canvas, st.status_hint, &st.btns, st.hovered);
+            paint_hud_canvas(st.dib_bits, st.font.as_ref(), &st.canvas, st.status_hint, st.auto_scroll, &st.btns, st.hovered);
             unsafe {
                 let _ = BitBlt(hdc, 0, 0, HUD_W, HUD_H, Some(st.mem_dc), 0, 0, SRCCOPY);
                 let _ = EndPaint(hwnd, &ps);

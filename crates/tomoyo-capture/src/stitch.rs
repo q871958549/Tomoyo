@@ -2,13 +2,14 @@
 
 //! Pure-Rust vertical & horizontal scrolling long-screenshot stitching engine.
 //!
-//! Full-overlap row-signature search + exact pixel verification calibrated for sparse white
-//! documents, dense media, wide margins, and fixed chrome (headers/footers/sidebars).
+//! Symmetrical full-overlap row/column signature search, frozen chrome locking,
+//! light/dark luminance sensing, and 5-step frame undo (`Ctrl+Z`).
 
+#[cfg(windows)]
 pub use crate::stitch_match::frame_changed_ratio;
 use crate::stitch_match::{
-    band_has_chrome, build_clean_sidebar_row, detect_active_rect, find_vertical_delta, sad_h,
-    search_best_1d,
+    avg_luma_bgra, band_has_chrome, build_clean_sidebar_row, detect_active_rect,
+    find_horizontal_delta, find_vertical_delta,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +20,16 @@ pub enum StitchOutcome { Appended { delta_px: u32 }, Unchanged, LimitReached }
 
 pub const MAX_STITCH_EXTENT: u32 = 16_384;
 
+struct UndoEntry {
+    prev_width: u32,
+    prev_height: u32,
+    prev_frame: Vec<u8>,
+    prev_tail: Vec<u8>,
+    prev_chrome_locked: bool,
+    prev_act: (u32, u32, u32, u32),
+    prev_fixed: (bool, bool),
+}
+
 pub struct StitchCanvas {
     pub axis: ScrollAxis,
     pub width: u32,
@@ -27,6 +38,7 @@ pub struct StitchCanvas {
     pub frames: usize,
     prev_frame: Vec<u8>,
     first_frame: Vec<u8>,
+    init_luma: u8,
     chrome_locked: bool,
     pub(crate) act_x0: u32,
     pub(crate) act_x1: u32,
@@ -35,17 +47,62 @@ pub struct StitchCanvas {
     has_fixed_left: bool,
     has_fixed_right: bool,
     sidebar_fill_row: Vec<u8>,
+    undo_stack: Vec<UndoEntry>,
 }
 
 impl StitchCanvas {
     pub fn new(axis: ScrollAxis, width: u32, height: u32, first_frame: Vec<u8>) -> Self {
+        let init_luma = avg_luma_bgra(&first_frame, width, height);
         Self {
             axis, width, height,
             prev_frame: first_frame.clone(), first_frame: first_frame.clone(), bgra: first_frame,
-            frames: 1, chrome_locked: false,
+            frames: 1, init_luma, chrome_locked: false,
             act_x0: 0, act_x1: width, act_y0: 0, act_y1: height,
-            has_fixed_left: false, has_fixed_right: false, sidebar_fill_row: Vec::new(),
+            has_fixed_left: false, has_fixed_right: false,
+            sidebar_fill_row: Vec::new(), undo_stack: Vec::new(),
         }
+    }
+
+    pub fn is_light_content(&self) -> bool { self.init_luma >= 140 }
+    pub fn can_undo(&self) -> bool { !self.undo_stack.is_empty() }
+    pub fn prev_frame_slice(&self) -> &[u8] { &self.prev_frame }
+
+    pub fn undo_last(&mut self) -> bool {
+        let Some(u) = self.undo_stack.pop() else { return false; };
+        match self.axis {
+            ScrollAxis::Vertical => {
+                let stride = (u.prev_width as usize) * 4;
+                let keep = (u.prev_height as usize) * stride;
+                self.bgra.truncate(keep);
+                if !u.prev_tail.is_empty() && keep >= u.prev_tail.len() {
+                    let off = keep - u.prev_tail.len();
+                    self.bgra[off..keep].copy_from_slice(&u.prev_tail);
+                }
+            }
+            ScrollAxis::Horizontal => {
+                let (pw, cur_w, h) = (u.prev_width as usize, self.width as usize, u.prev_height as usize);
+                let right_static = if h > 0 { u.prev_tail.len() / (h * 4) } else { 0 };
+                let insert_x = pw.saturating_sub(right_static);
+                let mut restored = vec![255u8; pw * h * 4];
+                for row in 0..h {
+                    let (dr, sr) = (row * pw * 4, row * cur_w * 4);
+                    restored[dr..dr + insert_x * 4].copy_from_slice(&self.bgra[sr..sr + insert_x * 4]);
+                    if right_static > 0 {
+                        let tr = row * right_static * 4;
+                        restored[dr + insert_x * 4..dr + pw * 4].copy_from_slice(&u.prev_tail[tr..tr + right_static * 4]);
+                    }
+                }
+                self.bgra = restored;
+            }
+        }
+        self.width = u.prev_width;
+        self.height = u.prev_height;
+        self.prev_frame = u.prev_frame;
+        self.frames = self.frames.saturating_sub(1).max(1);
+        self.chrome_locked = u.prev_chrome_locked;
+        (self.act_x0, self.act_x1, self.act_y0, self.act_y1) = u.prev_act;
+        (self.has_fixed_left, self.has_fixed_right) = u.prev_fixed;
+        true
     }
 
     pub fn push_frame(&mut self, frame: &[u8], fw: u32, fh: u32) -> StitchOutcome {
@@ -65,28 +122,17 @@ impl StitchCanvas {
         let Some((dx0, dx1, dy0, dy1)) = detect_active_rect(&self.prev_frame, frame, fw, fh, true) else {
             return StitchOutcome::Unchanged;
         };
+        let prev_state = (self.chrome_locked, (self.act_x0, self.act_x1, self.act_y0, self.act_y1), (self.has_fixed_left, self.has_fixed_right));
         if !self.chrome_locked {
+            let body = (dy0, dy1, dx0, dx1);
             self.act_x0 = dx0;
             self.act_x1 = dx1;
-            self.act_y0 = if dy0 > 0 && dy0 < fh / 3 && band_has_chrome(&self.prev_frame, fw, fh, 0, dy0, dx0, dx1, dy0, dy1) {
-                dy0
-            } else {
-                0
-            };
-            self.act_y1 = if dy1 < fh && fh.saturating_sub(dy1) < fh / 3 && band_has_chrome(&self.prev_frame, fw, fh, dy1, fh, dx0, dx1, self.act_y0, dy1) {
-                dy1
-            } else {
-                fh
-            };
-            self.has_fixed_left = dx0 >= 44
-                && band_has_chrome(&self.prev_frame, fw, fh, self.act_y0, self.act_y1, 4, dx0.saturating_sub(4), self.act_y0, self.act_y1);
-            self.has_fixed_right = fw.saturating_sub(dx1) >= 44
-                && band_has_chrome(&self.prev_frame, fw, fh, self.act_y0, self.act_y1, dx1 + 4, fw.saturating_sub(4), self.act_y0, self.act_y1);
+            self.act_y0 = if dy0 > 0 && dy0 < fh / 3 && band_has_chrome(&self.prev_frame, fw, fh, (0, dy0, dx0, dx1), body) { dy0 } else { 0 };
+            self.act_y1 = if dy1 < fh && fh.saturating_sub(dy1) < fh / 3 && band_has_chrome(&self.prev_frame, fw, fh, (dy1, fh, dx0, dx1), body) { dy1 } else { fh };
+            self.has_fixed_left = dx0 >= 44 && band_has_chrome(&self.prev_frame, fw, fh, (self.act_y0, self.act_y1, 4, dx0), body);
+            self.has_fixed_right = fw.saturating_sub(dx1) >= 44 && band_has_chrome(&self.prev_frame, fw, fh, (self.act_y0, self.act_y1, dx1 + 4, fw), body);
             if self.has_fixed_left || self.has_fixed_right {
-                self.sidebar_fill_row = build_clean_sidebar_row(
-                    &self.first_frame, fw, self.act_y0, self.act_y1, self.act_x0, self.act_x1,
-                    self.has_fixed_left, self.has_fixed_right,
-                );
+                self.sidebar_fill_row = build_clean_sidebar_row(&self.first_frame, fw, self.act_y0, self.act_y1, self.act_x0, self.act_x1, self.has_fixed_left, self.has_fixed_right);
             }
         } else {
             self.act_x0 = self.act_x0.min(dx0);
@@ -96,29 +142,24 @@ impl StitchCanvas {
         }
 
         let (ax0, ax1, ay0, ay1) = (self.act_x0, self.act_x1, self.act_y0, self.act_y1);
-        let (act_w, act_h) = (ax1.saturating_sub(ax0), ay1.saturating_sub(ay0));
-        if act_w < 24 || act_h < 48 { return StitchOutcome::Unchanged; }
+        if ax1.saturating_sub(ax0) < 24 || ay1.saturating_sub(ay0) < 48 { return StitchOutcome::Unchanged; }
 
         let Some((delta, best_sad, second_sad, full_zero)) = find_vertical_delta(&self.prev_frame, frame, fw, ax0, ax1, ay0, ay1) else {
             return StitchOutcome::Unchanged;
         };
-        let accept = full_zero >= 0.04
-            && best_sad <= 11.0
-            && best_sad < full_zero * 0.42
-            && (best_sad < 2.2 || best_sad < full_zero * 0.22 || (best_sad < 8.5 && second_sad > best_sad * 1.25 + 0.12));
-        if !accept { return StitchOutcome::Unchanged; }
+        if !accept_delta(best_sad, second_sad, full_zero) { return StitchOutcome::Unchanged; }
         if self.height + delta > MAX_STITCH_EXTENT { return StitchOutcome::LimitReached; }
 
-        self.chrome_locked = true;
         let bot_static = fh.saturating_sub(ay1) as usize;
         let stride = (fw as usize) * 4;
         let (old_h, new_h) = (self.height as usize, self.height as usize + delta as usize);
-        self.bgra.resize(new_h * stride, 255);
+        let prev_tail = if bot_static > 0 { self.bgra[(old_h - bot_static) * stride..old_h * stride].to_vec() } else { Vec::new() };
+        self.save_undo_snapshot(prev_state, prev_tail);
 
-        let cx0 = if self.has_fixed_left { ax0 as usize } else { 0 };
-        let cx1 = if self.has_fixed_right { ax1 as usize } else { fw as usize };
-        let insert_y = old_h.saturating_sub(bot_static);
-        let src_base = (ay1 - delta) as usize;
+        self.chrome_locked = true;
+        self.bgra.resize(new_h * stride, 255);
+        let (cx0, cx1) = (if self.has_fixed_left { ax0 as usize } else { 0 }, if self.has_fixed_right { ax1 as usize } else { fw as usize });
+        let (insert_y, src_base) = (old_h.saturating_sub(bot_static), (ay1 - delta) as usize);
         for row in 0..delta as usize {
             let (dst_off, src_off) = ((insert_y + row) * stride, (src_base + row) * stride);
             if !self.sidebar_fill_row.is_empty() {
@@ -144,54 +185,49 @@ impl StitchCanvas {
         let Some((dx0, dx1, dy0, dy1)) = detect_active_rect(&self.prev_frame, frame, fw, fh, false) else {
             return StitchOutcome::Unchanged;
         };
+        let prev_state = (self.chrome_locked, (self.act_x0, self.act_x1, self.act_y0, self.act_y1), (self.has_fixed_left, self.has_fixed_right));
         if !self.chrome_locked {
-            self.act_x0 = if dx0 > 0 && dx0 < fw / 3 && band_has_chrome(&self.prev_frame, fw, fh, dy0, dy1, 0, dx0, dy0, dy1) { dx0 } else { 0 };
-            self.act_x1 = if dx1 < fw && fw.saturating_sub(dx1) < fw / 3 && band_has_chrome(&self.prev_frame, fw, fh, dy0, dy1, dx1, fw, dy0, dy1) { dx1 } else { fw };
+            let body = (dy0, dy1, dx0, dx1);
+            self.act_x0 = if dx0 > 0 && dx0 < fw / 3 && band_has_chrome(&self.prev_frame, fw, fh, (dy0, dy1, 0, dx0), body) { dx0 } else { 0 };
+            self.act_x1 = if dx1 < fw && fw.saturating_sub(dx1) < fw / 3 && band_has_chrome(&self.prev_frame, fw, fh, (dy0, dy1, dx1, fw), body) { dx1 } else { fw };
             self.act_y0 = dy0;
             self.act_y1 = dy1;
+            self.has_fixed_left = self.act_x0 > 0;
+        } else {
+            self.act_x0 = self.act_x0.min(dx0);
+            self.act_x1 = self.act_x1.max(dx1);
+            self.act_y0 = self.act_y0.min(dy0);
+            self.act_y1 = self.act_y1.max(dy1).min(fh.saturating_sub(26).max(dy1));
         }
         let (ax0, ax1, ay0, ay1) = (self.act_x0, self.act_x1, self.act_y0, self.act_y1);
-        let (act_w, act_h) = (ax1.saturating_sub(ax0), ay1.saturating_sub(ay0));
-        if act_w < 48 || act_h < 24 { return StitchOutcome::Unchanged; }
+        if ax1.saturating_sub(ax0) < 48 || ay1.saturating_sub(ay0) < 24 { return StitchOutcome::Unchanged; }
 
-        let strip_w = (act_w / 3).clamp(24, 96).min(act_w / 2);
-        let tpl_x = ax1.saturating_sub(strip_w + 4).max(ax0 + 4);
-        let zero_sad = sad_h(&self.prev_frame, fw, tpl_x, frame, fw, tpl_x, strip_w, ay0, ay1, 2);
-        let max_cx = tpl_x.saturating_sub(4);
-        if max_cx <= ax0 || zero_sad < 0.04 { return StitchOutcome::Unchanged; }
-
-        let (best_x, best_sad, second_best) = search_best_1d(ax0, max_cx, |x, step| {
-            sad_h(&self.prev_frame, fw, tpl_x, frame, fw, x, strip_w, ay0, ay1, step)
-        });
-        let delta = tpl_x.saturating_sub(best_x);
-        if delta < 4 || delta + 24 > act_w || best_sad > 11.0 || best_sad >= zero_sad * 0.50 {
+        let Some((delta, best_sad, second_sad, full_zero)) = find_horizontal_delta(&self.prev_frame, frame, fw, ax0, ax1, ay0, ay1) else {
             return StitchOutcome::Unchanged;
-        }
-
-        let trim = 2u32.min((act_w - delta) / 8);
-        let ov_w = (act_w - delta).saturating_sub(trim * 2).max(12);
-        let full_sad = sad_h(&self.prev_frame, fw, ax0 + delta + trim, frame, fw, ax0 + trim, ov_w, ay0, ay1, 2);
-        let full_zero = sad_h(&self.prev_frame, fw, ax0 + trim, frame, fw, ax0 + trim, ov_w, ay0, ay1, 2);
-        if !(full_zero >= 0.04 && full_sad < full_zero * 0.42
-            && (full_sad < 2.2 || full_sad < full_zero * 0.22 || (full_sad < 8.5 && second_best > best_sad * 1.25 + 0.12)))
-        {
-            return StitchOutcome::Unchanged;
-        }
+        };
+        if !accept_delta(best_sad, second_sad, full_zero) { return StitchOutcome::Unchanged; }
         if self.width + delta > MAX_STITCH_EXTENT { return StitchOutcome::LimitReached; }
 
-        self.chrome_locked = true;
         let right_static = fw.saturating_sub(ax1) as usize;
         let (old_w, new_w, h) = (self.width as usize, self.width as usize + delta as usize, self.height as usize);
+        let mut prev_tail = Vec::with_capacity(h * right_static * 4);
+        if right_static > 0 {
+            for row in 0..h {
+                let off = (row * old_w + old_w - right_static) * 4;
+                prev_tail.extend_from_slice(&self.bgra[off..off + right_static * 4]);
+            }
+        }
+        self.save_undo_snapshot(prev_state, prev_tail);
+
+        self.chrome_locked = true;
         let (insert_x, src_base) = (old_w.saturating_sub(right_static), (ax1 - delta) as usize);
         let mut next = vec![255u8; new_w * h * 4];
         for row in 0..h {
             let (dr, or, sr) = (row * new_w * 4, row * old_w * 4, row * (fw as usize) * 4);
             next[dr..dr + insert_x * 4].copy_from_slice(&self.bgra[or..or + insert_x * 4]);
-            next[dr + insert_x * 4..dr + (insert_x + delta as usize) * 4]
-                .copy_from_slice(&frame[sr + src_base * 4..sr + (src_base + delta as usize) * 4]);
+            next[dr + insert_x * 4..dr + (insert_x + delta as usize) * 4].copy_from_slice(&frame[sr + src_base * 4..sr + (src_base + delta as usize) * 4]);
             if right_static > 0 {
-                next[dr + (new_w - right_static) * 4..dr + new_w * 4]
-                    .copy_from_slice(&frame[sr + (ax1 as usize) * 4..sr + (fw as usize) * 4]);
+                next[dr + (new_w - right_static) * 4..dr + new_w * 4].copy_from_slice(&frame[sr + (ax1 as usize) * 4..sr + (fw as usize) * 4]);
             }
         }
         self.bgra = next;
@@ -200,6 +236,22 @@ impl StitchCanvas {
         self.frames += 1;
         StitchOutcome::Appended { delta_px: delta }
     }
+
+    fn save_undo_snapshot(&mut self, prev_state: (bool, (u32, u32, u32, u32), (bool, bool)), prev_tail: Vec<u8>) {
+        if self.undo_stack.len() >= 5 { self.undo_stack.remove(0); }
+        self.undo_stack.push(UndoEntry {
+            prev_width: self.width, prev_height: self.height,
+            prev_frame: self.prev_frame.clone(), prev_tail,
+            prev_chrome_locked: prev_state.0, prev_act: prev_state.1, prev_fixed: prev_state.2,
+        });
+    }
+}
+
+fn accept_delta(best_sad: f32, second_sad: f32, full_zero: f32) -> bool {
+    full_zero >= 0.04
+        && best_sad <= 11.0
+        && best_sad < full_zero * 0.42
+        && (best_sad < 2.2 || best_sad < full_zero * 0.22 || (best_sad < 8.5 && second_sad > best_sad * 1.25 + 0.12))
 }
 
 #[cfg(test)]

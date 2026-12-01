@@ -1,32 +1,40 @@
-//! Long-screenshot HUD painting, hollow capture frame WndProc, synthetic wheel & BitBlt capture.
+//! Long-screenshot adaptive Light/Dark HUD painting, DWM rounded window chrome,
+//! direction-hinted hollow frame WndProc, dual-protocol wheel & BitBlt capture.
 
 #![cfg(windows)]
 
 use crate::annotate::AnnotColor;
-use crate::overlay_icons::{draw_capsule, fill_rounded_rect_aa, stroke_rounded_rect_aa};
 use crate::screen::ScreenRect;
 use crate::stitch::{ScrollAxis, StitchCanvas};
 use std::ffi::c_void;
 use tomoyo_core::dwrite::{draw_text, DWriteAlign, DWriteFont};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, CreateSolidBrush, DeleteDC,
     DeleteObject, EndPaint, FillRect, GetDC, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
     BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_MOVE,
-    MOUSEEVENTF_WHEEL, MOUSEINPUT,
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
+    MOUSEEVENTF_HWHEEL, MOUSEEVENTF_MOVE, MOUSEEVENTF_WHEEL, MOUSEINPUT, VK_SHIFT,
 };
-use windows::Win32::UI::WindowsAndMessaging::{DefWindowProcW, GetClientRect, SetCursorPos, WM_PAINT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DefWindowProcW, GetClientRect, GetCursorPos, GetWindowLongPtrW, SetCursorPos, GWLP_USERDATA,
+    WM_PAINT,
+};
 
-pub(crate) const HUD_W: i32 = 436;
-pub(crate) const HUD_H: i32 = 76;
+pub(crate) const HUD_W: i32 = 486;
+pub(crate) const HUD_H: i32 = 74;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HudCmd {
     ToggleAxis,
     ToggleAuto,
+    Undo,
     Save,
     Pin,
     Copy,
@@ -40,20 +48,64 @@ pub(crate) struct HudBtn {
     pub label: &'static str,
     pub accent: bool,
     pub active: bool,
+    pub enabled: bool,
 }
 
-pub(crate) fn build_hud_buttons(axis: ScrollAxis, auto_scroll: bool) -> Vec<HudBtn> {
-    let axis_lbl = if axis == ScrollAxis::Vertical { "纵向模式" } else { "横向模式" };
+pub(crate) fn build_hud_buttons(axis: ScrollAxis, auto_scroll: bool, can_undo: bool) -> Vec<HudBtn> {
+    let axis_lbl = if axis == ScrollAxis::Vertical { "纵向" } else { "横向" };
     let auto_lbl = if auto_scroll { "暂停自动" } else { "自动滚动" };
-    let y = 38;
+    let y = 36;
     vec![
-        HudBtn { cmd: HudCmd::ToggleAxis, rect: ScreenRect { x: 10, y, w: 70, h: 28 }, label: axis_lbl, accent: false, active: true },
-        HudBtn { cmd: HudCmd::ToggleAuto, rect: ScreenRect { x: 86, y, w: 70, h: 28 }, label: auto_lbl, accent: false, active: auto_scroll },
-        HudBtn { cmd: HudCmd::Save, rect: ScreenRect { x: 166, y, w: 54, h: 28 }, label: "保存", accent: false, active: false },
-        HudBtn { cmd: HudCmd::Pin, rect: ScreenRect { x: 226, y, w: 54, h: 28 }, label: "贴图", accent: false, active: false },
-        HudBtn { cmd: HudCmd::Copy, rect: ScreenRect { x: 286, y, w: 96, h: 28 }, label: "复制完成", accent: true, active: false },
-        HudBtn { cmd: HudCmd::Cancel, rect: ScreenRect { x: 388, y, w: 38, h: 28 }, label: "✕", accent: false, active: false },
+        HudBtn { cmd: HudCmd::ToggleAxis, rect: ScreenRect { x: 10, y, w: 56, h: 28 }, label: axis_lbl, accent: false, active: true, enabled: true },
+        HudBtn { cmd: HudCmd::ToggleAuto, rect: ScreenRect { x: 72, y, w: 72, h: 28 }, label: auto_lbl, accent: false, active: auto_scroll, enabled: true },
+        HudBtn { cmd: HudCmd::Undo, rect: ScreenRect { x: 150, y, w: 50, h: 28 }, label: "撤销", accent: false, active: false, enabled: can_undo },
+        HudBtn { cmd: HudCmd::Save, rect: ScreenRect { x: 206, y, w: 50, h: 28 }, label: "保存", accent: false, active: false, enabled: true },
+        HudBtn { cmd: HudCmd::Pin, rect: ScreenRect { x: 262, y, w: 50, h: 28 }, label: "贴图", accent: false, active: false, enabled: true },
+        HudBtn { cmd: HudCmd::Copy, rect: ScreenRect { x: 320, y, w: 114, h: 28 }, label: "复制完成", accent: true, active: false, enabled: true },
+        HudBtn { cmd: HudCmd::Cancel, rect: ScreenRect { x: 440, y, w: 36, h: 28 }, label: "✕", accent: false, active: false, enabled: true },
     ]
+}
+
+pub(crate) fn apply_scroll_dwm(hwnd: HWND, is_dark: bool) {
+    unsafe {
+        let dark: i32 = if is_dark { 1 } else { 0 };
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const c_void, std::mem::size_of::<i32>() as u32);
+        let round = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as *const c_void, std::mem::size_of_val(&round) as u32);
+        let border = if is_dark { COLORREF(0x0046_3832) } else { COLORREF(0x00E9_DED8) };
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border as *const _ as *const c_void, std::mem::size_of::<COLORREF>() as u32);
+    }
+}
+
+pub(crate) struct ThemePalette {
+    pub bg: AnnotColor,
+    pub border: AnnotColor,
+    pub text: (u8, u8, u8),
+    pub muted: (u8, u8, u8),
+    pub accent: AnnotColor,
+}
+
+pub(crate) fn theme_palette(is_light: bool) -> ThemePalette {
+    if is_light {
+        ThemePalette { bg: AnnotColor(250, 251, 253), border: AnnotColor(216, 222, 233), text: (24, 32, 48), muted: (100, 116, 139), accent: AnnotColor(37, 99, 235) }
+    } else {
+        ThemePalette { bg: AnnotColor(25, 28, 36), border: AnnotColor(50, 56, 70), text: (241, 245, 249), muted: (148, 163, 184), accent: AnnotColor(96, 165, 250) }
+    }
+}
+
+pub(crate) fn pill_colors(is_light: bool) -> AnnotColor {
+    if is_light { AnnotColor(241, 245, 249) } else { AnnotColor(40, 46, 62) }
+}
+
+pub(crate) fn surface_colors(dst: &mut [u8], stride: i32, w: i32, h: i32, bg: AnnotColor, border: AnnotColor) {
+    for y in 0..h {
+        let row = (y as usize) * (stride as usize) * 4;
+        for x in 0..w {
+            let o = row + (x as usize) * 4;
+            let c = if x == 0 || y == 0 || x + 1 == w || y + 1 == h { border } else { bg };
+            dst[o] = c.2; dst[o + 1] = c.1; dst[o + 2] = c.0; dst[o + 3] = 255;
+        }
+    }
 }
 
 pub(crate) unsafe extern "system" fn frame_wndproc(
@@ -63,18 +115,27 @@ pub(crate) unsafe extern "system" fn frame_wndproc(
     lparam: LPARAM,
 ) -> LRESULT {
     if msg == WM_PAINT {
+        let horiz = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } == 1;
         let mut ps = PAINTSTRUCT::default();
         let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
         let mut rc = RECT::default();
         unsafe {
             let _ = GetClientRect(hwnd, &mut rc);
             let key_br = CreateSolidBrush(COLORREF(0x00FF_00FF));
-            let border_br = CreateSolidBrush(COLORREF(0x00F6_823B));
-            FillRect(hdc, &rc, border_br);
+            let base_br = CreateSolidBrush(COLORREF(0x00EC_8E3B));
+            let dir_br = CreateSolidBrush(COLORREF(0x00FA_A560));
+            FillRect(hdc, &rc, base_br);
             let inner = RECT { left: rc.left + 2, top: rc.top + 2, right: rc.right - 2, bottom: rc.bottom - 2 };
             FillRect(hdc, &inner, key_br);
+            let bar = if horiz {
+                RECT { left: rc.right - 3, top: rc.top + 8, right: rc.right, bottom: rc.bottom - 8 }
+            } else {
+                RECT { left: rc.left + 8, top: rc.bottom - 3, right: rc.right - 8, bottom: rc.bottom }
+            };
+            FillRect(hdc, &bar, dir_br);
             let _ = DeleteObject(key_br.into());
-            let _ = DeleteObject(border_br.into());
+            let _ = DeleteObject(base_br.into());
+            let _ = DeleteObject(dir_br.into());
             let _ = EndPaint(hwnd, &ps);
         }
         return LRESULT(0);
@@ -87,35 +148,56 @@ pub(crate) fn paint_hud_canvas(
     font: Option<&DWriteFont>,
     canvas: &StitchCanvas,
     status_hint: &str,
+    auto_scroll: bool,
     btns: &[HudBtn],
     hovered: Option<HudCmd>,
 ) {
+    let is_light = canvas.is_light_content();
+    let pal = theme_palette(is_light);
     let dst = unsafe { std::slice::from_raw_parts_mut(dib_bits, (HUD_W * HUD_H * 4) as usize) };
-    for px in dst.as_chunks_mut::<4>().0 { px[0] = 0x20; px[1] = 0x18; px[2] = 0x16; px[3] = 255; }
-    draw_capsule(dst, HUD_W, HUD_H, ScreenRect { x: 0, y: 0, w: HUD_W, h: HUD_H }, 10.0);
+    surface_colors(dst, HUD_W, HUD_W, HUD_H, pal.bg, pal.border);
+
     for b in btns {
-        let hov = hovered == Some(b.cmd);
-        let bg = if b.accent {
-            if hov { AnnotColor(0x1D, 0x4E, 0xD8) } else { AnnotColor(0x25, 0x63, 0xEB) }
-        } else if b.active { AnnotColor(0x23, 0x35, 0x54) }
-        else if hov { AnnotColor(0x2D, 0x32, 0x42) }
-        else { AnnotColor(0x22, 0x25, 0x32) };
-        fill_rounded_rect_aa(dst, HUD_W, HUD_H, b.rect, 6.0, bg, 1.0);
+        let hov = b.enabled && hovered == Some(b.cmd);
+        let fill = if b.accent {
+            if hov { AnnotColor(29, 78, 216) } else { AnnotColor(37, 99, 235) }
+        } else if !b.enabled {
+            if is_light { AnnotColor(244, 246, 250) } else { AnnotColor(31, 35, 45) }
+        } else if b.active {
+            if is_light { AnnotColor(224, 237, 255) } else { AnnotColor(35, 53, 84) }
+        } else if hov {
+            if is_light { AnnotColor(226, 232, 240) } else { AnnotColor(48, 55, 72) }
+        } else if is_light {
+            AnnotColor(238, 242, 247)
+        } else {
+            AnnotColor(36, 40, 52)
+        };
+        crate::overlay_icons::fill_rounded_rect_aa(dst, HUD_W, HUD_H, b.rect, 6.0, fill, 1.0);
         if b.active && !b.accent {
-            stroke_rounded_rect_aa(dst, HUD_W, HUD_H, b.rect, 6.0, 1.0, AnnotColor(0x60, 0xA5, 0xFA), 0.75);
+            crate::overlay_icons::stroke_rounded_rect_aa(dst, HUD_W, HUD_H, b.rect, 6.0, 1.0, pal.accent, if is_light { 0.85 } else { 0.75 });
         }
     }
+
     if let Some(font) = font {
-        let axis_name = if canvas.axis == ScrollAxis::Vertical { "纵向长截图" } else { "横向长截图" };
-        let head = format!("{axis_name} · {} 帧 · {}×{}  |  {status_hint}", canvas.frames, canvas.width, canvas.height);
-        let hrc = RECT { left: 12, top: 8, right: HUD_W - 12, bottom: 30 };
-        draw_text(dst, HUD_W, HUD_H, font, (0xE2, 0xE8, 0xF0), &head, hrc, DWriteAlign::Left);
+        let axis_name = if canvas.axis == ScrollAxis::Vertical { "纵向" } else { "横向" };
+        let metrics = format!("{axis_name} · {} 帧 · {}×{}", canvas.frames, canvas.width, canvas.height);
+        draw_text(dst, HUD_W, HUD_H, font, pal.text, &metrics, RECT { left: 12, top: 8, right: 244, bottom: 28 }, DWriteAlign::Left);
+        let st_col = if auto_scroll { (pal.accent.0, pal.accent.1, pal.accent.2) } else { pal.muted };
+        draw_text(dst, HUD_W, HUD_H, font, st_col, status_hint, RECT { left: 246, top: 8, right: HUD_W - 12, bottom: 28 }, DWriteAlign::Right);
         for b in btns {
-            let col = if b.accent { (0xFF, 0xFF, 0xFF) } else { (0xF1, 0xF5, 0xF9) };
+            let col = if b.accent { (255, 255, 255) }
+            else if !b.enabled { pal.muted }
+            else if b.active && is_light { (29, 78, 216) }
+            else { pal.text };
             let rc = RECT { left: b.rect.x, top: b.rect.y, right: b.rect.right(), bottom: b.rect.bottom() };
             draw_text(dst, HUD_W, HUD_H, font, col, b.label, rc, DWriteAlign::Center);
         }
     }
+}
+
+pub(crate) fn cursor_pos() -> Option<(i32, i32)> {
+    let mut pt = POINT::default();
+    unsafe { GetCursorPos(&mut pt).ok().map(|()| (pt.x, pt.y)) }
 }
 
 pub(crate) fn pick_scroll_target(
@@ -125,45 +207,44 @@ pub(crate) fn pick_scroll_target(
     avoid_b: Option<ScreenRect>,
 ) -> (i32, i32) {
     const ANCHORS: [(i32, i32, i32, i32); 5] = [
-        (1, 2, 1, 2),
-        (2, 3, 1, 2),
-        (1, 3, 1, 2),
-        (1, 2, 7, 20),
-        (1, 2, 13, 20),
+        (1, 2, 1, 2), (2, 3, 1, 2), (1, 3, 1, 2), (1, 2, 7, 20), (1, 2, 13, 20),
     ];
     let start = (attempt as usize) % ANCHORS.len();
     for step in 0..ANCHORS.len() {
         let (nx, dx, ny, dy) = ANCHORS[(start + step) % ANCHORS.len()];
         let x = (region.x + region.w * nx / dx).clamp(region.x + 8, (region.right() - 8).max(region.x + 8));
         let y = (region.y + region.h * ny / dy).clamp(region.y + 8, (region.bottom() - 8).max(region.y + 8));
-        let blocked = avoid_a.contains(x, y) || avoid_b.is_some_and(|b| b.contains(x, y));
-        if !blocked {
+        if !avoid_a.contains(x, y) && !avoid_b.is_some_and(|b| b.contains(x, y)) {
             return (x, y);
         }
     }
     (region.x + region.w / 2, region.y + region.h / 2)
 }
 
-pub(crate) fn send_scroll_step(cx: i32, cy: i32, axis: ScrollAxis, wheel_delta: i32) {
+pub(crate) fn send_scroll_step(cx: i32, cy: i32, axis: ScrollAxis, wheel_delta: i32, horiz_shift_mode: bool) {
     unsafe {
         let _ = SetCursorPos(cx, cy);
-        let mv = [INPUT {
-            r#type: INPUT_MOUSE,
-            Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: MOUSEEVENTF_MOVE, ..Default::default() } },
-        }];
+        let mv = [INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: MOUSEEVENTF_MOVE, ..Default::default() } } }];
         SendInput(&mv, std::mem::size_of::<INPUT>() as i32);
         std::thread::sleep(std::time::Duration::from_millis(18));
 
         let mag = wheel_delta.clamp(60, 240);
-        let (flags, data) = match axis {
-            ScrollAxis::Vertical => (MOUSEEVENTF_WHEEL, (-mag) as u32),
-            ScrollAxis::Horizontal => (MOUSEEVENTF_HWHEEL, mag as u32),
-        };
-        let inp = [INPUT {
-            r#type: INPUT_MOUSE,
-            Anonymous: INPUT_0 { mi: MOUSEINPUT { mouseData: data, dwFlags: flags, ..Default::default() } },
-        }];
-        SendInput(&inp, std::mem::size_of::<INPUT>() as i32);
+        if axis == ScrollAxis::Horizontal && horiz_shift_mode {
+            let down = [INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_SHIFT, ..Default::default() } } }];
+            let wheel = [INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { mouseData: (-mag) as u32, dwFlags: MOUSEEVENTF_WHEEL, ..Default::default() } } }];
+            let up = [INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_SHIFT, dwFlags: KEYEVENTF_KEYUP, ..Default::default() } } }];
+            SendInput(&down, std::mem::size_of::<INPUT>() as i32);
+            SendInput(&wheel, std::mem::size_of::<INPUT>() as i32);
+            std::thread::sleep(std::time::Duration::from_millis(8));
+            SendInput(&up, std::mem::size_of::<INPUT>() as i32);
+        } else {
+            let (flags, data) = match axis {
+                ScrollAxis::Vertical => (MOUSEEVENTF_WHEEL, (-mag) as u32),
+                ScrollAxis::Horizontal => (MOUSEEVENTF_HWHEEL, mag as u32),
+            };
+            let inp = [INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { mouseData: data, dwFlags: flags, ..Default::default() } } }];
+            SendInput(&inp, std::mem::size_of::<INPUT>() as i32);
+        }
     }
 }
 

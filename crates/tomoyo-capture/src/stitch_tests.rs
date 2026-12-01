@@ -51,6 +51,7 @@ fn stitches_sparse_white_settings_window_with_fixed_sidebar_without_duplication(
     let f1 = compose_white_app(&doc, 240, 72, 304, 220);
     let f2 = compose_white_app(&doc, 240, 144, 304, 220);
     let mut cv = StitchCanvas::new(ScrollAxis::Vertical, 304, 220, f0);
+    assert!(cv.is_light_content());
     assert_eq!(cv.push_frame(&f1, 304, 220), StitchOutcome::Appended { delta_px: 72 });
     assert_eq!(cv.push_frame(&f2, 304, 220), StitchOutcome::Appended { delta_px: 72 });
     assert_eq!(cv.push_frame(&f2, 304, 220), StitchOutcome::Unchanged);
@@ -79,7 +80,6 @@ fn stitches_horizontal_scroll_accurately() {
 fn stitches_sparse_white_document_with_wide_margins_and_paragraph_gaps() {
     let (w, total_h, vh) = (320u32, 900u32, 300u32);
     let mut doc = vec![255u8; (w * total_h * 4) as usize];
-    // Wide 80px blank top/bottom margins + paragraph breaks in a 98%-white document
     for idx in 0..24u32 {
         let y = 80 + idx * 28 + if idx >= 10 { 36 } else { 0 };
         if y + 2 >= total_h - 80 { break; }
@@ -119,7 +119,6 @@ fn stitches_large_jump_and_repetitive_lines_accurately() {
         }
     }
     let mut cv = StitchCanvas::new(ScrollAxis::Vertical, w, vh, crop_doc(&doc, w, 0, vh));
-    // 65% viewport scroll jump (156px out of 240px)
     assert_eq!(cv.push_frame(&crop_doc(&doc, w, 156, vh), w, vh), StitchOutcome::Appended { delta_px: 156 });
     assert_eq!(cv.height, 396);
 }
@@ -144,4 +143,62 @@ fn ignores_static_frame_and_handles_cursor_blink_noise() {
         f1_caret[o] = 20; f1_caret[o + 1] = 20; f1_caret[o + 2] = 20;
     }
     assert_eq!(cv.push_frame(&f1_caret, w, vh), StitchOutcome::Appended { delta_px: 84 });
+}
+
+#[test]
+fn stitches_horizontal_table_with_frozen_left_column_and_large_jump() {
+    let doc = sparse_white_settings_doc(640, 200);
+    let (vw, vh, frozen) = (260u32, 200u32, 56u32);
+    let compose = |sx: u32| -> Vec<u8> {
+        let mut out = vec![255u8; (vw * vh * 4) as usize];
+        for y in 0..vh {
+            for x in 0..frozen {
+                let o = ((y * vw + x) * 4) as usize;
+                let bar = (y % 24 < 3) && x > 8 && x < frozen - 10;
+                let c = if bar { 72 } else { 244 };
+                out[o] = c; out[o + 1] = c; out[o + 2] = c;
+            }
+            for x in frozen..vw {
+                let (so, doff) = (((y * 640 + sx + (x - frozen)) * 4) as usize, ((y * vw + x) * 4) as usize);
+                out[doff..doff + 4].copy_from_slice(&doc[so..so + 4]);
+            }
+        }
+        out
+    };
+    let mut ch = StitchCanvas::new(ScrollAxis::Horizontal, vw, vh, compose(0));
+    // 65% jump across scrollable width (~132px out of 204px)
+    assert_eq!(ch.push_frame(&compose(132), vw, vh), StitchOutcome::Appended { delta_px: 132 });
+    assert_eq!(ch.act_x0, frozen);
+    assert_eq!(ch.width, vw + 132);
+}
+
+#[test]
+fn undo_last_restores_vertical_and_horizontal_canvas_cleanly() {
+    let doc = sparse_white_settings_doc(280, 600);
+    let f0 = crop_doc(&doc, 280, 0, 240);
+    let f1 = crop_doc(&doc, 280, 80, 240);
+    let mut cv = StitchCanvas::new(ScrollAxis::Vertical, 280, 240, f0.clone());
+    assert!(!cv.can_undo());
+    assert_eq!(cv.push_frame(&f1, 280, 240), StitchOutcome::Appended { delta_px: 80 });
+    assert!(cv.can_undo());
+    assert!(cv.undo_last());
+    assert!(!cv.can_undo());
+    assert_eq!((cv.width, cv.height, cv.frames), (280, 240, 1));
+    assert_eq!(cv.bgra, f0);
+
+    let hdoc = sparse_white_settings_doc(500, 160);
+    let hcrop = |x0: u32| -> Vec<u8> {
+        let mut out = vec![255u8; 200 * 160 * 4];
+        for r in 0..160u32 {
+            let (so, doff) = (((r * 500 + x0) * 4) as usize, (r * 200 * 4) as usize);
+            out[doff..doff + 200 * 4].copy_from_slice(&hdoc[so..so + 200 * 4]);
+        }
+        out
+    };
+    let hf0 = hcrop(0);
+    let mut ch = StitchCanvas::new(ScrollAxis::Horizontal, 200, 160, hf0.clone());
+    assert_eq!(ch.push_frame(&hcrop(64), 200, 160), StitchOutcome::Appended { delta_px: 64 });
+    assert!(ch.undo_last());
+    assert_eq!((ch.width, ch.height, ch.frames), (200, 160, 1));
+    assert_eq!(ch.bgra, hf0);
 }

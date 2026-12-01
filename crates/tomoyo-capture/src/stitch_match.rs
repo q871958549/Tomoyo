@@ -1,23 +1,21 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
-//! Pixel diff, static-chrome detection, and full-overlap row-signature matching for `stitch.rs`.
+//! Pixel diff, luminance detection, static-chrome detection, and full-overlap 16-bin
+//! row/column signature matching for vertical & horizontal `stitch.rs`.
 
 #[derive(Clone, Copy)]
-struct RowSig {
+struct LineSig {
     bins: [u16; 16],
     edge: u16,
 }
 
-fn build_row_sigs(buf: &[u8], fw: u32, ax0: u32, ax1: u32, ay0: u32, ay1: u32) -> Vec<RowSig> {
+fn build_row_sigs(buf: &[u8], fw: u32, ax0: u32, ax1: u32, ay0: u32, ay1: u32) -> Vec<LineSig> {
     let act_w = ax1.saturating_sub(ax0).max(1);
     let dx_step = (act_w / 128).clamp(1, 3);
     let mut out = Vec::with_capacity((ay1 - ay0) as usize);
     for y in ay0..ay1 {
         let row = (y as usize) * (fw as usize) * 4;
-        let mut sums = [0u32; 16];
-        let mut cnts = [0u32; 16];
-        let mut edge = 0u16;
-        let mut prev_luma: Option<i32> = None;
+        let (mut sums, mut cnts, mut edge, mut prev_luma) = ([0u32; 16], [0u32; 16], 0u16, None::<i32>);
         let mut x = ax0;
         while x < ax1 {
             let o = row + (x as usize) * 4;
@@ -25,37 +23,53 @@ fn build_row_sigs(buf: &[u8], fw: u32, ax0: u32, ax1: u32, ay0: u32, ay1: u32) -
             let b = (((x - ax0) * 16) / act_w).min(15) as usize;
             sums[b] += s as u32;
             cnts[b] += 1;
-            if let Some(pl) = prev_luma && (s - pl).abs() > 36 {
-                edge = edge.saturating_add(1);
-            }
+            if let Some(pl) = prev_luma && (s - pl).abs() > 36 { edge = edge.saturating_add(1); }
             prev_luma = Some(s);
             x += dx_step;
         }
         let mut bins = [0u16; 16];
-        for i in 0..16 {
-            bins[i] = if cnts[i] > 0 { (sums[i] / cnts[i]) as u16 } else { 0 };
-        }
-        out.push(RowSig { bins, edge });
+        for i in 0..16 { if cnts[i] > 0 { bins[i] = (sums[i] / cnts[i]) as u16; } }
+        out.push(LineSig { bins, edge });
     }
     out
 }
 
-pub(crate) fn find_vertical_delta(
-    prev: &[u8], curr: &[u8], fw: u32, ax0: u32, ax1: u32, ay0: u32, ay1: u32,
+fn build_col_sigs(buf: &[u8], fw: u32, ax0: u32, ax1: u32, ay0: u32, ay1: u32) -> Vec<LineSig> {
+    let act_h = ay1.saturating_sub(ay0).max(1);
+    let dy_step = (act_h / 128).clamp(1, 3);
+    let mut out = Vec::with_capacity((ax1 - ax0) as usize);
+    for x in ax0..ax1 {
+        let (mut sums, mut cnts, mut edge, mut prev_luma) = ([0u32; 16], [0u32; 16], 0u16, None::<i32>);
+        let mut y = ay0;
+        while y < ay1 {
+            let o = ((y as usize) * (fw as usize) + (x as usize)) * 4;
+            let s = buf[o] as i32 + buf[o + 1] as i32 + buf[o + 2] as i32;
+            let b = (((y - ay0) * 16) / act_h).min(15) as usize;
+            sums[b] += s as u32;
+            cnts[b] += 1;
+            if let Some(pl) = prev_luma && (s - pl).abs() > 36 { edge = edge.saturating_add(1); }
+            prev_luma = Some(s);
+            y += dy_step;
+        }
+        let mut bins = [0u16; 16];
+        for i in 0..16 { if cnts[i] > 0 { bins[i] = (sums[i] / cnts[i]) as u16; } }
+        out.push(LineSig { bins, edge });
+    }
+    out
+}
+
+fn find_axis_delta(
+    prev_sigs: &[LineSig], curr_sigs: &[LineSig], act_ext: u32, eval_sad: impl Fn(u32, u32) -> f32,
 ) -> Option<(u32, f32, f32, f32)> {
-    let act_h = ay1.saturating_sub(ay0);
-    let max_delta = (act_h * 82 / 100).min(act_h.saturating_sub(32));
-    if max_delta < 4 { return None; }
-
-    let prev_sigs = build_row_sigs(prev, fw, ax0, ax1, ay0, ay1);
-    let curr_sigs = build_row_sigs(curr, fw, ax0, ax1, ay0, ay1);
+    let max_delta = (act_ext * 82 / 100).min(act_ext.saturating_sub(32));
+    if max_delta < 4 || prev_sigs.len() < act_ext as usize || curr_sigs.len() < act_ext as usize {
+        return None;
+    }
     let mut sig_scores: Vec<(u32, f32)> = Vec::with_capacity((max_delta - 3) as usize);
-
     for d in 4..=max_delta {
-        let ov = (act_h - d) as usize;
-        let r_step = if ov > 180 { 2 } else { 1 };
-        let (mut num, mut den) = (0u64, 0u64);
-        let mut r = 0usize;
+        let ov = (act_ext - d) as usize;
+        let step = if ov > 180 { 2 } else { 1 };
+        let (mut num, mut den, mut r) = (0u64, 0u64, 0usize);
         while r < ov {
             let (p, c) = (&prev_sigs[d as usize + r], &curr_sigs[r]);
             let w = if p.edge > 0 || c.edge > 0 { 4u64 } else { 1u64 };
@@ -63,7 +77,7 @@ pub(crate) fn find_vertical_delta(
             for i in 0..16 { bd += p.bins[i].abs_diff(c.bins[i]) as u32; }
             num += w * (bd as u64 + p.edge.abs_diff(c.edge) as u64 * 12);
             den += w;
-            r += r_step;
+            r += step;
         }
         sig_scores.push((d, num as f32 / den.max(1) as f32));
     }
@@ -83,42 +97,67 @@ pub(crate) fn find_vertical_delta(
         let lo = seed.saturating_sub(3).max(4);
         let hi = (seed + 3).min(max_delta);
         for d in lo..=hi {
-            let trim = 2u32.min((act_h - d) / 8);
-            let ov_h = (act_h - d).saturating_sub(trim * 2).max(12);
-            let s = sad_v(prev, fw, ay0 + d + trim, curr, fw, ay0 + trim, ov_h, ax0, ax1, 2);
+            let s = eval_sad(d, 2);
             refined.push((d, s));
             if s < best_sad { best_sad = s; best_d = d; }
         }
     }
     if best_d == 0 { return None; }
 
-    let trim = 2u32.min((act_h - best_d) / 8);
-    let ov_h = (act_h - best_d).saturating_sub(trim * 2).max(12);
-    let full_best = sad_v(prev, fw, ay0 + best_d + trim, curr, fw, ay0 + trim, ov_h, ax0, ax1, 1);
-    let full_zero = sad_v(prev, fw, ay0 + trim, curr, fw, ay0 + trim, ov_h, ax0, ax1, 1);
+    let full_best = eval_sad(best_d, 1);
+    let full_zero = eval_sad(0, 1);
     let mut second_sad = refined.iter().filter(|&&(d, _)| d.abs_diff(best_d) >= 10).map(|&(_, s)| s).fold(f32::MAX, f32::min);
     if !second_sad.is_finite()
         && let Some(&(alt_d, _)) = sig_scores.iter().find(|&&(d, _)| d.abs_diff(best_d) >= 10)
     {
-        let at = 2u32.min((act_h - alt_d) / 8);
-        let aov = (act_h - alt_d).saturating_sub(at * 2).max(12);
-        second_sad = sad_v(prev, fw, ay0 + alt_d + at, curr, fw, ay0 + at, aov, ax0, ax1, 2);
+        second_sad = eval_sad(alt_d, 2);
     }
     Some((best_d, full_best, second_sad, full_zero))
 }
 
-pub(crate) fn search_best_1d(lo: u32, hi: u32, mut eval: impl FnMut(u32, u32) -> f32) -> (u32, f32, f32) {
-    let mut scores = Vec::with_capacity(((hi - lo) / 2 + 2) as usize);
-    let mut p = lo;
-    while p <= hi { scores.push((p, eval(p, 3))); p += 2; }
-    let coarse = scores.iter().min_by(|a, b| a.1.total_cmp(&b.1)).map(|&(x, _)| x).unwrap_or(lo);
-    let (mut best_p, mut best_s) = (coarse, f32::MAX);
-    for fp in coarse.saturating_sub(3).max(lo)..=(coarse + 3).min(hi) {
-        let s = eval(fp, 1);
-        if s < best_s { best_s = s; best_p = fp; }
+pub(crate) fn find_vertical_delta(
+    prev: &[u8], curr: &[u8], fw: u32, ax0: u32, ax1: u32, ay0: u32, ay1: u32,
+) -> Option<(u32, f32, f32, f32)> {
+    let act_h = ay1.saturating_sub(ay0);
+    let prev_sigs = build_row_sigs(prev, fw, ax0, ax1, ay0, ay1);
+    let curr_sigs = build_row_sigs(curr, fw, ax0, ax1, ay0, ay1);
+    find_axis_delta(&prev_sigs, &curr_sigs, act_h, |d, step| {
+        let trim = 2u32.min((act_h.saturating_sub(d)) / 8);
+        let ov_h = act_h.saturating_sub(d).saturating_sub(trim * 2).max(12);
+        sad_v(prev, fw, ay0 + d + trim, curr, fw, ay0 + trim, ov_h, ax0, ax1, step)
+    })
+}
+
+pub(crate) fn find_horizontal_delta(
+    prev: &[u8], curr: &[u8], fw: u32, ax0: u32, ax1: u32, ay0: u32, ay1: u32,
+) -> Option<(u32, f32, f32, f32)> {
+    let act_w = ax1.saturating_sub(ax0);
+    let prev_sigs = build_col_sigs(prev, fw, ax0, ax1, ay0, ay1);
+    let curr_sigs = build_col_sigs(curr, fw, ax0, ax1, ay0, ay1);
+    find_axis_delta(&prev_sigs, &curr_sigs, act_w, |d, step| {
+        let trim = 2u32.min((act_w.saturating_sub(d)) / 8);
+        let ov_w = act_w.saturating_sub(d).saturating_sub(trim * 2).max(12);
+        sad_h(prev, fw, ax0 + d + trim, curr, fw, ax0 + trim, ov_w, ay0, ay1, step)
+    })
+}
+
+pub(crate) fn avg_luma_bgra(bgra: &[u8], w: u32, h: u32) -> u8 {
+    let n_bytes = (w as usize) * (h as usize) * 4;
+    if w == 0 || h == 0 || bgra.len() < n_bytes { return 255; }
+    let (mut sum, mut cnt, mut y) = (0u64, 0u64, 0u32);
+    let step = (w.max(h) / 48).clamp(4, 16);
+    while y < h {
+        let row = (y as usize) * (w as usize) * 4;
+        let mut x = 0u32;
+        while x < w {
+            let o = row + (x as usize) * 4;
+            sum += (bgra[o] as u64 + 2 * bgra[o + 1] as u64 + bgra[o + 2] as u64) >> 2;
+            cnt += 1;
+            x += step;
+        }
+        y += step;
     }
-    let second = scores.iter().filter(|&&(x, _)| x.abs_diff(best_p) >= 14).map(|&(_, s)| s).fold(f32::MAX, f32::min);
-    (best_p, best_s, second)
+    if cnt == 0 { 255 } else { (sum / cnt).min(255) as u8 }
 }
 
 pub fn frame_changed_ratio(a: &[u8], b: &[u8], w: u32, h: u32) -> f32 {
@@ -180,14 +219,13 @@ pub(crate) fn detect_active_rect(a: &[u8], b: &[u8], w: u32, h: u32, vertical: b
     Some((x0, x1, y0, y1))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn band_has_chrome(
-    buf: &[u8], w: u32, h: u32, y0: u32, y1: u32, x0: u32, x1: u32, body_y0: u32, body_y1: u32,
+    buf: &[u8], w: u32, h: u32, band: (u32, u32, u32, u32), body: (u32, u32, u32, u32),
 ) -> bool {
-    let iy0 = y0.min(h);
-    let iy1 = y1.saturating_sub(2).min(h);
-    let ix0 = x0.min(w);
-    let ix1 = x1.saturating_sub(1).min(w);
+    let (y0, y1, x0, x1) = band;
+    let (by0, by1, bx0, bx1) = body;
+    let (iy0, iy1) = (y0.min(h), y1.saturating_sub(2).min(h));
+    let (ix0, ix1) = (x0.min(w), x1.saturating_sub(2).min(w));
     if iy1 <= iy0 + 1 || ix1 <= ix0 + 1 { return false; }
     let (mut gsum, mut cnt) = (0u64, 0u64);
     let mut y = iy0;
@@ -209,13 +247,13 @@ pub(crate) fn band_has_chrome(
     if cnt > 0 && (gsum as f32 / cnt as f32) >= 1.2 {
         return true;
     }
-    if body_y1 > body_y0 + 4 && ix1 > ix0 + 4 {
-        let bx = (((ix0 + ix1) / 2) as usize) * 4;
-        let bo = ((iy0 + iy1) / 2) as usize * (w as usize) * 4 + bx;
+    if by1 > by0 + 4 && bx1 > bx0 + 4 {
+        let bo = (((iy0 + iy1) / 2) as usize * (w as usize) + ((ix0 + ix1) / 2) as usize) * 4;
         let mut diff_cnt = 0u32;
         for step in 1..=3 {
-            let sy = body_y0 + (body_y1 - body_y0) * step / 4;
-            let mo = (sy as usize) * (w as usize) * 4 + bx;
+            let sy = by0 + (by1 - by0) * step / 4;
+            let sx = bx0 + (bx1 - bx0) * step / 4;
+            let mo = ((sy as usize) * (w as usize) + (sx as usize)) * 4;
             let cd = (buf[bo] as i32 - buf[mo] as i32).unsigned_abs()
                 + (buf[bo + 1] as i32 - buf[mo + 1] as i32).unsigned_abs()
                 + (buf[bo + 2] as i32 - buf[mo + 2] as i32).unsigned_abs();
@@ -267,7 +305,7 @@ fn sad_v(a: &[u8], aw: u32, ay: u32, b: &[u8], bw: u32, by: u32, sh: u32, x0: u3
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn sad_h(a: &[u8], aw: u32, ax: u32, b: &[u8], bw: u32, bx: u32, sw: u32, y0: u32, y1: u32, step: u32) -> f32 {
+fn sad_h(a: &[u8], aw: u32, ax: u32, b: &[u8], bw: u32, bx: u32, sw: u32, y0: u32, y1: u32, step: u32) -> f32 {
     let (mut sum, mut n, mut y, st) = (0u64, 0u64, y0, step.max(1));
     while y < y1 {
         let (ar, br) = ((y as usize) * (aw as usize) * 4, (y as usize) * (bw as usize) * 4);
