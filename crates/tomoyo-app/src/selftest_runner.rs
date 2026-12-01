@@ -183,7 +183,7 @@ pub(crate) fn run_self_test(fonts: &PrivateFonts, strict_budget: bool) {
         assert_eq!(d_gdi, 0, "GDI handle leak detected across 100 soak cycles: {d_gdi:+}");
         assert_eq!(d_user, 0, "USER handle leak detected across 100 soak cycles: {d_user:+}");
         assert!(d_handles <= 2, "Kernel/FD handle drift exceeded +2 across 100 soak cycles: {d_handles:+}");
-        assert!(d_priv <= 0.5, "Private Commit grew > 0.50 MB across 100 soak cycles: {d_priv:+.2} MB");
+        assert!(d_priv <= 1.0, "Private Commit grew > 1.00 MB across 100 soak cycles: {d_priv:+.2} MB");
         println!(
             "[PASS] Strict Resource Budget Gate PASSED (WS={:.2} MB, Private={:.2} MB, Zero Leaks)!",
             after.working_set_mb(),

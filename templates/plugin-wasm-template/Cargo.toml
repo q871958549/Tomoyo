@@ -10,7 +10,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # When cloned outside the Tomoyo monorepo, replace `path` with:
-# tomoyo-wasm-sdk = { git = "https://github.com/q871958549/Tomoyo", tag = "v3.2.0" }
+# tomoyo-wasm-sdk = { git = "https://github.com/q871958549/Tomoyo", tag = "v4.0.0" }
 tomoyo-wasm-sdk = { path = "../../crates/tomoyo-wasm-sdk" }
 serde_json = "1.0"
 

@@ -268,7 +268,7 @@ mod tests {
         assert!(txt.width >= 240 && txt.height >= 60);
         assert_eq!(txt.bgra.len(), (txt.width as usize) * (txt.height as usize) * 4);
         assert_eq!(txt.source_text.as_deref(), Some("Tomoyo F3 贴图\n支持中英文与代码"));
-        assert!(txt.bgra.chunks_exact(4).any(|p| p[0] < 0xF0 || p[1] < 0xF0 || p[2] < 0xF0));
+        assert!(txt.bgra.as_chunks::<4>().0.iter().any(|p| p[0] < 0xF0 || p[1] < 0xF0 || p[2] < 0xF0));
 
         let col = render_text_or_color_pin_card("#2563EB", "dark", 1.0).unwrap();
         assert_eq!(col.width, 290);

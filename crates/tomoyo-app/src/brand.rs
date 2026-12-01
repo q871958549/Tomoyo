@@ -84,7 +84,7 @@ pub fn generate_icon_bgra(size: i32) -> Vec<u8> {
         return Vec::new();
     }
     let mut bgra = rasterize_emblem_rgba(size);
-    for px in bgra.chunks_exact_mut(4) {
+    for px in bgra.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
     bgra
@@ -247,7 +247,7 @@ mod tests {
         let bgra = generate_icon_bgra(36);
         assert_eq!(bgra.len(), 36 * 36 * 4);
         let distinct_mid: std::collections::HashSet<u8> = bgra
-            .chunks_exact(4)
+            .as_chunks::<4>().0.iter()
             .map(|p| p[3])
             .filter(|&a| a > 0 && a < 255)
             .collect();

@@ -103,7 +103,7 @@ fn extract_via_image_factory(path: &str, req_px: i32) -> Option<DecodedRgba> {
                 return None;
             }
             if path.starts_with("shell:") {
-                for px in bgra.chunks_exact_mut(4) {
+                for px in bgra.as_chunks_mut::<4>().0 {
                     px[3] = 255;
                 }
             } else {
@@ -186,7 +186,7 @@ unsafe fn hicon_to_rgba(hicon: HICON) -> Option<DecodedRgba> {
             }
             soften_binary_silhouette_edges(&mut bgra, w as usize, h as usize);
         } else {
-            for px in bgra.chunks_exact_mut(4) { px[3] = 255; }
+            for px in bgra.as_chunks_mut::<4>().0 { px[3] = 255; }
         }
     }
     Some((w, h, bgra_to_straight_rgba(&bgra)))
@@ -246,7 +246,7 @@ unsafe fn read_bitmap_bgra(hbmp: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
 fn scan_alpha_and_rgb(bgra: &[u8]) -> (bool, bool) {
     let mut has_alpha = false;
     let mut has_rgb = false;
-    for px in bgra.chunks_exact(4) {
+    for px in bgra.as_chunks::<4>().0 {
         if px[3] != 0 {
             has_alpha = true;
         }
@@ -264,7 +264,7 @@ fn scan_alpha_and_rgb(bgra: &[u8]) -> (bool, bool) {
 fn bgra_to_straight_rgba(bgra: &[u8]) -> Vec<u8> {
     // Detect premultiplied vs straight: in premultiplied ARGB, R/G/B never exceed A.
     let mut is_premul = true;
-    for px in bgra.chunks_exact(4) {
+    for px in bgra.as_chunks::<4>().0 {
         let a = px[3];
         if px[0] > a || px[1] > a || px[2] > a {
             is_premul = false;
@@ -272,7 +272,7 @@ fn bgra_to_straight_rgba(bgra: &[u8]) -> Vec<u8> {
         }
     }
     let mut out = vec![0u8; bgra.len()];
-    for (src, dst) in bgra.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+    for (src, dst) in bgra.as_chunks::<4>().0.iter().zip(out.as_chunks_mut::<4>().0.iter_mut()) {
         let a = src[3];
         if a == 0 {
             continue;

@@ -222,6 +222,10 @@ impl LivePreviewStrip {
         }
     }
 
+    pub fn rect(&self) -> ScreenRect {
+        ScreenRect { x: self.x, y: self.y, w: self.width, h: self.height }
+    }
+
     /// Re-renders the live stitched thumbnail and grows the docked window seamlessly with content.
     pub fn redraw(&mut self, canvas: &StitchCanvas, font: Option<&DWriteFont>) {
         let max_view_h = (self.max_win_h - HEAD_H - PAD).max(40);

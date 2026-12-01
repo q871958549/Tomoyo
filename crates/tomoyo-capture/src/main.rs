@@ -71,6 +71,7 @@ mod scroll_hud;
 #[cfg(windows)]
 mod scroll_preview;
 mod stitch;
+mod stitch_match;
 #[cfg(windows)]
 mod win_record;
 #[cfg(windows)]

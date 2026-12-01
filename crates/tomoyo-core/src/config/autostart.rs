@@ -65,7 +65,7 @@ mod win_impl {
                     .is_ok()
                 {
                     let u16s: Vec<u16> = buf[..len as usize]
-                        .chunks_exact(2)
+                        .as_chunks::<2>().0.iter()
                         .map(|c| u16::from_le_bytes([c[0], c[1]]))
                         .take_while(|&ch| ch != 0)
                         .collect();

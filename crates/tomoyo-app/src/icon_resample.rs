@@ -44,7 +44,7 @@ pub(crate) fn soften_binary_silhouette_edges(bgra: &mut [u8], w: usize, h: usize
     if w < 3 || h < 3 {
         return;
     }
-    let alpha_orig: Vec<u8> = bgra.chunks_exact(4).map(|p| p[3]).collect();
+    let alpha_orig: Vec<u8> = bgra.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
     for y in 1..h - 1 {
         for x in 1..w - 1 {
             let idx = y * w + x;
@@ -152,7 +152,7 @@ mod tests {
         assert_eq!((dw, dh), (32, 32));
         let mid = (16 * 32 + 16) * 4;
         assert_eq!(&dst[mid..mid + 4], &[255, 255, 255, 255]);
-        for px in dst.chunks_exact(4) {
+        for px in dst.as_chunks::<4>().0 {
             if px[3] > 20 {
                 assert!(px[0] >= 240 && px[1] >= 240 && px[2] >= 240, "dark halo detected: {px:?}");
             }

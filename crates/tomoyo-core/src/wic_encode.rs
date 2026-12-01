@@ -43,7 +43,7 @@ pub fn save_bgra_as_jpeg(path: &Path, width: u32, height: u32, bgra: &[u8]) -> R
     for y in 0..(height as usize) {
         let srow = &bgra[y * (width as usize) * 4..(y + 1) * (width as usize) * 4];
         let drow = &mut bgr24[y * stride24..y * stride24 + (width as usize) * 3];
-        for (px, dst) in srow.chunks_exact(4).zip(drow.chunks_exact_mut(3)) {
+        for (px, dst) in srow.as_chunks::<4>().0.iter().zip(drow.as_chunks_mut::<3>().0.iter_mut()) {
             dst[0] = px[0];
             dst[1] = px[1];
             dst[2] = px[2];

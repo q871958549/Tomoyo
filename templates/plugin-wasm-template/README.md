@@ -10,7 +10,7 @@
    ```
 2. **复制本模板为独立仓库**，将 `Cargo.toml` 中的 `tomoyo-wasm-sdk` 改为 Git 依赖：
    ```toml
-   tomoyo-wasm-sdk = { git = "https://github.com/q871958549/Tomoyo", tag = "v3.2.0" }
+   tomoyo-wasm-sdk = { git = "https://github.com/q871958549/Tomoyo", tag = "v4.0.0" }
    ```
 3. **修改插件 ID 与逻辑**：编辑 `tomoyo-plugin.toml` 与 `src/lib.rs`。
 4. **本地测试与编译**：

@@ -222,7 +222,7 @@ fn run_curl_inner(
         .join("\n");
     let c_hdr = CString::new(hdr_str).map_err(|_| "invalid HTTP header")?;
     let mut status = 0u16;
-    let mut err_buf = [0i8; 256];
+    let mut err_buf = [0 as c_char; 256];
     let rc = unsafe {
         tomoyo_curl_perform(
             c_method.as_ptr(),

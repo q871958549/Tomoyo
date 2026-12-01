@@ -9,8 +9,8 @@ fn dwrite_natural_symmetric_renders_subpixel_cleartype_highlights_and_alpha_mask
         &mut buf, w, h, &f, (20, 24, 32), (37, 99, 235), "Tomoyo 高清字体 123", &[(0, 6)],
         RECT { left: 8, top: 4, right: 252, bottom: 44 },
     );
-    let non_white = buf.chunks_exact(4).filter(|p| p[0] < 250 || p[1] < 250 || p[2] < 250).count();
-    let subpixel_edges = buf.chunks_exact(4).filter(|p| p[0] != p[1] || p[1] != p[2]).count();
+    let non_white = buf.as_chunks::<4>().0.iter().filter(|p| p[0] < 250 || p[1] < 250 || p[2] < 250).count();
+    let subpixel_edges = buf.as_chunks::<4>().0.iter().filter(|p| p[0] != p[1] || p[1] != p[2]).count();
     assert!(non_white >= 120, "expected >=120 painted text pixels, got {non_white}");
     assert!(subpixel_edges >= 40, "expected >=40 ClearType RGB subpixel edge pixels, got {subpixel_edges}");
 

@@ -141,13 +141,12 @@ impl Drop for MacGlobalHotkey {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "macos")))]
 mod tests {
     use super::*;
 
     unsafe extern "C" fn noop_cb(_ctx: *mut std::ffi::c_void, _id: u32) {}
 
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn non_macos_bridge_fails_cleanly_without_panicking() {
         assert!(query_active_display_frame().is_none());

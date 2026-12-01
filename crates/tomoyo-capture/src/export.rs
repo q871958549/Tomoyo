@@ -87,7 +87,7 @@ pub fn save_bgra_as_bmp(path: &Path, width: u32, height: u32, bgra: &[u8]) -> Re
     let pad = row_stride - (width as usize) * 3;
     for y in (0..(height as usize)).rev() {
         let row = &bgra[y * (width as usize) * 4..(y + 1) * (width as usize) * 4];
-        for px in row.chunks_exact(4) {
+        for px in row.as_chunks::<4>().0 {
             out.extend_from_slice(&px[..3]);
         }
         out.extend(std::iter::repeat_n(0u8, pad));

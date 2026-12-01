@@ -261,7 +261,7 @@ mod tests {
         assert_eq!(buf.len(), (CURSOR_SIZE * CURSOR_SIZE * 4) as usize);
         let mut bright_px = 0usize;
         let mut dark_px = 0usize;
-        for px in buf.chunks_exact(4) {
+        for px in buf.as_chunks::<4>().0 {
             if px[3] == 255 {
                 if px[0] >= 240 && px[1] >= 240 && px[2] >= 240 {
                     bright_px += 1;
@@ -296,7 +296,7 @@ mod tests {
                 (40, 40),
                 ToolReticle { tool, color: AnnotColor(0xEF, 0x44, 0x44), thickness: 6, step_radius: 13 },
             );
-            let changed = canvas.chunks_exact(4).filter(|p| p[0] != 0x80 || p[1] != 0x80 || p[2] != 0x80).count();
+            let changed = canvas.as_chunks::<4>().0.iter().filter(|p| p[0] != 0x80 || p[1] != 0x80 || p[2] != 0x80).count();
             assert!(changed >= 12, "reticle for {tool:?} did not draw visible contrast pixels on gray");
         }
     }

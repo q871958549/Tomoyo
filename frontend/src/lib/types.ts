@@ -322,13 +322,19 @@ export interface SettingsInitPayload {
   plugins_dir: string;
   logs_dir: string;
   running_apps: string[];
-  secrets_status: { deepl: boolean; openai: boolean; plugins?: Record<string, boolean> };
+  secrets_status: SecretsStatus;
   hotkey_health?: HotkeyHealthReport;
   cached_update?: UpdateStatus | null;
   system_fonts?: string[];
   official_icons?: Record<string, string>;
   initial_route?: string;
   frameless?: boolean;
+}
+
+export interface SecretsStatus {
+  deepl: boolean;
+  openai: boolean;
+  plugins?: Record<string, boolean>;
 }
 
 export interface SelectOption {

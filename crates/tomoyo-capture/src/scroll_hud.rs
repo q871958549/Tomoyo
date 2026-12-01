@@ -15,7 +15,8 @@ use windows::Win32::Graphics::Gdi::{
     BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_WHEEL, MOUSEINPUT,
+    SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_MOVE,
+    MOUSEEVENTF_WHEEL, MOUSEINPUT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DefWindowProcW, GetClientRect, SetCursorPos, WM_PAINT};
 
@@ -85,7 +86,7 @@ pub(crate) fn paint_hud_canvas(
     dib_bits: *mut u8,
     font: Option<&DWriteFont>,
     canvas: &StitchCanvas,
-    auto_scroll: bool,
+    status_hint: &str,
     btns: &[HudBtn],
     hovered: Option<HudCmd>,
 ) {
@@ -106,8 +107,7 @@ pub(crate) fn paint_hud_canvas(
     }
     if let Some(font) = font {
         let axis_name = if canvas.axis == ScrollAxis::Vertical { "纵向长截图" } else { "横向长截图" };
-        let hint = if auto_scroll { "自动滚动拼接中…" } else { "滚动目标窗口 或点「自动滚动」" };
-        let head = format!("{axis_name} · {} 帧 · {}×{}  |  {hint}", canvas.frames, canvas.width, canvas.height);
+        let head = format!("{axis_name} · {} 帧 · {}×{}  |  {status_hint}", canvas.frames, canvas.width, canvas.height);
         let hrc = RECT { left: 12, top: 8, right: HUD_W - 12, bottom: 30 };
         draw_text(dst, HUD_W, HUD_H, font, (0xE2, 0xE8, 0xF0), &head, hrc, DWriteAlign::Left);
         for b in btns {
@@ -118,12 +118,46 @@ pub(crate) fn paint_hud_canvas(
     }
 }
 
-pub(crate) fn send_scroll_step(cx: i32, cy: i32, axis: ScrollAxis) {
+pub(crate) fn pick_scroll_target(
+    region: ScreenRect,
+    attempt: u8,
+    avoid_a: ScreenRect,
+    avoid_b: Option<ScreenRect>,
+) -> (i32, i32) {
+    const ANCHORS: [(i32, i32, i32, i32); 5] = [
+        (1, 2, 1, 2),
+        (2, 3, 1, 2),
+        (1, 3, 1, 2),
+        (1, 2, 7, 20),
+        (1, 2, 13, 20),
+    ];
+    let start = (attempt as usize) % ANCHORS.len();
+    for step in 0..ANCHORS.len() {
+        let (nx, dx, ny, dy) = ANCHORS[(start + step) % ANCHORS.len()];
+        let x = (region.x + region.w * nx / dx).clamp(region.x + 8, (region.right() - 8).max(region.x + 8));
+        let y = (region.y + region.h * ny / dy).clamp(region.y + 8, (region.bottom() - 8).max(region.y + 8));
+        let blocked = avoid_a.contains(x, y) || avoid_b.is_some_and(|b| b.contains(x, y));
+        if !blocked {
+            return (x, y);
+        }
+    }
+    (region.x + region.w / 2, region.y + region.h / 2)
+}
+
+pub(crate) fn send_scroll_step(cx: i32, cy: i32, axis: ScrollAxis, wheel_delta: i32) {
     unsafe {
         let _ = SetCursorPos(cx, cy);
+        let mv = [INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: MOUSEEVENTF_MOVE, ..Default::default() } },
+        }];
+        SendInput(&mv, std::mem::size_of::<INPUT>() as i32);
+        std::thread::sleep(std::time::Duration::from_millis(18));
+
+        let mag = wheel_delta.clamp(60, 240);
         let (flags, data) = match axis {
-            ScrollAxis::Vertical => (MOUSEEVENTF_WHEEL, (-360i32) as u32),
-            ScrollAxis::Horizontal => (MOUSEEVENTF_HWHEEL, 360u32),
+            ScrollAxis::Vertical => (MOUSEEVENTF_WHEEL, (-mag) as u32),
+            ScrollAxis::Horizontal => (MOUSEEVENTF_HWHEEL, mag as u32),
         };
         let inp = [INPUT {
             r#type: INPUT_MOUSE,
