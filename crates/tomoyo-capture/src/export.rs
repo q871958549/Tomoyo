@@ -175,6 +175,9 @@ pub fn locate_plugin_ui(folder_name: &str) -> Option<PathBuf> {
         && let Some(dir) = exe.parent()
     {
         dirs.push(dir.join("plugins"));
+        if let Some(p) = dir.parent() {
+            dirs.push(p.join("share").join("tomoyo").join("plugins"));
+        }
         if let Some(p) = dir.parent().and_then(|d| d.parent()) {
             dirs.push(p.join("plugins"));
         }
@@ -182,6 +185,8 @@ pub fn locate_plugin_ui(folder_name: &str) -> Option<PathBuf> {
     if let Ok(cwd) = std::env::current_dir() {
         dirs.push(cwd.join("plugins"));
     }
+    #[cfg(target_os = "linux")]
+    dirs.push(PathBuf::from("/usr/share/tomoyo/plugins"));
     for root in dirs {
         let ui = root.join(folder_name).join("ui").join("index.html");
         if ui.is_file() {
@@ -189,6 +194,16 @@ pub fn locate_plugin_ui(folder_name: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn save_capture_png(width: u32, height: u32, bgra: &[u8]) -> Result<PathBuf, String> {
+    let img_dir = data_dir().join("clipboard-images");
+    let _ = std::fs::create_dir_all(&img_dir);
+    let ts = chrono::Local::now().format("%Y%m%d_%H%M%S_%3f");
+    let img_path = img_dir.join(format!("capture_{ts}.png"));
+    save_bgra_as_png(&img_path, width, height, bgra)?;
+    Ok(img_path)
 }
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -232,16 +247,22 @@ fn run_offline_ocr_json(width: u32, height: u32, bgra: &[u8]) -> Result<(PathBuf
     #[cfg(windows)]
     use std::os::windows::process::CommandExt;
 
-    let img_dir = data_dir().join("clipboard-images");
-    let _ = std::fs::create_dir_all(&img_dir);
-    let ts = chrono::Local::now().format("%Y%m%d_%H%M%S_%3f");
-    let img_path = img_dir.join(format!("capture_{ts}.png"));
-    save_bgra_as_png(&img_path, width, height, bgra)?;
-
+    let img_path = save_capture_png(width, height, bgra)?;
     let ocr_name = if cfg!(windows) { "tomoyo-plugin-ocr.exe" } else { "tomoyo-plugin-ocr" };
     let ocr_exe = find_sibling_exe(ocr_name).ok_or_else(|| format!("未找到 {ocr_name}"))?;
     let mut cmd = std::process::Command::new(&ocr_exe);
     cmd.args(["--recognize", &img_path.to_string_lossy(), "--json"]);
+    if let Some(s) = TomoyoConfig::load_or_create().plugin_settings.get("dev.tomoyo.ocr") {
+        if let Some(eng) = s.get("engine").and_then(|v| v.as_str()).filter(|v| !v.is_empty()) {
+            cmd.args(["--engine", eng]);
+        }
+        if let Some(lang) = s.get("default_lang").and_then(|v| v.as_str()).filter(|v| !v.is_empty()) {
+            cmd.args(["--lang", lang]);
+        }
+        if s.get("raw_output").and_then(|v| v.as_bool()).unwrap_or(false) {
+            cmd.arg("--raw");
+        }
+    }
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -270,38 +291,25 @@ fn run_offline_ocr_json(width: u32, height: u32, bgra: &[u8]) -> Result<(PathBuf
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-fn locate_ocr_plugin_ui() -> Option<std::path::PathBuf> {
-    let rel = std::path::Path::new("plugins").join("builtin-ocr").join("ui").join("index.html");
-    let mut cands = vec![tomoyo_core::data_dir().join(&rel)];
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        cands.push(dir.join(&rel));
-        if let Some(prefix) = dir.parent() {
-            cands.push(prefix.join("share").join("tomoyo").join(&rel));
-        }
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        cands.push(cwd.join(&rel));
-    }
-    #[cfg(target_os = "linux")]
-    cands.push(std::path::PathBuf::from("/usr/share/tomoyo").join(&rel));
-    cands.into_iter().find(|p| p.is_file())
-}
-
-#[cfg(any(windows, target_os = "linux"))]
-fn spawn_ocr_hybrid_viewer(host_exe: &Path, theme: &str, img_path: &Path) -> Result<(), String> {
-    let ui_entry = locate_ocr_plugin_ui()
+fn spawn_ocr_hybrid_viewer(theme: &str, img_path: &Path, recognize_now: bool) -> Result<(), String> {
+    let ui_entry = locate_plugin_ui("builtin-ocr")
         .ok_or_else(|| "未检测到离线 OCR 插件前端（请在设置中心「插件市场」安装离线 OCR 插件）".to_string())?;
+    let host_name = if cfg!(windows) { "tomoyo-webview-host.exe" } else { "tomoyo-webview-host" };
+    let host_exe = find_sibling_exe(host_name).ok_or_else(|| format!("未找到 {host_name}"))?;
+    let query = if recognize_now {
+        format!("recognize:{}", img_path.display())
+    } else {
+        img_path.to_string_lossy().into_owned()
+    };
     std::process::Command::new(host_exe)
         .args([
             "--plugin-id", "dev.tomoyo.ocr",
             "--entry", &ui_entry.to_string_lossy(),
             "--title", "Tomoyo OCR 审校",
             "--theme", theme,
-            "--query", &img_path.to_string_lossy(),
-            "--width", "980",
-            "--height", "660",
+            "--query", &query,
+            "--width", "1080",
+            "--height", "680",
         ])
         .spawn()
         .map_err(|e| format!("拉起 OCR 审校窗口失败: {e}"))?;
@@ -317,24 +325,23 @@ pub fn handoff_ocr_copy_direct(width: u32, height: u32, bgra: &[u8]) -> Result<(
         return Ok(());
     }
     let cfg = TomoyoConfig::load_or_create();
-    let host_name = if cfg!(windows) { "tomoyo-webview-host.exe" } else { "tomoyo-webview-host" };
-    let host_exe = find_sibling_exe(host_name).ok_or_else(|| format!("未找到 {host_name}"))?;
-    spawn_ocr_hybrid_viewer(&host_exe, &cfg.theme, &img_path)
+    spawn_ocr_hybrid_viewer(&cfg.theme, &img_path, false)
 }
 
 #[cfg(any(windows, target_os = "linux"))]
 pub fn handoff_to_ocr_or_translate(width: u32, height: u32, bgra: &[u8], translate: bool) -> Result<(), String> {
-    let (img_path, parsed) = run_offline_ocr_json(width, height, bgra)?;
-    let recognized = parsed.get("text").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let cfg = TomoyoConfig::load_or_create();
-    let host_name = if cfg!(windows) { "tomoyo-webview-host.exe" } else { "tomoyo-webview-host" };
-    let host_exe = find_sibling_exe(host_name).ok_or_else(|| format!("未找到 {host_name}"))?;
-    if translate {
-        spawn_translate_hybrid_viewer(&recognized)?;
-    } else {
-        spawn_ocr_hybrid_viewer(&host_exe, &cfg.theme, &img_path)?;
+    if !translate {
+        let img_path = save_capture_png(width, height, bgra)?;
+        return spawn_ocr_hybrid_viewer(&cfg.theme, &img_path, true);
     }
-    Ok(())
+    let (img_path, parsed) = run_offline_ocr_json(width, height, bgra)?;
+    let recognized = parsed.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if recognized.is_empty() {
+        spawn_ocr_hybrid_viewer(&cfg.theme, &img_path, false)
+    } else {
+        spawn_translate_hybrid_viewer(recognized)
+    }
 }
 
 #[cfg(test)]

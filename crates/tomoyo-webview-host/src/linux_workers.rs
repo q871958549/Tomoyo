@@ -310,6 +310,9 @@ pub fn dispatch_async_workers(act: HostAction, ch: &Arc<HostChannel>) {
     if let Some(rel) = act.async_install_update {
         spawn_install_update_worker(rel, Arc::clone(ch));
     }
+    if let Some(id) = act.async_install_font {
+        crate::font_worker::spawn_linux_font_worker(id, Arc::clone(ch));
+    }
     if let Some(req) = act.async_fetch_store {
         let c = Arc::clone(ch);
         let _ = std::thread::Builder::new().name("tomoyo-wv-store".into()).spawn(move || {

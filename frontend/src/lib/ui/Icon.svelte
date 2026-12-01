@@ -9,7 +9,6 @@
   }
 
   let { name, size = 16, strokeWidth = 2, class: className = '' }: Props = $props();
-  let nodes = $derived(ICON_NODES[name]);
 </script>
 
 <svg
@@ -25,7 +24,5 @@
   aria-hidden="true"
   class="lucide {className}"
 >
-  {#each nodes as [tag, attrs]}
-    <svelte:element this={tag} {...attrs} />
-  {/each}
+  {@html ICON_NODES[name] ?? ''}
 </svg>

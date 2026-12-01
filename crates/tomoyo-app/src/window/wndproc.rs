@@ -40,7 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HTCAPTION, MINMAXINFO, WM_ACTIVATE, WM_ACTIVATEAPP, WM_CAPTURECHANGED, WM_CLIPBOARDUPDATE,
     WM_COMMAND,
     WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ENDSESSION, WM_ENTERSIZEMOVE, WM_ERASEBKGND,
-    WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_EXITSIZEMOVE, WM_FONTCHANGE, WM_GETMINMAXINFO, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCRBUTTONUP, WM_PAINT, WM_RBUTTONUP,
     WM_SETCURSOR, WM_SIZE, WM_TIMER,
 };
@@ -108,6 +108,15 @@ pub(super) unsafe extern "system" fn main_wndproc(
         WM_COMMAND => dispatch_wm_command(hwnd, app, wparam),
         WM_APP_CONFIG_SAVED => {
             match wparam.0 {
+                8 => {
+                    tomoyo_core::invalidate_installed_fonts_cache();
+                    tomoyo_core::dwrite::refresh_system_font_collection();
+                    app.renderer.invalidate_fonts();
+                    app.reload_config_from_settings();
+                    app.refresh_edit_font();
+                    app.invalidate();
+                    app.show_toast(app.lang.pick("字体已热安装并同步主窗口", "Font installed & synced"));
+                }
                 7 => app.on_inline_host_detached(),
                 6 => app.on_settings_window_ready(),
                 5 => {
@@ -157,6 +166,14 @@ pub(super) unsafe extern "system" fn main_wndproc(
                 }
                 _ => {}
             }
+            LRESULT(0)
+        }
+        WM_FONTCHANGE => {
+            tomoyo_core::invalidate_installed_fonts_cache();
+            tomoyo_core::dwrite::refresh_system_font_collection();
+            app.renderer.invalidate_fonts();
+            app.refresh_edit_font();
+            app.invalidate();
             LRESULT(0)
         }
         WM_CLIPBOARDUPDATE => {

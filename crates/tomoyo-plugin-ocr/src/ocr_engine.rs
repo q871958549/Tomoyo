@@ -156,11 +156,11 @@ pub fn recognize_image_with_engine(
     if !raw_mode && engine_pref != EnginePref::Winrt {
         if ppocr_ok {
             match crate::ppocr_rec::recognize_bgra_with_ppocr(&orig_bgra, src_w, src_h) {
-                Ok(raw_lines) if !raw_lines.is_empty() => {
-                    let lines: Vec<String> = raw_lines.iter().map(|l| clean_cjk_spaces(l)).collect();
+                Ok(lines) if !lines.is_empty() => {
+                    let text = lines.join("\r\n");
                     return Ok(OcrOutput {
-                        text: lines.join("\r\n"),
-                        raw_text: raw_lines.join("\r\n"),
+                        raw_text: text.clone(),
+                        text,
                         lines,
                         lang_tag: "PP-OCRv4".into(),
                         src_dims: (src_w, src_h),

@@ -4,7 +4,7 @@ use crate::ocr_engine::{recognize_image_with_engine, tomoyo_data_dir, EnginePref
 use base64::Engine;
 use serde_json::{json, Value};
 use std::path::Path;
-use tomoyo_sdk::{ExecuteRequest, ExecuteResponse, OpenWebViewRequest};
+use tomoyo_sdk::{ExecuteRequest, ExecuteResponse, OpenWebViewRequest, PluginCallRequest};
 
 #[cfg(windows)]
 pub fn engine_status_json() -> Value {
@@ -49,13 +49,35 @@ pub fn run_install_models_json() -> Result<Value, String> {
     Err("Linux 端使用系统 Tesseract，无需下载 PP-OCRv4 Windows 模型包".into())
 }
 
-pub fn execute_re_recognize(params: &Value) -> Result<Value, String> {
-    let img = params.get("image_path").and_then(Value::as_str).map(str::trim).unwrap_or("");
+pub fn execute_re_recognize(req: &PluginCallRequest) -> Result<Value, String> {
+    let img = req.params.get("image_path").and_then(Value::as_str).map(str::trim).unwrap_or("");
     if img.is_empty() || !Path::new(img).is_file() {
         return Err(format!("原图路径无效：{img}"));
     }
-    let eng = EnginePref::from_setting(params.get("engine").and_then(Value::as_str));
-    let out = recognize_image_with_engine(Path::new(img), LangPref::Auto, false, eng)?;
+    let pref = match req
+        .params
+        .get("lang")
+        .or_else(|| req.plugin_settings.get("default_lang"))
+        .and_then(Value::as_str)
+    {
+        Some("zh") => LangPref::Zh,
+        Some("en") => LangPref::En,
+        _ => LangPref::Auto,
+    };
+    let raw_mode = req
+        .params
+        .get("raw")
+        .or_else(|| req.plugin_settings.get("raw_output"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let eng_str = req
+        .params
+        .get("engine")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| req.plugin_settings.get("engine").and_then(Value::as_str));
+    let eng = EnginePref::from_setting(eng_str);
+    let out = recognize_image_with_engine(Path::new(img), pref, raw_mode, eng)?;
     persist_last_ocr_snapshot(Path::new(img), &out);
     Ok(load_last_ocr_payload(img))
 }

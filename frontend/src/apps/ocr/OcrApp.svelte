@@ -13,6 +13,7 @@
     RefreshCw,
     Scissors,
     Settings,
+    Sparkles,
     WrapText,
     X,
   } from '@lucide/svelte';
@@ -39,8 +40,31 @@
 
   async function hydrateFromPlugin(fallbackImg = '') {
     if (!window.tomoyo?.callPlugin) return;
+    const raw = String(fallbackImg || '').trim();
+    if (raw.startsWith('recognize:')) {
+      const imgPath = raw.slice('recognize:'.length).trim();
+      engineBusy = true;
+      toast = '正在离线高速识图…';
+      try {
+        const res = await window.tomoyo.callPlugin<OcrBoot>('re_recognize', { image_path: imgPath });
+        if (res && typeof res === 'object') {
+          boot = { ...boot, ...res };
+          showingRaw = false;
+          imgLoaded = false;
+          text = res.text || '';
+          toast = text
+            ? `✓ ${res.lang_tag || 'OCR'} 识别完成（${res.elapsed_ms || 0} ms）`
+            : '未在截图中识别到可读文本';
+        }
+      } catch (err) {
+        toast = `离线识图失败：${String(err)}`;
+      } finally {
+        engineBusy = false;
+      }
+      return;
+    }
     try {
-      const data = await window.tomoyo.callPlugin<OcrBoot>('get_last_ocr', { image_path: fallbackImg });
+      const data = await window.tomoyo.callPlugin<OcrBoot>('get_last_ocr', { image_path: raw });
       if (data && typeof data === 'object') {
         boot = { ...boot, ...data };
         showingRaw = false;
@@ -137,6 +161,14 @@
     toast = `已发送 ${target.length} 字到 Tomoyo 多源翻译`;
   }
 
+  function polishWithAi() {
+    const sel = taEl ? text.substring(taEl.selectionStart, taEl.selectionEnd).trim() : '';
+    const target = (sel || text.trim()).slice(0, 5500);
+    if (!target) { toast = '当前没有可发送给 AI 的文本'; return; }
+    postHost({ cmd: 'open_plugin_ui', plugin_id: 'dev.tomoyo.ai', query: `polish:\n${target}` });
+    toast = `已发送 ${target.length} 字到 Tomoyo 本地 AI 精校`;
+  }
+
   function togglePin() {
     pinnedTop = !pinnedTop;
     postHost({ cmd: 'toggle_pin_topmost' });
@@ -175,6 +207,7 @@
       <Button variant="primary" size="sm" onclick={copyAll}><Copy size={13} />复制全文</Button>
       <Button variant="secondary" size="sm" onclick={copySelection}><Scissors size={13} />复制选中</Button>
       <Button variant="secondary" size="sm" onclick={translateText}><Languages size={13} />一键翻译</Button>
+      <Button variant="secondary" size="sm" onclick={polishWithAi}><Sparkles size={13} />AI 精校</Button>
       <Button variant="ghost" size="sm" onclick={mergeSingleLine}><WrapText size={13} />合并单行</Button>
       <Button variant="ghost" size="sm" onclick={stripBlankLines}><ListX size={13} />去空行</Button>
       <Button variant="ghost" size="sm" active={showingRaw} onclick={toggleRaw}><FileCode2 size={13} />{showingRaw ? '清洗文本' : '原始输出'}</Button>
@@ -212,7 +245,7 @@
           />
         {/if}
         {#if !imgLoaded}
-          <span class="t-desc">原图未加载</span>
+          <span class="t-desc">{engineBusy ? '正在离线高速识图…' : '原图未加载'}</span>
         {/if}
       </div>
     </section>

@@ -112,9 +112,9 @@ pub const BUILTIN_FONT_PRESETS: &[FontPreset] = &[
         id: "geek",
         name_zh: "极客等宽",
         name_en: "Crisp Geek",
-        desc_zh: "更纱黑体 / Maple Mono NF CN · 中英同重编程屏显（需安装）",
-        desc_en: "Sarasa UI SC / Maple Mono NF CN · CJK+Latin coding screen font (requires install)",
-        family: "Sarasa UI SC, Sarasa Gothic SC, Maple Mono NF CN, Sarasa Term SC",
+        desc_zh: "更纱黑体 / Maple Mono / 霞鹜等宽 · 中英同重编程屏显",
+        desc_en: "Sarasa / Maple Mono / LXGW WenKai Mono · CJK+Latin coding screen font",
+        family: "Sarasa UI SC, Sarasa Gothic SC, Maple Mono NF CN, LXGW WenKai Mono Screen, Sarasa Term SC",
         legacy_family: "IBM Plex Sans, Sarasa UI SC, Maple Mono NF CN, Cascadia Code, Consolas",
         title_weight: 500,
         subtitle_weight: 400,
@@ -263,6 +263,7 @@ pub fn sanitize_typography(t: &mut TypographyConfig) {
                         (p.id, cleaned.as_str()),
                         ("modern", "Geist, HarmonyOS Sans SC")
                             | ("geek", "IBM Plex Sans, Sarasa UI SC")
+                            | ("geek", "Sarasa UI SC, Sarasa Gothic SC, Maple Mono NF CN, Sarasa Term SC")
                             | ("tech", "Plus Jakarta Sans, MiSans")
                             | ("wenkai", "LXGW WenKai Screen")
                     ))

@@ -162,6 +162,10 @@ impl FluentRenderer {
         tomoyo_core::dwrite::trim_dwrite_scratch();
     }
 
+    pub fn invalidate_fonts(&mut self) {
+        self.fonts = None;
+    }
+
     pub fn is_hibernated(&self) -> bool {
         self.surface.is_none() && self.fonts.is_none()
     }

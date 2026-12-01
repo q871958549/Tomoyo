@@ -16,6 +16,7 @@ mod bridge_os;
 mod db;
 #[cfg(windows)]
 mod folder_picker;
+mod font_worker;
 #[cfg(windows)]
 mod hotkey_capture;
 #[cfg(windows)]

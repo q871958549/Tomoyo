@@ -35,6 +35,7 @@ pub enum HostMessage {
     TogglePinTopmost,
     CheckUpdates { repo: String },
     InstallUpdate { release: Box<tomoyo_core::ReleaseInfo> },
+    InstallFontPreset { preset_id: String },
     FetchStore { sources: Vec<String>, #[serde(default)] query: String, #[serde(default)] category: String, #[serde(default)] runtime: String, #[serde(default)] sort: String, #[serde(default)] page: usize, #[serde(default)] page_size: usize, #[serde(default)] force_refresh: bool },
     FetchPluginDetail { plugin_id: String, #[serde(default)] sources: Vec<String> },
     CheckPluginHealth { #[serde(default)] sources: Vec<String> },
@@ -85,6 +86,7 @@ pub struct HostAction {
     pub reply_json: Option<String>,
     pub async_check_updates: Option<String>,
     pub async_install_update: Option<tomoyo_core::ReleaseInfo>,
+    pub async_install_font: Option<String>,
     pub async_fetch_store: Option<crate::store_index::StoreQuery>,
     pub async_fetch_plugin_detail: Option<(String, Vec<String>)>,
     pub async_check_plugin_health: Option<Vec<String>>,
@@ -203,6 +205,10 @@ pub fn handle_host_message(raw: &str, db: &mut PluginDb, notify_hwnd: Option<isi
         }
         HostMessage::InstallUpdate { release } => HostAction {
             async_install_update: Some(*release),
+            ..Default::default()
+        },
+        HostMessage::InstallFontPreset { preset_id } => HostAction {
+            async_install_font: Some(preset_id),
             ..Default::default()
         },
         HostMessage::FetchStore { sources, query, category, runtime, sort, page, page_size, force_refresh } => HostAction {

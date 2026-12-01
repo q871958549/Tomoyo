@@ -28,8 +28,8 @@ pub fn prepare_det_input(bgra: &[u8], src_w: u32, src_h: u32, bg: (u8, u8, u8)) 
     let pad_src = 16u32;
     let (pw, ph, padded) = pad_bgra(bgra, src_w, src_h, pad_src, bg);
     let max_side = pw.max(ph).max(1) as f32;
-    let scale = if max_side > 1280.0 {
-        1280.0 / max_side
+    let scale = if max_side > 960.0 {
+        960.0 / max_side
     } else if max_side < 256.0 {
         (320.0 / max_side).min(2.0)
     } else {
@@ -53,30 +53,44 @@ pub fn prepare_det_input(bgra: &[u8], src_w: u32, src_h: u32, bg: (u8, u8, u8)) 
 
     let (upw, uph) = (pw as usize, ph as usize);
     let (udw, urw, urh) = (det_w as usize, rw as usize, rh as usize);
-    let sx = pw as f32 / rw as f32;
-    let sy = ph as f32 / rh as f32;
-    for y in 0..urh {
-        let fy = ((y as f32 + 0.5) * sy - 0.5).clamp(0.0, (uph - 1) as f32);
-        let y0 = fy.floor() as usize;
-        let y1 = (y0 + 1).min(uph - 1);
-        let wy = fy - y0 as f32;
-        for x in 0..urw {
-            let fx = ((x as f32 + 0.5) * sx - 0.5).clamp(0.0, (upw - 1) as f32);
-            let x0 = fx.floor() as usize;
-            let x1 = (x0 + 1).min(upw - 1);
-            let wx = fx - x0 as f32;
-            let i00 = (y0 * upw + x0) * 4;
-            let i10 = (y0 * upw + x1) * 4;
-            let i01 = (y1 * upw + x0) * 4;
-            let i11 = (y1 * upw + x1) * 4;
-            let out_i = y * udw + x;
-            for ch in 0..3 {
-                let t0 = padded[i00 + ch] as f32 * (1.0 - wx) + padded[i10 + ch] as f32 * wx;
-                let t1 = padded[i01 + ch] as f32 * (1.0 - wx) + padded[i11 + ch] as f32 * wx;
-                let v = (t0 * (1.0 - wy) + t1 * wy) / 255.0;
-                let mean = [0.485, 0.456, 0.406][ch];
-                let std = [0.229, 0.224, 0.225][ch];
-                tensor[ch * plane + out_i] = (v - mean) / std;
+    let mean = [0.485f32, 0.456, 0.406];
+    let std = [0.229f32, 0.224, 0.225];
+    if urw == upw && urh == uph {
+        let luts: [[f32; 256]; 3] = std::array::from_fn(|ch| {
+            std::array::from_fn(|v| (v as f32 / 255.0 - mean[ch]) / std[ch])
+        });
+        for y in 0..urh {
+            let src_row = y * upw * 4;
+            let dst_row = y * udw;
+            for x in 0..urw {
+                let s = src_row + x * 4;
+                let d = dst_row + x;
+                for ch in 0..3 {
+                    tensor[ch * plane + d] = luts[ch][padded[s + ch] as usize];
+                }
+            }
+        }
+    } else {
+        let sx = pw as f32 / rw as f32;
+        let sy = ph as f32 / rh as f32;
+        for y in 0..urh {
+            let fy = ((y as f32 + 0.5) * sy - 0.5).clamp(0.0, (uph - 1) as f32);
+            let y0 = fy.floor() as usize;
+            let y1 = (y0 + 1).min(uph - 1);
+            let wy = fy - y0 as f32;
+            for x in 0..urw {
+                let fx = ((x as f32 + 0.5) * sx - 0.5).clamp(0.0, (upw - 1) as f32);
+                let x0 = fx.floor() as usize;
+                let x1 = (x0 + 1).min(upw - 1);
+                let wx = fx - x0 as f32;
+                let (i00, i10, i01, i11) = ((y0 * upw + x0) * 4, (y0 * upw + x1) * 4, (y1 * upw + x0) * 4, (y1 * upw + x1) * 4);
+                let out_i = y * udw + x;
+                for ch in 0..3 {
+                    let t0 = padded[i00 + ch] as f32 * (1.0 - wx) + padded[i10 + ch] as f32 * wx;
+                    let t1 = padded[i01 + ch] as f32 * (1.0 - wx) + padded[i11 + ch] as f32 * wx;
+                    let v = (t0 * (1.0 - wy) + t1 * wy) / 255.0;
+                    tensor[ch * plane + out_i] = (v - mean[ch]) / std[ch];
+                }
             }
         }
     }
@@ -157,36 +171,8 @@ pub fn extract_det_boxes(prob: &[f32], layout: DetLayout) -> Vec<TextBox> {
             }
         }
     }
-    group_into_reading_lines(&boxes).into_iter().flatten().collect()
-}
-
-/// Clusters detected `TextBox`es into top-to-bottom visual lines (left-to-right within each line).
-pub fn group_into_reading_lines(boxes: &[TextBox]) -> Vec<Vec<TextBox>> {
-    if boxes.is_empty() {
-        return Vec::new();
-    }
-    let mut sorted = boxes.to_vec();
-    sorted.sort_by_key(|b| (b.y0, b.x0));
-    let mut lines: Vec<Vec<TextBox>> = Vec::new();
-    for b in sorted {
-        let bh = (b.y1 - b.y0).max(1);
-        let placed = lines.iter_mut().find(|line| {
-            let ref_box = line[0];
-            let rh = (ref_box.y1 - ref_box.y0).max(1);
-            let ov = b.y1.min(ref_box.y1).saturating_sub(b.y0.max(ref_box.y0));
-            ov * 2 >= bh.min(rh)
-        });
-        if let Some(line) = placed {
-            line.push(b);
-        } else {
-            lines.push(vec![b]);
-        }
-    }
-    for line in &mut lines {
-        line.sort_by_key(|b| b.x0);
-    }
-    lines.sort_by_key(|line| line.iter().map(|b| b.y0).min().unwrap_or(0));
-    lines
+    boxes.sort_by_key(|b| (b.y0, b.x0));
+    boxes
 }
 
 #[cfg(test)]
@@ -204,10 +190,10 @@ mod tests {
         for y in 40..46 { for x in 20..44 { prob[y * 64 + x] = 0.88; } }
         let layout = DetLayout { det_w: dw, det_h: dh, pad_src: 16, scale_x: 1.0, scale_y: 1.0, src_w: 48, src_h: 48 };
         let boxes = extract_det_boxes(&prob, layout);
-        let lines = group_into_reading_lines(&boxes);
+        let lines = crate::ppocr_layout::order_reading_lines(&boxes);
         assert_eq!(lines.len(), 3);
-        assert_eq!(lines[0].len(), 2);
-        assert!(lines[0][0].x0 < lines[0][1].x0);
-        assert!(lines[2][0].y0 > lines[0][0].y0);
+        assert_eq!(lines[0].boxes.len(), 2);
+        assert!(lines[0].boxes[0].x0 < lines[0].boxes[1].x0);
+        assert!(lines[2].boxes[0].y0 > lines[0].boxes[0].y0);
     }
 }

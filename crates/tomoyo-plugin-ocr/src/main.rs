@@ -13,6 +13,8 @@ mod ort_ffi;
 #[cfg(windows)]
 mod ppocr_det;
 #[cfg(windows)]
+mod ppocr_layout;
+#[cfg(windows)]
 mod ppocr_models;
 #[cfg(windows)]
 mod ppocr_rec;
@@ -114,7 +116,7 @@ impl TomoyoPlugin for OcrPlugin {
             }
             "get_engine_status" => Ok(ocr_rpc::engine_status_json()),
             "install_ppocr_models" => ocr_rpc::run_install_models_json(),
-            "re_recognize" => ocr_rpc::execute_re_recognize(&req.params),
+            "re_recognize" => ocr_rpc::execute_re_recognize(req),
             other => Err(format!("unsupported OCR RPC method `{other}`")),
         }
     }

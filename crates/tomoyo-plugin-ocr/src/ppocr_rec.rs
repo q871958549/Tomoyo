@@ -1,8 +1,10 @@
-//! Pure-Rust PP-OCRv4 SVTR recognition preprocessing, CTC greedy decoding, and line assembly.
+//! Pure-Rust PP-OCRv4 SVTR recognition preprocessing, width-bucketed batching, CTC decoding, and layout assembly.
 
+use crate::ocr_postprocess::clean_cjk_spaces;
 use crate::ocr_preprocess::{estimate_bg_rgb, pad_bgra};
 use crate::ort_ffi::OrtSessionHandle;
-use crate::ppocr_det::{extract_det_boxes, group_into_reading_lines, prepare_det_input, TextBox};
+use crate::ppocr_det::{extract_det_boxes, prepare_det_input, TextBox};
+use crate::ppocr_layout::{join_line_spans, median_box_height, order_reading_lines};
 use crate::ppocr_models::model_paths;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -21,11 +23,11 @@ static PPOCR_RUNTIME: OnceLock<Result<PpocrRuntime, String>> = OnceLock::new();
 pub fn load_ppocr_dict(path: &Path) -> Result<Vec<String>, String> {
     let raw = std::fs::read_to_string(path).map_err(|e| format!("读取字典失败: {e}"))?;
     let mut list = Vec::with_capacity(6700);
-    list.push(String::new()); // Index 0 = CTC blank
+    list.push(String::new());
     for line in raw.lines() {
         list.push(line.trim_end_matches(&['\r', '\n'][..]).to_string());
     }
-    list.push(" ".to_string()); // RapidOCR trailing space token
+    list.push(" ".to_string());
     Ok(list)
 }
 
@@ -37,13 +39,10 @@ fn runtime() -> Result<&'static PpocrRuntime, String> {
         let dict = load_ppocr_dict(&paths.dict_txt)?;
         Ok(PpocrRuntime { det, rec, dict, dll_path: paths.ort_dll })
     });
-    match res {
-        Ok(r) => Ok(r),
-        Err(e) => Err(e.clone()),
-    }
+    res.as_ref().map_err(Clone::clone)
 }
 
-/// Crops `bx` from `bgra` and bilinearly scales to `[1, 3, 48, rec_w]` BGR normalized `[-1, 1]`.
+/// Crops `bx` from `bgra` and bilinearly scales to `[3, 48, rec_w]` BGR normalized `[-1, 1]`.
 pub fn prepare_rec_crop(bgra: &[u8], src_w: u32, src_h: u32, bx: TextBox) -> (Vec<f32>, u32) {
     let crop_w = bx.x1.saturating_sub(bx.x0).max(1);
     let crop_h = bx.y1.saturating_sub(bx.y0).max(1);
@@ -77,7 +76,7 @@ pub fn prepare_rec_crop(bgra: &[u8], src_w: u32, src_h: u32, bx: TextBox) -> (Ve
     (tensor, rec_w)
 }
 
-/// Decodes `[1, T, C]` (or `[T, C]`) CTC logits via greedy argmax with collapse + blank removal.
+/// Decodes `[T, C]` CTC logits via greedy argmax with repeat collapse + blank removal.
 pub fn ctc_greedy_decode(logits: &[f32], steps: usize, classes: usize, dict: &[String]) -> (String, f32) {
     if steps == 0 || classes == 0 || logits.len() < steps * classes {
         return (String::new(), 0.0);
@@ -109,18 +108,52 @@ pub fn ctc_greedy_decode(logits: &[f32], steps: usize, classes: usize, dict: &[S
     (out.trim().to_string(), mean_conf)
 }
 
-fn run_rec_box(rt: &PpocrRuntime, bgra: &[u8], w: u32, h: u32, bx: TextBox) -> Result<(String, f32), String> {
-    let (tensor, rec_w) = prepare_rec_crop(bgra, w, h, bx);
-    let (dims, out) = rt.rec.run_f32(&rt.dll_path, &tensor, &[1, 3, REC_H as i64, rec_w as i64])?;
+struct CropTask {
+    line_idx: usize,
+    box_idx: usize,
+    rec_w: u32,
+    tensor: Vec<f32>,
+}
+
+fn run_rec_batch(rt: &PpocrRuntime, batch: &[CropTask]) -> Result<Vec<(String, f32)>, String> {
+    let b = batch.len();
+    let batch_w = batch.iter().map(|c| c.rec_w).max().unwrap_or(48).max(48);
+    let dst_plane = (REC_H as usize) * (batch_w as usize);
+    let mut buf = vec![0.0f32; b * 3 * dst_plane];
+    for (bi, crop) in batch.iter().enumerate() {
+        let src_w = crop.rec_w as usize;
+        let src_plane = (REC_H as usize) * src_w;
+        for ch in 0..3 {
+            let s_ch = &crop.tensor[ch * src_plane..(ch + 1) * src_plane];
+            let d_ch = &mut buf[(bi * 3 + ch) * dst_plane..(bi * 3 + ch + 1) * dst_plane];
+            for y in 0..(REC_H as usize) {
+                let s_row = &s_ch[y * src_w..(y + 1) * src_w];
+                let d_row = &mut d_ch[y * (batch_w as usize)..y * (batch_w as usize) + src_w];
+                d_row.copy_from_slice(s_row);
+            }
+        }
+    }
+    let (dims, out) = rt.rec.run_f32(&rt.dll_path, &buf, &[b as i64, 3, REC_H as i64, batch_w as i64])?;
     let (steps, classes) = match dims.as_slice() {
         [_, t, c] => (*t as usize, *c as usize),
         [t, c] => (*t as usize, *c as usize),
         _ => return Err(format!("意外的识别张量维度: {:?}", dims)),
     };
-    Ok(ctc_greedy_decode(&out, steps, classes, &rt.dict))
+    let stride = steps * classes;
+    Ok(batch.iter().enumerate().map(|(bi, crop)| {
+        let valid_steps = (((crop.rec_w as usize) * steps) / (batch_w as usize) + 2).min(steps);
+        let slice = out.get(bi * stride..(bi + 1) * stride).unwrap_or(&[]);
+        ctc_greedy_decode(slice, valid_steps, classes, &rt.dict)
+    }).collect())
 }
 
-/// Runs PP-OCRv4 Mobile text detection + recognition over a raw 1x BGRA image buffer.
+fn run_rec_box(rt: &PpocrRuntime, bgra: &[u8], w: u32, h: u32, bx: TextBox) -> Result<(String, f32), String> {
+    let (tensor, rec_w) = prepare_rec_crop(bgra, w, h, bx);
+    let mut res = run_rec_batch(rt, &[CropTask { line_idx: 0, box_idx: 0, rec_w, tensor }])?;
+    Ok(res.pop().unwrap_or_default())
+}
+
+/// Runs PP-OCRv4 Mobile detection + width-bucketed batch recognition over raw BGRA pixels.
 pub fn recognize_bgra_with_ppocr(bgra: &[u8], src_w: u32, src_h: u32) -> Result<Vec<String>, String> {
     if src_w < 2 || src_h < 2 {
         return Ok(Vec::new());
@@ -130,38 +163,68 @@ pub fn recognize_bgra_with_ppocr(bgra: &[u8], src_w: u32, src_h: u32) -> Result<
     let (det_in, layout) = prepare_det_input(bgra, src_w, src_h, bg);
     let (_det_dims, det_out) = rt.det.run_f32(&rt.dll_path, &det_in, &[1, 3, layout.det_h as i64, layout.det_w as i64])?;
     let boxes = extract_det_boxes(&det_out, layout);
-    let line_groups = group_into_reading_lines(&boxes);
+    let median_h = median_box_height(&boxes);
+    let layout_lines = order_reading_lines(&boxes);
 
-    let mut lines = Vec::with_capacity(line_groups.len());
-    let mut total_conf = 0.0f32;
-    let mut box_cnt = 0usize;
-    for group in &line_groups {
-        let mut parts = Vec::with_capacity(group.len());
-        for &bx in group {
-            let (txt, conf) = run_rec_box(rt, bgra, src_w, src_h, bx)?;
+    let mut crops = Vec::with_capacity(boxes.len());
+    for (li, line) in layout_lines.iter().enumerate() {
+        for (bi, &bx) in line.boxes.iter().enumerate() {
+            let (tensor, rec_w) = prepare_rec_crop(bgra, src_w, src_h, bx);
+            crops.push(CropTask { line_idx: li, box_idx: bi, rec_w, tensor });
+        }
+    }
+    crops.sort_by_key(|c| c.rec_w);
+
+    let mut decoded: Vec<Vec<(TextBox, String)>> = layout_lines
+        .iter()
+        .map(|l| vec![(l.boxes[0], String::new()); l.boxes.len()])
+        .collect();
+    for (li, line) in layout_lines.iter().enumerate() {
+        for (bi, &bx) in line.boxes.iter().enumerate() {
+            decoded[li][bi].0 = bx;
+        }
+    }
+
+    let (mut total_conf, mut box_cnt) = (0.0f32, 0usize);
+    let mut start = 0usize;
+    while start < crops.len() {
+        let min_w = crops[start].rec_w;
+        let mut end = start + 1;
+        while end < crops.len() && end - start < 6 && crops[end].rec_w <= (min_w * 3) / 2 {
+            end += 1;
+        }
+        let batch_out = run_rec_batch(rt, &crops[start..end])?;
+        for (crop, (txt, conf)) in crops[start..end].iter().zip(batch_out) {
             if !txt.is_empty() {
-                parts.push(txt);
+                decoded[crop.line_idx][crop.box_idx].1 = clean_cjk_spaces(&txt);
                 total_conf += conf;
                 box_cnt += 1;
             }
         }
-        if !parts.is_empty() {
-            lines.push(parts.join(" "));
+        start = end;
+    }
+
+    let mut lines = Vec::with_capacity(layout_lines.len());
+    for (li, spans) in decoded.iter().enumerate() {
+        let joined = join_line_spans(spans, median_h);
+        if !joined.is_empty() {
+            if layout_lines[li].column_break_before && !lines.is_empty() {
+                lines.push(String::new());
+            }
+            lines.push(joined);
         }
     }
 
-    // Direct single-line crop rescue: tiny UI strip captures sometimes truncate side letters or miss det.
     let narrow_single = boxes.len() == 1 && (boxes[0].x1 - boxes[0].x0) < src_w * 65 / 100;
     if src_h <= 80 && src_w <= 640 && (lines.is_empty() || narrow_single) {
         let (pw, ph, padded) = pad_bgra(bgra, src_w, src_h, 6, bg);
         let full_bx = TextBox { x0: 0, y0: 0, x1: pw, y1: ph };
-        if let Ok((ftxt, fconf)) = run_rec_box(rt, &padded, pw, ph, full_bx)
-            && !ftxt.is_empty()
-        {
+        if let Ok((ftxt, fconf)) = run_rec_box(rt, &padded, pw, ph, full_bx) && !ftxt.is_empty() {
+            let clean = clean_cjk_spaces(&ftxt);
             let cur_avg = if box_cnt > 0 { total_conf / box_cnt as f32 } else { 0.0 };
             let cur_chars: usize = lines.iter().map(|s| s.chars().count()).sum();
-            if lines.is_empty() || ftxt.chars().count() > cur_chars || (ftxt.chars().count() == cur_chars && fconf > cur_avg) {
-                lines = vec![ftxt];
+            if lines.is_empty() || clean.chars().count() > cur_chars || (clean.chars().count() == cur_chars && fconf > cur_avg) {
+                lines = vec![clean];
             }
         }
     }
@@ -180,7 +243,6 @@ mod tests {
         let _ = std::fs::remove_file(&tmp);
         assert_eq!(dict.as_slice(), ["", "电", "子", "烟", " "]);
 
-        // Steps: [电, 电, blank, 子, 烟, blank, space]
         let seq = [1usize, 1, 0, 2, 3, 0, 4];
         let c = dict.len();
         let mut logits = vec![0.05f32; seq.len() * c];

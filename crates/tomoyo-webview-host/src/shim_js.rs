@@ -189,12 +189,13 @@ pub fn build_init_script(
       const m = String(method || '').trim();
       if (!m) {{ reject(new Error('method is required')); return; }}
       const req_id = 'rpc_' + (_rpcSeq++);
+      const ms = m === 'install_ppocr_models' ? 120000 : 45000;
       const timer = setTimeout(() => {{
         if (_rpcPending.has(req_id)) {{
           _rpcPending.delete(req_id);
           reject(new Error('Plugin RPC timeout: ' + m));
         }}
-      }}, 15000);
+      }}, ms);
       _rpcPending.set(req_id, {{ resolve, reject, timer }});
       post({{ cmd: 'plugin_rpc', req_id, method: m, params: params === undefined ? null : params }});
     }}),

@@ -218,9 +218,16 @@
   function applyInitialQuery(q) {
     const s = String(q || '').trim();
     if (!s) return;
-    if (s === 'mcp') switchTab('mcp');
-    else if (s === 'kb' || s === 'find') switchTab('kb');
-    else if (!$('aiPrompt').value) $('aiPrompt').value = s;
+    if (s === 'mcp') return switchTab('mcp');
+    if (s === 'kb' || s === 'find') return switchTab('kb');
+    const m = s.match(/^(ask|sum|fix|polish|commit|regex|filter|cmd):\s*([\s\S]*)$/i);
+    if (m) {
+      $('aiMode').value = m[1].toLowerCase();
+      $('aiPrompt').value = m[2].trim();
+      switchTab('ai');
+    } else {
+      $('aiPrompt').value = s;
+    }
   }
 
   async function runAi() {

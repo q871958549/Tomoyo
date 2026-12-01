@@ -251,15 +251,36 @@ pub fn list_system_font_families() -> Vec<String> {
     out
 }
 
-fn installed_gdi_families() -> &'static [String] {
-    static INSTALLED_FONTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    INSTALLED_FONTS.get_or_init(enumerate_all_system_font_families)
+/// Clears the process-cached system font list so newly installed per-user fonts take effect without restarting.
+pub fn invalidate_installed_fonts_cache() {
+    clear_installed_fonts_slot(true);
 }
 
-/// Resolves the best single GDI face name from `family_stack` using the process-cached
-/// list of OS-installed font families (zero repeated `EnumFontFamiliesExW` overhead).
+fn clear_installed_fonts_slot(reset: bool) -> Vec<String> {
+    static CACHE: std::sync::RwLock<Option<Vec<String>>> = std::sync::RwLock::new(None);
+    if reset {
+        if let Ok(mut g) = CACHE.write() {
+            *g = None;
+        }
+        return Vec::new();
+    }
+    if let Ok(g) = CACHE.read()
+        && let Some(v) = g.as_ref()
+    {
+        return v.clone();
+    }
+    let fresh = enumerate_all_system_font_families();
+    if let Ok(mut g) = CACHE.write() {
+        *g = Some(fresh.clone());
+    }
+    fresh
+}
+
+/// Resolves the best single GDI face name from `family_stack` using the resettable process cache
+/// of OS-installed font families (zero repeated `EnumFontFamiliesExW` overhead).
 pub fn resolve_installed_gdi_face(family_stack: &str) -> Option<String> {
-    crate::config::resolve_gdi_face_from_installed(family_stack, installed_gdi_families())
+    let installed = clear_installed_fonts_slot(false);
+    crate::config::resolve_gdi_face_from_installed(family_stack, &installed)
 }
 
 /// Resolves the best GDI face + weight pair (mapping Light/Medium/SemiBold onto installed
@@ -269,14 +290,14 @@ pub fn resolve_installed_gdi_face_and_weight(
     requested_weight: u16,
     fallback_face: &str,
 ) -> (String, i32) {
-    let installed = installed_gdi_families();
+    let installed = clear_installed_fonts_slot(false);
     let base = if family_stack.trim().is_empty() {
         fallback_face.to_string()
     } else {
-        crate::config::resolve_gdi_face_from_installed(family_stack, installed)
+        crate::config::resolve_gdi_face_from_installed(family_stack, &installed)
             .unwrap_or_else(|| fallback_face.to_string())
     };
-    crate::config::resolve_gdi_subweight_face(&base, requested_weight, installed)
+    crate::config::resolve_gdi_subweight_face(&base, requested_weight, &installed)
 }
 
 #[cfg(test)]

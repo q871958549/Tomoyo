@@ -36,7 +36,6 @@ type FnRun = unsafe extern "system" fn(
     *mut *mut c_void,
 ) -> *mut c_void;
 type FnCreateOut = unsafe extern "system" fn(*mut *mut c_void) -> *mut c_void;
-type FnOptMut = unsafe extern "system" fn(*mut c_void) -> *mut c_void;
 type FnOptInt = unsafe extern "system" fn(*mut c_void, c_int) -> *mut c_void;
 type FnSessionGetName =
     unsafe extern "system" fn(*const c_void, usize, *mut c_void, *mut *mut c_char) -> *mut c_void;
@@ -167,18 +166,17 @@ impl OrtSessionHandle {
         let set_opt_level: FnOptInt = unsafe { slot(vt, 23) };
         let set_intra: FnOptInt = unsafe { slot(vt, 24) };
         let set_inter: FnOptInt = unsafe { slot(vt, 25) };
-        let dis_mem_pat: FnOptMut = unsafe { slot(vt, 17) };
-        let dis_cpu_arena: FnOptMut = unsafe { slot(vt, 19) };
         let rel_opts: FnReleaseThing = unsafe { slot(vt, 100) };
+        let intra_threads = std::thread::available_parallelism()
+            .map(|n| (n.get() / 2).clamp(2, 6) as i32)
+            .unwrap_or(4);
 
         let mut opts = null_mut();
         unsafe { check_status(vt, create_opts(&mut opts)) }?;
         let cfg_res = unsafe {
             check_status(vt, set_opt_level(opts, 99))
-                .and_then(|_| check_status(vt, set_intra(opts, 2)))
+                .and_then(|_| check_status(vt, set_intra(opts, intra_threads)))
                 .and_then(|_| check_status(vt, set_inter(opts, 1)))
-                .and_then(|_| check_status(vt, dis_mem_pat(opts)))
-                .and_then(|_| check_status(vt, dis_cpu_arena(opts)))
         };
         if let Err(e) = cfg_res {
             unsafe { rel_opts(opts) };

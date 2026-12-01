@@ -5,15 +5,16 @@
 use crate::color_lut::{blend_bgra_cleartype_linear, blend_bgra_linear};
 use std::cell::RefCell;
 use std::ffi::c_void;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{OnceLock, RwLock};
 use windows::core::{implement, w, IUnknown, Interface, PCWSTR, Ref, Result, BOOL};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteInlineObject, IDWritePixelSnapping_Impl,
-    IDWriteTextFormat, IDWriteTextRenderer, IDWriteTextRenderer_Impl, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_GLYPH_RUN,
-    DWRITE_GLYPH_RUN_DESCRIPTION, DWRITE_MATRIX, DWRITE_MEASURING_MODE,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+    DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection, IDWriteInlineObject,
+    IDWritePixelSnapping_Impl, IDWriteTextFormat, IDWriteTextRenderer, IDWriteTextRenderer_Impl,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT, DWRITE_GLYPH_RUN, DWRITE_GLYPH_RUN_DESCRIPTION, DWRITE_MATRIX,
+    DWRITE_MEASURING_MODE, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
     DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_STRIKETHROUGH, DWRITE_TEXT_ALIGNMENT_CENTER,
     DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS,
     DWRITE_TEXT_RANGE, DWRITE_TEXTURE_ALIASED_1x1, DWRITE_TEXTURE_CLEARTYPE_3x1, DWRITE_TRIMMING,
@@ -28,10 +29,18 @@ pub enum DWriteAlign {
     Right,
 }
 
+static FONT_COLLECTION_EPOCH: AtomicU64 = AtomicU64::new(1);
+
+/// Marks the DirectWrite system font collection stale so newly installed per-user fonts resolve immediately.
+pub fn refresh_system_font_collection() {
+    FONT_COLLECTION_EPOCH.fetch_add(1, Ordering::AcqRel);
+}
+
 struct DWriteSession {
     factory: IDWriteFactory,
     renderer: IDWriteTextRenderer,
     highlight_marker: Option<IUnknown>,
+    collection_cache: RwLock<(u64, Option<IDWriteFontCollection>)>,
 }
 unsafe impl Send for DWriteSession {}
 unsafe impl Sync for DWriteSession {}
@@ -45,9 +54,33 @@ fn acquire_session() -> Option<&'static DWriteSession> {
             let renderer: IDWriteTextRenderer = CpuGlyphRenderer.into();
             let marker_r: IDWriteTextRenderer = CpuGlyphRenderer.into();
             let highlight_marker = marker_r.cast::<IUnknown>().ok();
-            Some(DWriteSession { factory, renderer, highlight_marker })
+            let mut coll = None;
+            let _ = factory.GetSystemFontCollection(&mut coll, false);
+            Some(DWriteSession {
+                factory,
+                renderer,
+                highlight_marker,
+                collection_cache: RwLock::new((FONT_COLLECTION_EPOCH.load(Ordering::Acquire), coll)),
+            })
         })
         .as_ref()
+}
+
+fn current_font_collection(session: &DWriteSession) -> Option<IDWriteFontCollection> {
+    let epoch = FONT_COLLECTION_EPOCH.load(Ordering::Acquire);
+    if let Ok(g) = session.collection_cache.read()
+        && g.0 == epoch
+    {
+        return g.1.clone();
+    }
+    let mut fresh = None;
+    unsafe {
+        let _ = session.factory.GetSystemFontCollection(&mut fresh, true);
+    }
+    if let Ok(mut g) = session.collection_cache.write() {
+        *g = (epoch, fresh.clone());
+    }
+    fresh
 }
 
 thread_local! {
@@ -69,13 +102,14 @@ pub struct DWriteFont {
 
 pub fn create_dwrite_font(family: &str, px_height: f32, weight: u16) -> Option<DWriteFont> {
     let session = acquire_session()?;
+    let coll = current_font_collection(session);
     let fam_w: Vec<u16> = family.encode_utf16().chain(std::iter::once(0)).collect();
     unsafe {
         let format = session
             .factory
             .CreateTextFormat(
                 PCWSTR(fam_w.as_ptr()),
-                None,
+                coll.as_ref(),
                 DWRITE_FONT_WEIGHT(weight as i32),
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,

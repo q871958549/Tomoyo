@@ -28,7 +28,7 @@
 
   let cfg = $state<TomoyoConfig>(init.config);
   let autostart = $state(init.autostart);
-  let syncDir = $state(init.sync_dir || '');
+  let syncDir = $state(init.sync_dir || ''), systemFonts = $state<string[]>(init.system_fonts || []);
   let configPath = $state(init.config_path || '');
   let plugins = $state(init.plugins);
   let flows = $state<WorkflowDef[]>(init.flows || []);
@@ -389,7 +389,7 @@
           {#if subCore === 'general'}
             <GeneralTab {cfg} {lang} {autostart} {syncDir} hotkeyStatus={hotkeyHealth.main} {onLanguageChange} {onAutostartChange} onJumpDoctor={() => switchTab('hotkeys')} onSave={scheduleSave} />
           {:else}
-            <AppearanceTab bind:cfg {lang} systemFonts={init.system_fonts || []} {onThemePick} onSave={scheduleSave} />
+            <AppearanceTab bind:cfg {lang} {systemFonts} onFontsUpdated={(list) => (systemFonts = list)} {onThemePick} onSave={scheduleSave} />
           {/if}
         {:else if activeTab === 'search'}
           <div class="subbar">

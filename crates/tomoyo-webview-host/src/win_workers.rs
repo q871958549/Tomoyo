@@ -256,6 +256,9 @@ pub fn dispatch_async_workers(
     if let Some(rel) = act.async_install_update {
         spawn_install_update_worker(rel, parent_hwnd, tx.clone(), hwnd_raw, notify_msg);
     }
+    if let Some(id) = act.async_install_font {
+        crate::font_worker::spawn_win_font_worker(id, parent_hwnd, tx.clone(), hwnd_raw, notify_msg);
+    }
     if let Some(req) = act.async_fetch_store {
         spawn_store_worker(req, tx.clone(), hwnd_raw, notify_msg);
     }

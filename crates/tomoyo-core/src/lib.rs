@@ -13,6 +13,7 @@ mod engine_slow;
 pub mod file_manager;
 pub mod flows;
 pub mod flows_llm;
+pub mod font_installer;
 pub mod fonts;
 pub mod frecency;
 pub mod http;
@@ -47,6 +48,7 @@ pub use file_manager::{
 };
 pub use flows::*;
 pub use flows_llm::*;
+pub use font_installer::*;
 pub use fonts::*;
 pub use frecency::*;
 pub use http::*;
