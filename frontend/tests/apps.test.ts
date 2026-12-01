@@ -161,12 +161,14 @@ describe('Tomoyo Svelte 5 WebView UIs', () => {
     const appSub = [...document.querySelectorAll<HTMLButtonElement>('.subbar button')].find((b) => b.textContent?.includes('外观'));
     appSub?.click();
     flushSync();
-    const wenkaiBtn = [...document.querySelectorAll<HTMLButtonElement>('.chip-grid button.t-chip')].find((b) => b.textContent?.includes('温润书卷'));
+    const techBtn = [...document.querySelectorAll<HTMLButtonElement>('.chip-grid button.t-chip')].find((b) => b.textContent?.includes('雅致正黑'));
+    const wenkaiBtn = [...document.querySelectorAll<HTMLButtonElement>('.chip-grid button.t-chip')].find((b) => b.textContent?.includes('温润文楷'));
+    expect(techBtn).toBeDefined();
     expect(wenkaiBtn).toBeDefined();
-    wenkaiBtn?.click();
+    techBtn?.click();
     flushSync();
-    expect(document.documentElement.style.getPropertyValue('--font-ui')).toContain('楷体');
-    expect(wv.posted.some((m) => m.cmd === 'save_settings' && String((m.config as { typography?: { font_family?: string } })?.typography?.font_family || '').includes('楷体'))).toBe(true);
+    expect(document.documentElement.style.getPropertyValue('--font-ui')).toContain('Microsoft JhengHei UI');
+    expect(wv.posted.some((m) => m.cmd === 'save_settings' && String((m.config as { typography?: { font_family?: string } })?.typography?.font_family || '').includes('Microsoft JhengHei UI'))).toBe(true);
 
     // Unified Plugin Center renders all installed Protocol v3 plugins uniformly (zero hardcoded OFFICIAL_PLUGINS!)
     document.querySelector<HTMLButtonElement>('button[data-tab="plugins"]')?.click();

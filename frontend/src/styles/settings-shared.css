@@ -301,3 +301,4 @@
 .cfg-pill.is-pri:hover { background: var(--accent-hover); color: var(--accent-fg); }
 .cfg-pill.is-del { border-color: rgba(220,38,38,0.35); color: var(--danger); background: var(--danger-soft); }
 .cfg-pill:disabled { opacity: 0.5; cursor: not-allowed; }
+.t-chip.is-miss { opacity: 0.55; border-style: dashed; }

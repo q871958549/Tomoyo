@@ -25,7 +25,7 @@
         "clipboard"
       ],
       "source": "plugins/builtin-ocr",
-      "sha256": "152d00350854347eb9a5912b0be6e03567c1cf015613cf88691e9e474c753598",
+      "sha256": "0ffe1d23846d18281934c1e6c9e6ef80530b86d682c415689d464e976d4b8f1e",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": null,
@@ -146,7 +146,7 @@
         "filesystem_write"
       ],
       "source": "plugins/official-clipboard",
-      "sha256": "35806e35df966b12f9946848baf3db02e06482cd04e08f3b7dd486c1947c9733",
+      "sha256": "6dc6cc677a1c7667d5c63fdfc04d9a2c545f35e1de2dd9ccebeffaa79505df5a",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",
@@ -258,7 +258,7 @@
         "filesystem_write"
       ],
       "source": "plugins/official-notes",
-      "sha256": "fa7ce06ff3a2e7151222474892eaf60ef2a4aaaa1fd6abb0ff4de8c6363cbdd5",
+      "sha256": "692634236f12893b169ba85d6559a4defb53cbf1ba973f68a6eeaddfdfb4a9a8",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": null,
@@ -395,7 +395,7 @@
         "selection_read"
       ],
       "source": "plugins/official-translate",
-      "sha256": "8484be2b035b3b5b94728e1f8655428bf28aa6b81273d24bfb43579a9136a10f",
+      "sha256": "d7af216186d5cd2f9f63f93c5bd86ee092267568ed1e3c6bc22735449aafed67",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",

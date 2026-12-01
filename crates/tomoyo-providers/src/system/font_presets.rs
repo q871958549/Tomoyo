@@ -45,7 +45,7 @@ pub(super) fn append_font_items(
             } else if let Some(face) = resolve_installed_gdi_face(p.family) {
                 format!(" · {}: {face}", lang.pick("本机命中", "Resolved"))
             } else {
-                format!(" · {}", lang.pick("未装，将回退系统默认", "Not installed"))
+                format!(" · {}", lang.pick("未安装（回退系统默认）", "Not installed (uses OS default)"))
             };
             items.push(ResultItem {
                 id: format!("diag:font:{}", p.id),
@@ -93,8 +93,8 @@ pub(super) fn append_font_items(
         title: format!(":font — 快捷切换字体方案 (当前: {active_label})"),
         subtitle: lang
             .pick(
-                "一键切换 极简现代 / 极客清晰 / 干练科技 / 温润文楷 / 系统原生",
-                "Switch Minimal Modern / Crisp Geek / Sharp Tech / Warm WenKai / Native OS",
+                "一键切换 系统原生 / 极简现代 / 雅致正黑 / 极客等宽 / 温润文楷",
+                "Switch Native OS / Minimal Modern / Clean Hei / Crisp Geek / Editorial Kai",
             )
             .into(),
         category: ResultCategory::System,

@@ -64,7 +64,7 @@
   let installProgress = $state<{ percent: number; message: string; done?: boolean; ok?: boolean } | null>(null);
 
   let lang = $derived<Lang>(cfg.language === 'en' ? 'en' : 'zh');
-  $effect(() => { applyTypographyFont(cfg.typography?.font_family); });
+  $effect(() => { applyTypographyFont(cfg.typography?.font_family, init.system_fonts || []); });
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
   let conflictSlots = $derived.by(() =>

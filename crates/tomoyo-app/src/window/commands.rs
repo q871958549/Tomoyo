@@ -233,6 +233,10 @@ impl AppShell {
                 self.show_toast(self.lang.pick("已切换界面语言", "Display language updated"));
             }
             InternalCommandKind::SetFontFamily { family, label } => {
+                if let Some(p) = tomoyo_core::BUILTIN_FONT_PRESETS.iter().find(|p| p.family.eq_ignore_ascii_case(family.trim())) {
+                    self.typography.title_weight = p.title_weight;
+                    self.typography.subtitle_weight = p.subtitle_weight;
+                }
                 self.typography.font_family = family;
                 tomoyo_core::sanitize_typography(&mut self.typography);
                 if let Ok(mut cfg) = self.config.write() { cfg.typography = self.typography.clone(); let _ = cfg.save(); }

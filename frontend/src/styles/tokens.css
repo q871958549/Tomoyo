@@ -10,8 +10,8 @@ table { border-collapse: collapse; }
 
 :root {
   color-scheme: light;
-  --font-ui: "Inter", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
-  --font-mono: "Maple Mono NF CN", "JetBrainsMono Nerd Font", "Sarasa Term SC", "JetBrains Mono", "Cascadia Mono", Consolas, "Noto Sans Mono CJK SC", monospace;
+  --font-ui: "Microsoft YaHei UI", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans CJK SC", sans-serif;
+  --font-mono: "Maple Mono NF CN", "Sarasa Term SC", Consolas, monospace;
   --canvas: #f7f8fa;
   --sidebar: #fbfcfd;
   --surface: #ffffff;

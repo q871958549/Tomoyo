@@ -83,7 +83,7 @@ export function applyThemeClass(theme: string): void {
   document.documentElement.style.colorScheme = norm === 'light' ? 'light' : 'dark';
 }
 
-const DEFAULT_FONT_STACK = '"Inter", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei UI", system-ui, sans-serif';
+const DEFAULT_FONT_STACK = '"Microsoft YaHei UI", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", system-ui, sans-serif';
 
 export function formatFontStack(family?: string): string {
   const clean = (family || '')
@@ -94,9 +94,26 @@ export function formatFontStack(family?: string): string {
   return clean.length ? `${clean.join(', ')}, ${DEFAULT_FONT_STACK}` : DEFAULT_FONT_STACK;
 }
 
-export function applyTypographyFont(family?: string): void {
+const isCjkFace = (f: string) => /[^\x00-\x7F]|\b(sc|tc|cjk|gb)\b|wenkai|harmony|sarasa|misans|pingfang|yahei|jhenghei|source han|maple mono nf cn/i.test(f);
+
+export function resolveLiveFontFace(stack: string | undefined, installed: string[]): string {
+  const raw = (stack || '').trim();
+  if (!raw || !installed.length) return '';
+  const hits = raw.split(',').map((s) => s.trim()).filter(Boolean)
+    .map((c) => installed.find((f) => f.toLowerCase() === c.toLowerCase())).filter(Boolean) as string[];
+  return raw.includes(',') ? (hits.find(isCjkFace) ?? '') : (hits.find(isCjkFace) ?? hits[0] ?? '');
+}
+
+export function applyTypographyFont(family?: string, installed: string[] = []): void {
   const root = document.documentElement;
   if (!root) return;
-  if ((family || '').trim()) root.style.setProperty('--font-ui', formatFontStack(family));
-  else root.style.removeProperty('--font-ui');
+  const raw = (family || '').trim();
+  if (!raw) { root.style.removeProperty('--font-ui'); return; }
+  if (installed.length) {
+    const resolved = resolveLiveFontFace(raw, installed);
+    if (resolved) root.style.setProperty('--font-ui', formatFontStack(resolved));
+    else root.style.removeProperty('--font-ui');
+    return;
+  }
+  root.style.setProperty('--font-ui', formatFontStack(raw));
 }
