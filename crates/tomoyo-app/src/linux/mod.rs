@@ -129,6 +129,7 @@ unsafe extern "C" {
     pub fn tomoyo_linux_ui_run();
     pub fn tomoyo_linux_ui_quit();
     pub fn tomoyo_linux_ui_destroy(a: *mut c_void);
+    pub fn tomoyo_pango_refresh_fontmap();
 }
 
 pub struct AppShell {

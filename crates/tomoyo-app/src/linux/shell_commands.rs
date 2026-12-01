@@ -359,6 +359,12 @@ impl AppCore {
                 self.shutdown_clean();
                 unsafe { tomoyo_linux_ui_quit(); }
             }
+            "reload:8" => {
+                tomoyo_core::sync_user_installed_fonts();
+                unsafe { crate::linux::tomoyo_pango_refresh_fontmap(); }
+                self.reload_config_and_all(false);
+                self.show_toast("字体已热安装并同步主窗口");
+            }
             "capture:region" | "capture:ocr" | "capture:record" => {
                 let mode = line.strip_prefix("capture:").unwrap_or("region");
                 let act = ActionKind::PluginExecute {

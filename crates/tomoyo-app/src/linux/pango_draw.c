@@ -330,3 +330,12 @@ void *tomoyo_offscreen_cairo_create(int w, int h, uint8_t *bgra) {
 void tomoyo_offscreen_cairo_destroy(void *cr) {
     if (cr) cairo_destroy((cairo_t *)cr);
 }
+
+/* Drops Pango's cached fontconfig font sets so fonts added at runtime render immediately.
+ * Resolved via dlsym to avoid an extra hard link dependency on libpangoft2. */
+void tomoyo_pango_refresh_fontmap(void) {
+    PangoFontMap *fm = pango_cairo_font_map_get_default();
+    if (!fm) return;
+    void (*config_changed)(void *) = (void (*)(void *))dlsym(RTLD_DEFAULT, "pango_fc_font_map_config_changed");
+    if (config_changed) config_changed(fm);
+}

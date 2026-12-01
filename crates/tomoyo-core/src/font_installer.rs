@@ -257,8 +257,37 @@ fn register_per_user_font(path: &Path, reg_value_name: &str) -> Result<(), Strin
     {
         let _ = (path, reg_value_name);
         let _ = std::process::Command::new("fc-cache").arg("-f").status();
+        sync_user_installed_fonts();
         Ok(())
     }
+}
+
+/// Makes fonts in the per-user Tomoyo font dir visible to this already-running process at once.
+/// Fontconfig loads its config only once per process, so a long-lived host would otherwise
+/// keep reporting a freshly installed font as missing until restart.
+pub fn sync_user_installed_fonts() {
+    #[cfg(target_os = "linux")]
+    {
+        use std::collections::HashSet;
+        use std::sync::Mutex;
+        static ADDED: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+        if let Ok(dir) = per_user_fonts_dir()
+            && let Ok(rd) = std::fs::read_dir(&dir)
+            && let Ok(mut guard) = ADDED.lock()
+        {
+            let added = guard.get_or_insert_with(HashSet::new);
+            for p in rd.flatten().map(|e| e.path()) {
+                let is_font = p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "ttf" | "otf" | "ttc"));
+                if is_font && !added.contains(&p) && crate::linux_sys::fc_add_font(&p) {
+                    added.insert(p);
+                }
+            }
+        }
+    }
+    crate::fonts::invalidate_installed_fonts_cache();
 }
 
 #[cfg(test)]
@@ -279,5 +308,22 @@ mod tests {
         assert!(is_valid_sfnt_magic(b"ttcf"));
         assert!(!is_valid_sfnt_magic(b"<!DO"));
         assert!(!is_valid_sfnt_magic(b"PK\x03"));
+    }
+
+    /// Regression: multilingual fonts list their localized name at fontconfig index 0
+    /// (e.g. "霞鹜文楷 屏幕阅读版"); the Latin family used by presets must still be reported.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn fontconfig_listing_includes_secondary_family_names() {
+        let Ok(out) = std::process::Command::new("fc-list").args([":", "family"]).output() else {
+            return;
+        };
+        let listed = crate::linux_sys::fc_list_font_families();
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines().filter(|l| l.contains(',')).take(20) {
+            for name in line.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+                assert!(listed.iter().any(|f| f == name), "fontconfig family `{name}` missing from listing");
+            }
+        }
     }
 }

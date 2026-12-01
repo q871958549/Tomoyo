@@ -51,7 +51,8 @@
       const list = Array.isArray(data.system_fonts) ? (data.system_fonts as string[]) : null;
       installingId = '';
       installPct = 0;
-      if (list) onFontsUpdated?.(list);
+      const fam = String(data.family || '');
+      if (list) onFontsUpdated?.(ok && fam && !list.some((f) => f.toLowerCase() === fam.toLowerCase()) ? [fam, ...list] : list);
       if (ok) {
         const target = FONT_PRESETS.find((x) => x.id === pid);
         if (target) setTypo({ font_family: target.family, title_weight: target.tw, subtitle_weight: target.sw });

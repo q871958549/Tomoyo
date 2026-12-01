@@ -191,10 +191,14 @@ int tomoyo_fc_list_families(tomoyo_str_cb cb, void *ctx) {
     int count = 0;
     if (fs) {
         for (int i = 0; i < fs->nfont; i++) {
+            /* Multilingual fonts expose several family names (e.g. "霞鹜文楷 屏幕阅读版" at
+             * index 0 and "LXGW WenKai Screen" at index 1); report every one of them. */
             FcChar8 *fam = NULL;
-            if (FcPatternGetString(fs->fonts[i], FC_FAMILY, 0, &fam) == FcResultMatch && fam && fam[0]) {
-                cb(ctx, (const char *)fam, strlen((const char *)fam));
-                count++;
+            for (int k = 0; k < 8 && FcPatternGetString(fs->fonts[i], FC_FAMILY, k, &fam) == FcResultMatch; k++) {
+                if (fam && fam[0]) {
+                    cb(ctx, (const char *)fam, strlen((const char *)fam));
+                    count++;
+                }
             }
         }
         FcFontSetDestroy(fs);
