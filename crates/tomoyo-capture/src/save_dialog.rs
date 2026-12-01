@@ -1,3 +1,5 @@
+#![cfg_attr(not(windows), allow(dead_code))]
+
 //! Native OS multi-format Save-As dialog (`PNG / JPEG / BMP`) for screenshots & Pin windows.
 
 use crate::export::default_save_dir;

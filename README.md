@@ -17,16 +17,36 @@
 ## 界面实拍
 
 <p align="center">
-  <img src="assets/screenshots/launcher-main.png" alt="Tomoyo 主搜索框" width="760" />
+  <img src="assets/screenshots/hero-search-preview.png" alt="Tomoyo 极速搜索、左侧分类栏与右侧实时预览" width="840" /><br/>
+  <sub><strong>Everything 全盘直连 + 分类标签栏 + 实时上下文预览</strong> · 纯原生 Rust D2D 绘制，闲置常驻仅约 1.2 MB</sub>
 </p>
 
-<p align="center">
-  <img src="assets/screenshots/launcher-preview.jpg" alt="右侧实时预览与上下文卡片" width="760" />
-</p>
-
-<p align="center">
-  <img src="assets/screenshots/settings-center.jpg" alt="设置中心与全局热键治理" width="760" />
-</p>
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/feature-ocr-overlay.png" alt="离线 PP-OCRv4 识图取字与表格 TSV 一键复制" width="100%" /><br/>
+      <strong>离线 PP-OCRv4 识字 + 彩色框选 + 表格 TSV</strong><br/>
+      <sub>交互式 SVG 原图定位、点击校对与 Excel 一键分列复制</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/feature-scroll-capture.png" alt="原生截图与滚动长截图 2.1 无黑框自适应预览" width="100%" /><br/>
+      <strong>滚动长截图 2.1 · 无黑框自适应预览</strong><br/>
+      <sub>纵/横向全重叠智能拼接、5 步 <code>Ctrl+Z</code> 撤销与防抢鼠暂停</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/feature-toolbox-workbench.png" alt="按需唤醒多引擎并行翻译与高效工具箱" width="100%" /><br/>
+      <strong>按需效率工作台 · 用完即焚 0 MB 闲置</strong><br/>
+      <sub>多源并行翻译、SQLite 剪贴板粘贴栈、本地 AI 与 16 款官方插件</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/feature-settings-hotkeys.png" alt="现代设置中心与全局热键冲突治理" width="100%" /><br/>
+      <strong>设置中心与全局热键治理</strong><br/>
+      <sub>热键占坑抓现行、高优接管、全屏游戏与远程桌面自动避让</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -58,7 +78,16 @@
 
 ## 安装与源码构建
 
-- **直接安装**：前往 [GitHub Releases](https://github.com/q871958549/Tomoyo/releases) 下载对应系统的安装包或压缩包（Windows 安装包 / 便携包、Linux 发行包）。
+前往 [GitHub Releases](https://github.com/q871958549/Tomoyo/releases) 选择对应平台（每个版本仅保留核心包 + 统一 `SHA256SUMS.txt`）：
+
+| 平台与架构 | 推荐下载文件 | 说明 |
+|---|---|---|
+| **Windows 10 / 11 (x64)** | `Tomoyo-v*-windows-x64-setup.exe` | **推荐首选**：标准安装向导，支持完整套件或 Minimal Core 勾选 |
+| **Windows 10 / 11 (x64 便携版)** | `Tomoyo-v*-windows-x64-portable.zip` | 免安装解压即用（U 盘 / 无管理员权限适用） |
+| **Windows 11 (ARM64)** | `Tomoyo-v*-windows-arm64-portable.zip` | Snapdragon X / ARM64 原生便携包 |
+| **Linux (x86_64)** | `Tomoyo-v*-linux-x86_64.tar.gz` | 解压后运行 `./scripts/install-local.sh` 即可部署 |
+| **Linux (ARM64)** | `Tomoyo-v*-linux-arm64.tar.gz` | Linux ARM64 桌面发行版压缩包 |
+
 - **源码构建**：
 
 ```bash

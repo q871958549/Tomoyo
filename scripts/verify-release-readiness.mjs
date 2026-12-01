@@ -70,7 +70,7 @@ try {
     [
       'scripts/sync-release-manifests.mjs',
       '--version',
-      '4.0.0',
+      '4.0.1',
       '--setup-sha256',
       'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
       '--zip-sha256',
@@ -99,8 +99,8 @@ try {
     const p = path.join(tmpDir, name);
     assertExists(p);
     const body = fs.readFileSync(p, 'utf8');
-    if (!body.includes('4.0.0')) {
-      console.error(`[FAIL] Synced manifest ${name} did not update version to 4.0.0`);
+    if (!body.includes('4.0.1')) {
+      console.error(`[FAIL] Synced manifest ${name} did not update version to 4.0.1`);
       process.exit(1);
     }
   }

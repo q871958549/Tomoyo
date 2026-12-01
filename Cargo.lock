@@ -791,7 +791,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tomoyo-app"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "base64",
  "chrono",
@@ -814,7 +814,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-capture"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "chrono",
  "png",
@@ -825,7 +825,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-cli"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "base64",
  "chrono",
@@ -843,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-core"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "base64",
  "chrono",
@@ -863,7 +863,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-everything"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "chrono",
  "thiserror",
@@ -881,7 +881,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-plugin-capture"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "serde_json",
  "tomoyo-sdk",
@@ -889,7 +889,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-plugin-clipboard"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "base64",
  "chrono",
@@ -902,7 +902,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-plugin-hello"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "serde_json",
  "tomoyo-sdk",
@@ -910,7 +910,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-plugin-host"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -924,7 +924,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-plugin-md-editor"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "serde_json",
  "sha2",
@@ -933,7 +933,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-plugin-notes"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "serde_json",
  "tomoyo-sdk",
@@ -941,7 +941,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-plugin-ocr"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "base64",
  "flate2",
@@ -953,7 +953,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-plugin-projects"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "serde_json",
  "tomoyo-sdk",
@@ -961,7 +961,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-plugin-ssh"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "serde_json",
  "tomoyo-sdk",
@@ -969,7 +969,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-plugin-translate"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -978,7 +978,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-plugin-winlayout"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "serde_json",
  "tomoyo-sdk",
@@ -986,7 +986,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-protocol"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -996,7 +996,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-providers"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "base64",
  "chrono",
@@ -1014,7 +1014,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-sdk"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "serde_json",
  "tomoyo-protocol",
@@ -1022,7 +1022,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-ui-linux"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "tomoyo-core",
  "tomoyo-protocol",
@@ -1031,7 +1031,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-ui-macos"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "tomoyo-core",
  "tomoyo-protocol",
@@ -1040,7 +1040,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-ui-shared"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "tomoyo-core",
  "tomoyo-protocol",
@@ -1048,7 +1048,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-wasm-sdk"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "serde_json",
  "tomoyo-protocol",
@@ -1056,7 +1056,7 @@ dependencies = [
 
 [[package]]
 name = "tomoyo-webview-host"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "chrono",
  "flate2",

@@ -1,3 +1,5 @@
+#![cfg_attr(not(windows), allow(dead_code))]
+
 //! Image persistence (`PNG / JPEG / BMP`) & OCR / Screenshot-Translate handoff.
 
 use std::io::Write;

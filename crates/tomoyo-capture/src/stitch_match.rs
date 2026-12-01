@@ -28,7 +28,7 @@ fn build_row_sigs(buf: &[u8], fw: u32, ax0: u32, ax1: u32, ay0: u32, ay1: u32) -
             x += dx_step;
         }
         let mut bins = [0u16; 16];
-        for i in 0..16 { if cnts[i] > 0 { bins[i] = (sums[i] / cnts[i]) as u16; } }
+        for i in 0..16 { if let Some(v) = sums[i].checked_div(cnts[i]) { bins[i] = v as u16; } }
         out.push(LineSig { bins, edge });
     }
     out
@@ -52,7 +52,7 @@ fn build_col_sigs(buf: &[u8], fw: u32, ax0: u32, ax1: u32, ay0: u32, ay1: u32) -
             y += dy_step;
         }
         let mut bins = [0u16; 16];
-        for i in 0..16 { if cnts[i] > 0 { bins[i] = (sums[i] / cnts[i]) as u16; } }
+        for i in 0..16 { if let Some(v) = sums[i].checked_div(cnts[i]) { bins[i] = v as u16; } }
         out.push(LineSig { bins, edge });
     }
     out
@@ -157,7 +157,7 @@ pub(crate) fn avg_luma_bgra(bgra: &[u8], w: u32, h: u32) -> u8 {
         }
         y += step;
     }
-    if cnt == 0 { 255 } else { (sum / cnt).min(255) as u8 }
+    sum.checked_div(cnt).map_or(255, |v| v.min(255) as u8)
 }
 
 pub fn frame_changed_ratio(a: &[u8], b: &[u8], w: u32, h: u32) -> f32 {

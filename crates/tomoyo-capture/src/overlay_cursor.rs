@@ -1,3 +1,5 @@
+#![cfg_attr(not(windows), allow(dead_code))]
+
 //! High-contrast dual-stroke 32-bit ARGB Win32 tool cursors and live canvas tool reticles.
 //!
 //! Replaces Win32 monochrome XOR cursors (`IDC_CROSS`, `IDC_IBEAM`) which become nearly

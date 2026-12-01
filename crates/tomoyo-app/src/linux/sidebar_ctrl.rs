@@ -118,7 +118,7 @@ unsafe extern "C" fn run_tag_dialog_idle(ud: *mut c_void) {
     let c_lbl = CString::new(existing.as_ref().map(|t| t.label.as_str()).unwrap_or("")).unwrap_or_default();
     let c_ext = CString::new(existing.as_ref().map(|t| t.extensions.join(", ")).unwrap_or_default()).unwrap_or_default();
     let c_exp = CString::new(existing.as_ref().map(|t| t.everything_expr.as_str()).unwrap_or("")).unwrap_or_default();
-    let (mut ob_lbl, mut ob_ext, mut ob_exp) = ([0i8; 256], [0i8; 512], [0i8; 512]);
+    let (mut ob_lbl, mut ob_ext, mut ob_exp) = ([0 as std::ffi::c_char; 256], [0 as std::ffi::c_char; 512], [0 as std::ffi::c_char; 512]);
     let saved = unsafe {
         tomoyo_linux_show_tag_dialog(
             ui, is_edit, tmode, i32::from(is_en),

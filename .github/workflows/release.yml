@@ -76,37 +76,30 @@ jobs:
           ./target/release/tomoyo-plugin-projects --self-test
           ./target/release/tomoyo-plugin-ssh --self-test
 
-      - name: Stage Linux Suite, Core & standalone plugin bundles + SHA-256
+      - name: Stage Linux x86_64 Suite Bundle, SHA-256 & Packaging Manifests
         run: |
           tag="${GITHUB_REF_NAME:-}"
-          case "$tag" in v*) ;; *) tag="v4.0.0" ;; esac
+          case "$tag" in v*) ;; *) tag="v4.0.1" ;; esac
           stage="dist/stage-linux"
-          core_stage="dist/stage-linux-core"
-          rm -rf "$stage" "$core_stage" dist/plugins
-          mkdir -p "$stage/assets/fonts" "$stage/assets/plugin-icons" "$stage/registry" "$stage/packaging/linux" "$stage/scripts" dist/plugins
-          mkdir -p "$core_stage/assets/fonts" "$core_stage/assets/plugin-icons" "$core_stage/registry" "$core_stage/packaging/linux" "$core_stage/scripts"
+          rm -rf "$stage" dist/out dist/manifests
+          mkdir -p "$stage/assets/fonts" "$stage/assets/plugin-icons" "$stage/registry" "$stage/packaging/linux" "$stage/scripts" dist/out dist/manifests
 
           for bin in tomoyo tomoyo-webview-host tomoyo-capture tomoyo-cli tomoyo-plugin-hello tomoyo-plugin-ocr tomoyo-plugin-notes tomoyo-plugin-md-editor tomoyo-plugin-translate tomoyo-plugin-capture tomoyo-plugin-clipboard tomoyo-plugin-winlayout tomoyo-plugin-ai tomoyo-plugin-projects tomoyo-plugin-ssh; do
             install -Dm755 "target/release/$bin" "$stage/$bin"
           done
-          for bin in tomoyo tomoyo-webview-host tomoyo-cli; do
-            install -Dm755 "target/release/$bin" "$core_stage/$bin"
-          done
-          for target_dir in "$stage" "$core_stage"; do
-            install -Dm644 LICENSE-MIT LICENSE-APACHE README.md "$target_dir/"
-            if compgen -G "assets/fonts/*.ttf" >/dev/null; then
-              install -Dm644 assets/fonts/*.ttf "$target_dir/assets/fonts/"
-            fi
-            install -Dm644 assets/plugin-icons/*.png "$target_dir/assets/plugin-icons/"
-            install -Dm644 assets/tomoyo-icon.png assets/tomoyo-icon.svg "$target_dir/assets/"
-            install -Dm644 registry/index.json "$target_dir/registry/index.json"
-            if [ -d registry/shards ]; then
-              mkdir -p "$target_dir/registry/shards"
-              install -Dm644 registry/shards/*.json "$target_dir/registry/shards/"
-            fi
-            install -Dm644 packaging/linux/tomoyo.desktop packaging/linux/PKGBUILD "$target_dir/packaging/linux/"
-            install -Dm755 scripts/install-local.sh scripts/uninstall-local.sh "$target_dir/scripts/"
-          done
+          install -Dm644 LICENSE-MIT LICENSE-APACHE README.md "$stage/"
+          if compgen -G "assets/fonts/*.ttf" >/dev/null; then
+            install -Dm644 assets/fonts/*.ttf "$stage/assets/fonts/"
+          fi
+          install -Dm644 assets/plugin-icons/*.png "$stage/assets/plugin-icons/"
+          install -Dm644 assets/tomoyo-icon.png assets/tomoyo-icon.svg "$stage/assets/"
+          install -Dm644 registry/index.json "$stage/registry/index.json"
+          if [ -d registry/shards ]; then
+            mkdir -p "$stage/registry/shards"
+            install -Dm644 registry/shards/*.json "$stage/registry/shards/"
+          fi
+          install -Dm644 packaging/linux/tomoyo.desktop packaging/linux/PKGBUILD "$stage/packaging/linux/"
+          install -Dm755 scripts/install-local.sh scripts/uninstall-local.sh "$stage/scripts/"
 
           for p in example-hello example-python example-wasm example-webview-json builtin-ocr official-notes official-md-editor official-translate official-capture official-clipboard official-devtools-wasm official-regex-wasm official-winlayout official-ai official-projects official-ssh; do
             mkdir -p "$stage/plugins/$p"
@@ -114,70 +107,35 @@ jobs:
             rm -rf "$stage/plugins/$p/target" "$stage/plugins/$p/__pycache__"
           done
 
-          pack_plugin() {
-            local slug="$1" dir="$2" bin="$3" extra="${4:-}"
-            local ps="dist/stage-plugin-$slug"
-            local out="$PWD/dist/plugins/tomoyo-plugin-${slug}-${tag}-linux-x86_64.zip"
-            rm -rf "$ps" "$out" && mkdir -p "$ps"
-            install -Dm644 "plugins/$dir/tomoyo-plugin.toml" "$ps/tomoyo-plugin.toml"
-            [ -f "plugins/$dir/icon.png" ] && install -Dm644 "plugins/$dir/icon.png" "$ps/icon.png"
-            [ -d "plugins/$dir/ui" ] && cp -a "plugins/$dir/ui" "$ps/ui"
-            install -Dm755 "target/release/$bin" "$ps/$bin"
-            [ -n "$extra" ] && install -Dm755 "target/release/$extra" "$ps/$extra"
-            (cd "$ps" && zip -rq "$out" .)
-          }
-          pack_plugin ocr builtin-ocr tomoyo-plugin-ocr
-          pack_plugin notes official-notes tomoyo-plugin-notes
-          pack_plugin md-editor official-md-editor tomoyo-plugin-md-editor
-          pack_plugin translate official-translate tomoyo-plugin-translate
-          pack_plugin capture official-capture tomoyo-plugin-capture tomoyo-capture
-          pack_plugin clipboard official-clipboard tomoyo-plugin-clipboard
-          pack_plugin winlayout official-winlayout tomoyo-plugin-winlayout
-          pack_plugin ai official-ai tomoyo-plugin-ai
-          pack_plugin projects official-projects tomoyo-plugin-projects
-          pack_plugin ssh official-ssh tomoyo-plugin-ssh
-
-          tgz="dist/Tomoyo-${tag}-linux-x86_64.tar.gz"
-          core_tgz="dist/Tomoyo-${tag}-linux-x86_64-core.tar.gz"
+          tgz="dist/out/Tomoyo-${tag}-linux-x86_64.tar.gz"
           tar -C "$stage" -czf "$tgz" .
-          tar -C "$core_stage" -czf "$core_tgz" .
-          (cd dist && sha256sum "$(basename "$tgz")" "$(basename "$core_tgz")" > SHA256SUMS-linux.txt)
-          (cd dist/plugins && sha256sum tomoyo-plugin-*-linux-x86_64.zip > ../SHA256SUMS-plugins-linux.txt)
+          (cd dist/out && sha256sum "$(basename "$tgz")" > sha256-linux-x86_64.txt)
+          cat dist/out/sha256-linux-x86_64.txt
+
           ver="${tag#v}"
-          node scripts/sync-release-manifests.mjs --version "$ver" --out-dir dist
-          cat dist/SHA256SUMS-linux.txt
-          cat dist/SHA256SUMS-plugins-linux.txt
+          node scripts/sync-release-manifests.mjs --version "$ver" --out-dir dist/manifests
 
-      - name: Attest Linux Release Build Provenance (SLSA)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/attest-build-provenance@v4
+      - name: Upload Linux x86_64 Release Artifact
+        uses: actions/upload-artifact@v4
         with:
-          subject-path: |
-            dist/Tomoyo-*-linux-x86_64.tar.gz
-            dist/Tomoyo-*-linux-x86_64-core.tar.gz
-            dist/plugins/tomoyo-plugin-*-linux-x86_64.zip
-            dist/SHA256SUMS-linux.txt
-            dist/SHA256SUMS-plugins-linux.txt
+          name: release-linux-x86_64
+          path: |
+            dist/out/Tomoyo-*-linux-x86_64.tar.gz
+            dist/out/sha256-linux-x86_64.txt
+          retention-days: 7
 
-      - name: Publish GitHub Release (Linux x86_64)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v3
+      - name: Upload Linux Packaging Manifests Artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: "Tomoyo ${{ github.ref_name }}"
-          generate_release_notes: true
-          files: |
-            dist/Tomoyo-*-linux-x86_64.tar.gz
-            dist/Tomoyo-*-linux-x86_64-core.tar.gz
-            dist/plugins/tomoyo-plugin-*-linux-x86_64.zip
-            dist/SHA256SUMS-linux.txt
-            dist/SHA256SUMS-plugins-linux.txt
-            dist/PKGBUILD
-            dist/PKGBUILD.aur
-            dist/.SRCINFO.aur
+          name: packaging-manifests-linux
+          path: |
+            dist/manifests/PKGBUILD
+            dist/manifests/PKGBUILD.aur
+            dist/manifests/.SRCINFO.aur
+          retention-days: 30
 
   build-linux-arm64:
     runs-on: ubuntu-24.04-arm
-    needs: [build-linux-x86_64]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -205,10 +163,10 @@ jobs:
       - name: Stage Linux ARM64 Suite Bundle & SHA-256
         run: |
           tag="${GITHUB_REF_NAME:-}"
-          case "$tag" in v*) ;; *) tag="v4.0.0" ;; esac
+          case "$tag" in v*) ;; *) tag="v4.0.1" ;; esac
           stage="dist/stage-linux-arm64"
-          rm -rf "$stage"
-          mkdir -p "$stage/assets/fonts" "$stage/assets/plugin-icons" "$stage/registry" "$stage/packaging/linux" "$stage/scripts"
+          rm -rf "$stage" dist/out
+          mkdir -p "$stage/assets/fonts" "$stage/assets/plugin-icons" "$stage/registry" "$stage/packaging/linux" "$stage/scripts" dist/out
           for bin in tomoyo tomoyo-webview-host tomoyo-capture tomoyo-cli tomoyo-plugin-hello tomoyo-plugin-ocr tomoyo-plugin-notes tomoyo-plugin-md-editor tomoyo-plugin-translate tomoyo-plugin-capture tomoyo-plugin-clipboard tomoyo-plugin-winlayout tomoyo-plugin-ai tomoyo-plugin-projects tomoyo-plugin-ssh; do
             install -Dm755 "target/release/$bin" "$stage/$bin"
           done
@@ -230,26 +188,19 @@ jobs:
             cp -a "plugins/$p/." "$stage/plugins/$p/"
             rm -rf "$stage/plugins/$p/target" "$stage/plugins/$p/__pycache__"
           done
-          tgz="dist/Tomoyo-${tag}-linux-arm64.tar.gz"
+          tgz="dist/out/Tomoyo-${tag}-linux-arm64.tar.gz"
           tar -C "$stage" -czf "$tgz" .
-          (cd dist && sha256sum "$(basename "$tgz")" > SHA256SUMS-linux-arm64.txt)
-          cat dist/SHA256SUMS-linux-arm64.txt
+          (cd dist/out && sha256sum "$(basename "$tgz")" > sha256-linux-arm64.txt)
+          cat dist/out/sha256-linux-arm64.txt
 
-      - name: Attest Linux ARM64 Build Provenance (SLSA)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/attest-build-provenance@v4
+      - name: Upload Linux ARM64 Release Artifact
+        uses: actions/upload-artifact@v4
         with:
-          subject-path: |
-            dist/Tomoyo-*-linux-arm64.tar.gz
-            dist/SHA256SUMS-linux-arm64.txt
-
-      - name: Attach Linux ARM64 Assets to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v3
-        with:
-          files: |
-            dist/Tomoyo-*-linux-arm64.tar.gz
-            dist/SHA256SUMS-linux-arm64.txt
+          name: release-linux-arm64
+          path: |
+            dist/out/Tomoyo-*-linux-arm64.tar.gz
+            dist/out/sha256-linux-arm64.txt
+          retention-days: 7
 
   build-windows-x64:
     runs-on: windows-latest
@@ -300,19 +251,17 @@ jobs:
           cargo test --workspace
           cargo build --release --workspace
 
-      - name: Stage Windows x64 Suite & Core bundles, sign (optional) & build Inno Setup
+      - name: Stage Windows x64 Suite, Sign (optional), Build Inno Setup & Packaging Manifests
         shell: pwsh
         env:
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
-          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { "v4.0.0" }
+          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { "v4.0.1" }
           $ver = $tag.TrimStart("v")
           $stage = "dist/stage"
-          $coreStage = "dist/stage-core"
-          Remove-Item -Recurse -Force $stage, $coreStage -ErrorAction SilentlyContinue
-          New-Item -ItemType Directory -Force -Path $stage, "$stage/assets/fonts", "$stage/assets/plugin-icons", "$stage/registry" | Out-Null
-          New-Item -ItemType Directory -Force -Path $coreStage, "$coreStage/assets/fonts", "$coreStage/assets/plugin-icons", "$coreStage/registry" | Out-Null
+          Remove-Item -Recurse -Force $stage, "dist/out", "dist/manifests" -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $stage, "$stage/assets/fonts", "$stage/assets/plugin-icons", "$stage/registry", "dist/out", "dist/manifests" | Out-Null
 
           foreach ($bin in @("tomoyo.exe", "tomoyo-webview-host.exe", "tomoyo-capture.exe", "tomoyo-cli.exe", "tomoyo-plugin-hello.exe", "tomoyo-plugin-ocr.exe", "tomoyo-plugin-notes.exe", "tomoyo-plugin-md-editor.exe", "tomoyo-plugin-translate.exe", "tomoyo-plugin-capture.exe", "tomoyo-plugin-clipboard.exe", "tomoyo-plugin-winlayout.exe", "tomoyo-plugin-ai.exe", "tomoyo-plugin-projects.exe", "tomoyo-plugin-ssh.exe")) {
             Copy-Item "target/release/$bin" "$stage/"
@@ -341,19 +290,14 @@ jobs:
               }
             }
 
-            foreach ($bin in @("tomoyo.exe", "tomoyo-webview-host.exe", "tomoyo-cli.exe")) {
-              Copy-Item "$stage/$bin" "$coreStage/"
-            }
-            foreach ($dir in @($stage, $coreStage)) {
-              Copy-Item LICENSE-MIT, LICENSE-APACHE, README.md "$dir/"
-              if (Test-Path assets/fonts/*.ttf) { Copy-Item assets/fonts/*.ttf "$dir/assets/fonts/" }
-              Copy-Item assets/plugin-icons/*.png "$dir/assets/plugin-icons/"
-              Copy-Item assets/tomoyo.ico "$dir/assets/"
-              Copy-Item registry/index.json "$dir/registry/"
-              if (Test-Path registry/shards) {
-                New-Item -ItemType Directory -Force -Path "$dir/registry/shards" | Out-Null
-                Copy-Item registry/shards/*.json "$dir/registry/shards/" -Force
-              }
+            Copy-Item LICENSE-MIT, LICENSE-APACHE, README.md "$stage/"
+            if (Test-Path assets/fonts/*.ttf) { Copy-Item assets/fonts/*.ttf "$stage/assets/fonts/" }
+            Copy-Item assets/plugin-icons/*.png "$stage/assets/plugin-icons/"
+            Copy-Item assets/tomoyo.ico "$stage/assets/"
+            Copy-Item registry/index.json "$stage/registry/"
+            if (Test-Path registry/shards) {
+              New-Item -ItemType Directory -Force -Path "$stage/registry/shards" | Out-Null
+              Copy-Item registry/shards/*.json "$stage/registry/shards/" -Force
             }
 
             foreach ($p in @("example-hello", "example-python", "example-wasm", "example-webview-json", "builtin-ocr", "official-notes", "official-md-editor", "official-translate", "official-capture", "official-clipboard", "official-devtools-wasm", "official-regex-wasm", "official-winlayout", "official-ai", "official-projects", "official-ssh")) {
@@ -361,44 +305,8 @@ jobs:
               Get-ChildItem "plugins/$p" -Exclude "target","__pycache__" | Copy-Item -Destination "$stage/plugins/$p" -Recurse -Force
             }
 
-            New-Item -ItemType Directory -Force -Path "dist/plugins" | Out-Null
-            $pluginSpecs = @(
-              @{ Slug = "ocr"; Dir = "builtin-ocr"; Bins = @("tomoyo-plugin-ocr.exe"); Files = @() },
-              @{ Slug = "notes"; Dir = "official-notes"; Bins = @("tomoyo-plugin-notes.exe"); Files = @() },
-              @{ Slug = "md-editor"; Dir = "official-md-editor"; Bins = @("tomoyo-plugin-md-editor.exe"); Files = @() },
-              @{ Slug = "translate"; Dir = "official-translate"; Bins = @("tomoyo-plugin-translate.exe"); Files = @() },
-              @{ Slug = "capture"; Dir = "official-capture"; Bins = @("tomoyo-plugin-capture.exe", "tomoyo-capture.exe"); Files = @() },
-              @{ Slug = "clipboard"; Dir = "official-clipboard"; Bins = @("tomoyo-plugin-clipboard.exe"); Files = @() },
-              @{ Slug = "devtools"; Dir = "official-devtools-wasm"; Bins = @(); Files = @("plugin.wasm") },
-              @{ Slug = "regex"; Dir = "official-regex-wasm"; Bins = @(); Files = @("plugin.wasm") },
-              @{ Slug = "winlayout"; Dir = "official-winlayout"; Bins = @("tomoyo-plugin-winlayout.exe"); Files = @() },
-              @{ Slug = "ai"; Dir = "official-ai"; Bins = @("tomoyo-plugin-ai.exe"); Files = @() },
-              @{ Slug = "projects"; Dir = "official-projects"; Bins = @("tomoyo-plugin-projects.exe"); Files = @() },
-              @{ Slug = "ssh"; Dir = "official-ssh"; Bins = @("tomoyo-plugin-ssh.exe"); Files = @() },
-              @{ Slug = "example-hello"; Dir = "example-hello"; Bins = @("tomoyo-plugin-hello.exe"); Files = @() },
-              @{ Slug = "example-python"; Dir = "example-python"; Bins = @(); Files = @("main.py") },
-              @{ Slug = "example-wasm"; Dir = "example-wasm"; Bins = @(); Files = @("plugin.wasm") },
-              @{ Slug = "example-webview-json"; Dir = "example-webview-json"; Bins = @(); Files = @("index.html") }
-            )
-            $pluginZips = @()
-            foreach ($spec in $pluginSpecs) {
-              $ps = "dist/stage-plugin-$($spec.Slug)"
-              Remove-Item -Recurse -Force $ps -ErrorAction SilentlyContinue
-              New-Item -ItemType Directory -Force -Path $ps | Out-Null
-              Copy-Item "plugins/$($spec.Dir)/tomoyo-plugin.toml" "$ps/"
-              if (Test-Path "plugins/$($spec.Dir)/icon.png") { Copy-Item "plugins/$($spec.Dir)/icon.png" "$ps/" }
-              if (Test-Path "plugins/$($spec.Dir)/ui") { Copy-Item "plugins/$($spec.Dir)/ui" "$ps/ui" -Recurse -Force }
-              foreach ($f in $spec.Files) { if (Test-Path "plugins/$($spec.Dir)/$f") { Copy-Item "plugins/$($spec.Dir)/$f" "$ps/" } }
-              foreach ($b in $spec.Bins) { if (Test-Path "$stage/$b") { Copy-Item "$stage/$b" "$ps/" } }
-              $pz = "dist/plugins/tomoyo-plugin-$($spec.Slug)-$tag-windows-x86_64.zip"
-              Compress-Archive -Path "$ps/*" -DestinationPath $pz -Force
-              $pluginZips += $pz
-            }
-
-            $zipPath = "dist/Tomoyo-$tag-windows-x64-portable.zip"
-            $coreZipPath = "dist/Tomoyo-$tag-windows-x64-core-portable.zip"
+            $zipPath = "dist/out/Tomoyo-$tag-windows-x64-portable.zip"
             Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -Force
-            Compress-Archive -Path "$coreStage/*" -DestinationPath $coreZipPath -Force
 
             $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
             if (-not (Test-Path $iscc)) {
@@ -407,7 +315,9 @@ jobs:
             & $iscc "/DAppVersion=$ver" "/DStageDir=..\dist\stage" "packaging\tomoyo.iss"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-            $setupPath = "dist/Tomoyo-$tag-windows-x64-setup.exe"
+            $setupSrc = "dist/Tomoyo-$tag-windows-x64-setup.exe"
+            $setupPath = "dist/out/Tomoyo-$tag-windows-x64-setup.exe"
+            Move-Item -Force $setupSrc $setupPath
             if ($pfxPath) {
               & $signtool sign /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr "http://timestamp.digicert.com" /td SHA256 $setupPath
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -419,59 +329,44 @@ jobs:
           $lines = @()
           $setupSha = ""
           $zipSha = ""
-          foreach ($art in @($setupPath, $zipPath, $coreZipPath)) {
+          foreach ($art in @($setupPath, $zipPath)) {
             $h = (Get-FileHash $art -Algorithm SHA256).Hash.ToLower()
             $name = Split-Path -Leaf $art
             $lines += "$h  $name"
             if ($art -eq $setupPath) { $setupSha = $h.ToUpper() }
             if ($art -eq $zipPath) { $zipSha = $h }
           }
-          $lines | Out-File -Encoding ascii "dist/SHA256SUMS.txt"
-          Get-Content "dist/SHA256SUMS.txt"
-          $pLines = @()
-          foreach ($pz in $pluginZips) {
-            $h = (Get-FileHash $pz -Algorithm SHA256).Hash.ToLower()
-            $pLines += "$h  $(Split-Path -Leaf $pz)"
-          }
-          $pLines | Out-File -Encoding ascii "dist/SHA256SUMS-plugins-windows.txt"
-          Get-Content "dist/SHA256SUMS-plugins-windows.txt"
+          [System.IO.File]::WriteAllText("dist/out/sha256-windows-x64.txt", ($lines -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
+          Get-Content "dist/out/sha256-windows-x64.txt"
 
           $releaseDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")
-          node scripts/sync-release-manifests.mjs --version "$ver" --setup-sha256 "$setupSha" --zip-sha256 "$zipSha" --release-date "$releaseDate" --out-dir dist
+          node scripts/sync-release-manifests.mjs --version "$ver" --setup-sha256 "$setupSha" --zip-sha256 "$zipSha" --release-date "$releaseDate" --out-dir dist/manifests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Attest x64 Release Build Provenance (SLSA)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/attest-build-provenance@v4
+      - name: Upload Windows x64 Release Artifact
+        uses: actions/upload-artifact@v4
         with:
-          subject-path: |
-            dist/Tomoyo-*-windows-x64-setup.exe
-            dist/Tomoyo-*-windows-x64-portable.zip
-            dist/Tomoyo-*-windows-x64-core-portable.zip
-            dist/plugins/tomoyo-plugin-*-windows-x86_64.zip
-            dist/SHA256SUMS.txt
-            dist/SHA256SUMS-plugins-windows.txt
+          name: release-windows-x64
+          path: |
+            dist/out/Tomoyo-*-windows-x64-setup.exe
+            dist/out/Tomoyo-*-windows-x64-portable.zip
+            dist/out/sha256-windows-x64.txt
+          retention-days: 7
 
-      - name: Attach Windows x64 Assets to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v3
+      - name: Upload Windows Packaging Manifests Artifact
+        uses: actions/upload-artifact@v4
         with:
-          files: |
-            dist/Tomoyo-*-windows-x64-setup.exe
-            dist/Tomoyo-*-windows-x64-portable.zip
-            dist/Tomoyo-*-windows-x64-core-portable.zip
-            dist/plugins/tomoyo-plugin-*-windows-x86_64.zip
-            dist/SHA256SUMS.txt
-            dist/SHA256SUMS-plugins-windows.txt
-            dist/tomoyo.scoop.json
-            dist/TomoyoContributors.Tomoyo.yaml
-            dist/TomoyoContributors.Tomoyo.installer.yaml
-            dist/TomoyoContributors.Tomoyo.locale.en-US.yaml
-            dist/TomoyoContributors.Tomoyo.locale.zh-CN.yaml
+          name: packaging-manifests-windows
+          path: |
+            dist/manifests/tomoyo.scoop.json
+            dist/manifests/TomoyoContributors.Tomoyo.yaml
+            dist/manifests/TomoyoContributors.Tomoyo.installer.yaml
+            dist/manifests/TomoyoContributors.Tomoyo.locale.en-US.yaml
+            dist/manifests/TomoyoContributors.Tomoyo.locale.zh-CN.yaml
+          retention-days: 30
 
   build-windows-arm64:
     runs-on: windows-11-arm
-    needs: [build-linux-x86_64, build-windows-x64]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -488,9 +383,10 @@ jobs:
       - name: Package Windows ARM64 Portable ZIP & SHA-256
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { "v4.0.0" }
+          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { "v4.0.1" }
           $stage = "dist/stage-arm64"
-          New-Item -ItemType Directory -Force -Path $stage, "$stage/assets/fonts", "$stage/assets/plugin-icons", "$stage/registry" | Out-Null
+          Remove-Item -Recurse -Force $stage, "dist/out" -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $stage, "$stage/assets/fonts", "$stage/assets/plugin-icons", "$stage/registry", "dist/out" | Out-Null
           foreach ($bin in @("tomoyo.exe", "tomoyo-webview-host.exe", "tomoyo-capture.exe", "tomoyo-cli.exe", "tomoyo-plugin-hello.exe", "tomoyo-plugin-ocr.exe", "tomoyo-plugin-notes.exe", "tomoyo-plugin-md-editor.exe", "tomoyo-plugin-translate.exe", "tomoyo-plugin-capture.exe", "tomoyo-plugin-clipboard.exe", "tomoyo-plugin-winlayout.exe", "tomoyo-plugin-ai.exe", "tomoyo-plugin-projects.exe", "tomoyo-plugin-ssh.exe")) {
             Copy-Item "target/release/$bin" "$stage/"
           }
@@ -507,24 +403,80 @@ jobs:
             New-Item -ItemType Directory -Force -Path "$stage/plugins/$p" | Out-Null
             Get-ChildItem "plugins/$p" -Exclude "target","__pycache__" | Copy-Item -Destination "$stage/plugins/$p" -Recurse -Force
           }
-          $zipPath = "dist/Tomoyo-$tag-windows-arm64-portable.zip"
+          $zipPath = "dist/out/Tomoyo-$tag-windows-arm64-portable.zip"
           Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -Force
           $h = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLower()
-          "$h  $(Split-Path -Leaf $zipPath)" | Out-File -Encoding ascii "dist/SHA256SUMS-arm64.txt"
-          Get-Content "dist/SHA256SUMS-arm64.txt"
+          [System.IO.File]::WriteAllText("dist/out/sha256-windows-arm64.txt", "$h  $(Split-Path -Leaf $zipPath)`n", [System.Text.UTF8Encoding]::new($false))
+          Get-Content "dist/out/sha256-windows-arm64.txt"
 
-      - name: Attest ARM64 Release Build Provenance (SLSA)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Upload Windows ARM64 Release Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-arm64
+          path: |
+            dist/out/Tomoyo-*-windows-arm64-portable.zip
+            dist/out/sha256-windows-arm64.txt
+          retention-days: 7
+
+  publish-release:
+    runs-on: ubuntu-latest
+    needs: [build-linux-x86_64, build-linux-arm64, build-windows-x64, build-windows-arm64]
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - name: Download platform release bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist/release
+          merge-multiple: true
+
+      - name: Merge unified SHA256SUMS.txt & build download guide
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          LC_ALL=C sort -k2 dist/release/sha256-*.txt > dist/release/SHA256SUMS.txt
+          rm -f dist/release/sha256-*.txt
+          cat dist/release/SHA256SUMS.txt
+
+          cat > dist/release-body.md <<EOF
+          ### 该下载哪一个？ / Which file should I download?
+
+          | 系统平台 / Platform | 下载文件 / Download | 适用说明 / Recommendation |
+          |---|---|---|
+          | **Windows 10 / 11 (x64)** | \`Tomoyo-${tag}-windows-x64-setup.exe\` | **推荐首选**：标准安装向导，支持完整套件或 Minimal Core 勾选，自带开机自启与卸载 |
+          | **Windows 10 / 11 (x64 便携)** | \`Tomoyo-${tag}-windows-x64-portable.zip\` | 免安装绿色解压即用版（U 盘 / 无管理员权限环境适用） |
+          | **Windows 11 (ARM64)** | \`Tomoyo-${tag}-windows-arm64-portable.zip\` | Snapdragon X / Windows on ARM 原生便携包 |
+          | **Linux (x86_64)** | \`Tomoyo-${tag}-linux-x86_64.tar.gz\` | 解压后运行 \`./scripts/install-local.sh\` 即可完成部署 |
+          | **Linux (ARM64)** | \`Tomoyo-${tag}-linux-arm64.tar.gz\` | Linux ARM64 桌面发行版压缩包 |
+
+          <details>
+          <summary>校验文件与包管理器清单 / Checksums &amp; Package Manifests</summary>
+
+          - 全部 5 个发行包的 SHA-256 校验均已合并至 \`SHA256SUMS.txt\`，并附带 GitHub SLSA Build Provenance 溯源证明：
+            \`\`\`powershell
+            Get-FileHash Tomoyo-${tag}-windows-x64-setup.exe -Algorithm SHA256
+            \`\`\`
+          - Scoop / Winget / AUR 自动化清单已作为本条 Workflow 运行的 \`packaging-manifests-*\` Artifact 保留，不在用户下载列表中展示。
+
+          </details>
+          EOF
+
+      - name: Attest Cross-Platform Release Provenance (SLSA)
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
-            dist/Tomoyo-*-windows-arm64-portable.zip
-            dist/SHA256SUMS-arm64.txt
+            dist/release/Tomoyo-*
+            dist/release/SHA256SUMS.txt
 
-      - name: Attach Windows ARM64 Assets to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
+          name: "Tomoyo ${{ github.ref_name }}"
+          body_path: dist/release-body.md
+          generate_release_notes: true
           files: |
-            dist/Tomoyo-*-windows-arm64-portable.zip
-            dist/SHA256SUMS-arm64.txt
+            dist/release/Tomoyo-*-windows-x64-setup.exe
+            dist/release/Tomoyo-*-windows-x64-portable.zip
+            dist/release/Tomoyo-*-windows-arm64-portable.zip
+            dist/release/Tomoyo-*-linux-x86_64.tar.gz
+            dist/release/Tomoyo-*-linux-arm64.tar.gz
+            dist/release/SHA256SUMS.txt
