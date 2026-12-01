@@ -39,11 +39,16 @@ impl EnginePref {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct OcrBox { pub x0: u32, pub y0: u32, pub x1: u32, pub y1: u32, pub text: String, pub line_idx: usize, pub conf: f32 }
+
 #[derive(Debug, Clone)]
 pub struct OcrOutput {
     pub text: String,
     pub raw_text: String,
+    pub tsv_text: String,
     pub lines: Vec<String>,
+    pub boxes: Vec<OcrBox>,
     pub lang_tag: String,
     pub src_dims: (u32, u32),
     pub proc_dims: (u32, u32),
@@ -156,17 +161,12 @@ pub fn recognize_image_with_engine(
     if !raw_mode && engine_pref != EnginePref::Winrt {
         if ppocr_ok {
             match crate::ppocr_rec::recognize_bgra_with_ppocr(&orig_bgra, src_w, src_h) {
-                Ok(lines) if !lines.is_empty() => {
-                    let text = lines.join("\r\n");
+                Ok(res) if !res.lines.is_empty() => {
+                    let text = res.lines.join("\r\n");
                     return Ok(OcrOutput {
-                        raw_text: text.clone(),
-                        text,
-                        lines,
-                        lang_tag: "PP-OCRv4".into(),
-                        src_dims: (src_w, src_h),
-                        proc_dims: (src_w, src_h),
-                        elapsed_ms: started.elapsed().as_millis() as u64,
-                        lang_note: None,
+                        raw_text: text.clone(), text, tsv_text: res.tsv_text, lines: res.lines, boxes: res.boxes,
+                        lang_tag: "PP-OCRv4".into(), src_dims: (src_w, src_h), proc_dims: (src_w, src_h),
+                        elapsed_ms: started.elapsed().as_millis() as u64, lang_note: None,
                     });
                 }
                 Ok(_) => {}
@@ -299,15 +299,10 @@ pub fn recognize_image_with_engine(
     let raw_lines = best_lines;
     let raw_text = raw_lines.join("\r\n");
     let lines: Vec<String> = if raw_mode { raw_lines } else { raw_lines.iter().map(|l| clean_cjk_spaces(l)).collect() };
+    let text = lines.join("\r\n");
     Ok(OcrOutput {
-        text: lines.join("\r\n"),
-        raw_text,
-        lines,
-        lang_tag,
-        src_dims: (src_w, src_h),
-        proc_dims: (proc_w, proc_h),
-        elapsed_ms: started.elapsed().as_millis() as u64,
-        lang_note,
+        tsv_text: text.clone(), text, raw_text, lines, boxes: Vec::new(), lang_tag,
+        src_dims: (src_w, src_h), proc_dims: (proc_w, proc_h), elapsed_ms: started.elapsed().as_millis() as u64, lang_note,
     })
 }
 

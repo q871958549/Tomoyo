@@ -191,15 +191,16 @@ fn is_cjk_or_punct_char(c: char) -> bool {
 /// Joins cleaned box strings within one line while preserving wide table/column horizontal gaps (`"  "`).
 pub fn join_line_spans(spans: &[(TextBox, String)], median_h: u32) -> String {
     let mut out = String::new();
+    let mut prev_x1: Option<u32> = None;
     let wide_gap = ((median_h as f32 * 1.8).round() as u32).max(20);
     let tight_gap = ((median_h as f32 * 0.45).round() as u32).max(2);
-    for (i, (bx, text)) in spans.iter().enumerate() {
+    for (bx, text) in spans {
         let part = text.trim();
         if part.is_empty() {
             continue;
         }
-        if i > 0 && !out.is_empty() {
-            let gap = bx.x0.saturating_sub(spans[i - 1].0.x1);
+        if let Some(px1) = prev_x1 && !out.is_empty() {
+            let gap = bx.x0.saturating_sub(px1);
             let prev_cjk = out.chars().last().is_some_and(is_cjk_or_punct_char);
             let next_cjk = part.chars().next().is_some_and(is_cjk_or_punct_char);
             if gap >= wide_gap {
@@ -211,6 +212,7 @@ pub fn join_line_spans(spans: &[(TextBox, String)], median_h: u32) -> String {
             }
         }
         out.push_str(part);
+        prev_x1 = Some(bx.x1);
     }
     out
 }

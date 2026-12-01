@@ -120,6 +120,19 @@ where
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建用户字体目录失败: {e}"))?;
 
     let final_path = dir.join(spec.file_name);
+    if verify_font_file(&final_path, spec.min_bytes).is_ok() {
+        on_progress(96, "registering", &format!("检测到已下载文件，正在直接注册「{}」…", spec.family));
+        register_per_user_font(&final_path, spec.reg_value_name)?;
+        crate::fonts::invalidate_installed_fonts_cache();
+        #[cfg(windows)]
+        crate::dwrite::refresh_system_font_collection();
+        on_progress(100, "done", &format!("已安装并启用「{}」", spec.family));
+        return Ok(FontInstallOutcome {
+            preset_id: spec.preset_id.to_string(),
+            family: spec.family.to_string(),
+            file_path: final_path.to_string_lossy().into_owned(),
+        });
+    }
     let tmp_path = dir.join(format!("{}.tmp", spec.file_name));
     let _ = std::fs::remove_file(&tmp_path);
 

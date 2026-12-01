@@ -136,19 +136,7 @@ pub(crate) fn run_recognize_cli(args: &[String]) {
         Ok(out) => {
             ocr_rpc::persist_last_ocr_snapshot(img_path, &out);
             if json_mode {
-                let snap = serde_json::json!({
-                    "image_path": img_path.to_string_lossy(),
-                    "text": out.text,
-                    "raw_text": out.raw_text,
-                    "lang_tag": out.lang_tag,
-                    "lang_note": out.lang_note,
-                    "lines_count": out.lines.len(),
-                    "chars_count": out.text.chars().count(),
-                    "src_dims": [out.src_dims.0, out.src_dims.1],
-                    "proc_dims": [out.proc_dims.0, out.proc_dims.1],
-                    "elapsed_ms": out.elapsed_ms,
-                });
-                println!("{snap}");
+                println!("{}", ocr_rpc::build_ocr_snapshot_json(img_path, &out));
             } else {
                 println!(
                     "[OCR {} | {} line(s) | {}x{}->{}x{} | {} ms]\n{}",

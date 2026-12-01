@@ -197,9 +197,16 @@ describe('Tomoyo Workbenches & FlowsTab interactions', () => {
     const wv = setupMockWebView();
     window.__TOMOYO_OCR_DATA__ = {
       theme: 'midnight',
-      text: '第一行\n\n第二行',
-      raw_text: '第 一 行\n\n第 二 行',
-      lang_tag: 'zh-Hans-CN',
+      text: '第一行\n\n第二行  B2',
+      raw_text: '第 一 行\n\n第 二 行  B2',
+      tsv_text: '第一行\r\n\r\n第二行\tB2',
+      boxes: [
+        { x0: 10, y0: 8, x1: 60, y1: 24, text: '第一行', line_idx: 0, conf: 0.96 },
+        { x0: 10, y0: 32, x1: 58, y1: 48, text: '第二行', line_idx: 2, conf: 0.94 },
+        { x0: 76, y0: 32, x1: 105, y1: 48, text: 'B2', line_idx: 2, conf: 0.92 },
+      ],
+      image_url: 'data:image/png;base64,iVBORw0KGgo=',
+      lang_tag: 'PP-OCRv4',
       src_dims: [120, 60],
       proc_dims: [240, 120],
       elapsed_ms: 35,
@@ -208,24 +215,46 @@ describe('Tomoyo Workbenches & FlowsTab interactions', () => {
     const app = mount(OcrApp, { target: document.getElementById('app')! });
     flushSync();
 
+    const img = document.querySelector<HTMLImageElement>('.img-wrap img');
+    img?.dispatchEvent(new Event('load'));
+    flushSync();
+
+    const svg = document.querySelector('svg.ocr-svg');
+    expect(svg?.getAttribute('viewBox')).toBe('0 0 120 60');
+    const rects = [...document.querySelectorAll('svg.ocr-svg rect')];
+    expect(rects).toHaveLength(3);
+
+    rects[1]?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    flushSync();
+    const ta = document.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(ta.value.substring(ta.selectionStart, ta.selectionEnd)).toBe('第二行  B2');
+
+    rects[2]?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    flushSync();
+    expect(wv.posted.some((m) => m.cmd === 'copy_text' && m.text === 'B2')).toBe(true);
+
     const findBtn = (label: string) =>
       [...document.querySelectorAll<HTMLButtonElement>('header button')].find((b) => b.textContent?.includes(label));
 
+    findBtn('复制表格')?.click();
+    flushSync();
+    expect(wv.posted.some((m) => m.cmd === 'copy_text' && m.text === '第一行\r\n\r\n第二行\tB2')).toBe(true);
+
     findBtn('合并单行')?.click();
     flushSync();
-    expect(document.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('第一行 第二行');
+    expect(ta.value).toBe('第一行 第二行  B2');
 
     findBtn('复制全文')?.click();
     flushSync();
-    expect(wv.posted.some((m) => m.cmd === 'copy_text' && m.text === '第一行 第二行')).toBe(true);
+    expect(wv.posted.some((m) => m.cmd === 'copy_text' && m.text === '第一行 第二行  B2')).toBe(true);
 
     findBtn('一键翻译')?.click();
     flushSync();
-    expect(wv.posted.some((m) => m.cmd === 'open_plugin_ui' && m.plugin_id === 'dev.tomoyo.translate' && m.query === '第一行 第二行')).toBe(true);
+    expect(wv.posted.some((m) => m.cmd === 'open_plugin_ui' && m.plugin_id === 'dev.tomoyo.translate' && m.query === '第一行 第二行  B2')).toBe(true);
 
     findBtn('原始输出')?.click();
     flushSync();
-    expect(document.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('第 一 行\n\n第 二 行');
+    expect(ta.value).toBe('第 一 行\n\n第 二 行  B2');
 
     unmount(app);
   });

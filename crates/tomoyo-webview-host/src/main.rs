@@ -22,6 +22,8 @@ mod hotkey_capture;
 #[cfg(windows)]
 mod hotkey_doctor;
 #[cfg(windows)]
+mod hotkey_probe;
+#[cfg(windows)]
 mod hotkey_signatures;
 #[cfg(windows)]
 mod inline_dock;
@@ -47,6 +49,8 @@ mod win_host;
 mod win_msg;
 #[cfg(windows)]
 mod win_theme;
+#[cfg(windows)]
+mod win_wndproc;
 #[cfg(windows)]
 mod win_workers;
 

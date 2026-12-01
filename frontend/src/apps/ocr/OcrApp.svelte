@@ -1,42 +1,45 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import {
-    Copy,
-    Download,
-    ExternalLink,
-    FileCode2,
-    Languages,
-    ListX,
-    Maximize2,
-    Minimize2,
-    Pin,
-    RefreshCw,
-    Scissors,
-    Settings,
-    Sparkles,
-    WrapText,
-    X,
+    Copy, Download, ExternalLink, FileCode2, Languages, ListX, Maximize2,
+    Minimize2, Pin, RefreshCw, ScanText, Scissors, Settings, Sparkles, Table2, WrapText, X,
   } from '@lucide/svelte';
   import { applyThemeClass, installErrorTelemetry, postHost } from '../../lib/ipc';
   import Button from '../../lib/ui/Button.svelte';
 
+  interface OcrBox { x0: number; y0: number; x1: number; y1: number; text: string; line_idx: number; conf: number; }
   interface OcrBoot {
-    theme?: string; text?: string; raw_text?: string; image_path?: string; image_url?: string;
-    lang_tag?: string; lang_note?: string; src_dims?: [number, number]; proc_dims?: [number, number]; elapsed_ms?: number;
-    ppocr_installed?: boolean;
+    theme?: string; text?: string; raw_text?: string; tsv_text?: string; boxes?: OcrBox[];
+    image_path?: string; image_url?: string; lang_tag?: string; lang_note?: string;
+    src_dims?: [number, number]; proc_dims?: [number, number]; elapsed_ms?: number; ppocr_installed?: boolean;
   }
 
   const initialBoot = (window.__TOMOYO_OCR_DATA__ ?? {}) as OcrBoot;
   let boot = $state<OcrBoot>({ ...initialBoot });
 
   let text = $state(initialBoot.text || '');
-  let showingRaw = $state(false);
-  let actualZoom = $state(false);
-  let pinnedTop = $state(false);
-  let imgLoaded = $state(false);
-  let engineBusy = $state(false);
+  let showingRaw = $state(false), actualZoom = $state(false), pinnedTop = $state(false);
+  let imgLoaded = $state(false), engineBusy = $state(false), showBoxes = $state(true);
+  let activeBoxIdx = $state<number | null>(null), hoveredBoxIdx = $state<number | null>(null);
+  let natDims = $state<[number, number]>([0, 0]);
   let toast = $state(initialBoot.text ? '已加载最近一次 OCR 识别结果' : '正在通过插件 RPC 加载最近一次 OCR 结果…');
   let taEl: HTMLTextAreaElement | undefined = $state();
+
+  let boxes = $derived(Array.isArray(boot.boxes) ? boot.boxes : []);
+  let svgW = $derived(boot.src_dims?.[0] || natDims[0]);
+  let svgH = $derived(boot.src_dims?.[1] || natDims[1]);
+  let hasTsvTable = $derived(Boolean(boot.tsv_text?.includes('\t') || / {2,}/.test(text)));
+  let previewIdx = $derived(hoveredBoxIdx ?? activeBoxIdx);
+  let previewBox = $derived(previewIdx !== null ? boxes[previewIdx] ?? null : null);
+
+  function applyBootResult(data: OcrBoot, nextToast: string) {
+    boot = { ...boot, ...data };
+    showingRaw = false;
+    activeBoxIdx = null;
+    hoveredBoxIdx = null;
+    text = data.text || '';
+    toast = nextToast;
+  }
 
   async function hydrateFromPlugin(fallbackImg = '') {
     if (!window.tomoyo?.callPlugin) return;
@@ -48,13 +51,8 @@
       try {
         const res = await window.tomoyo.callPlugin<OcrBoot>('re_recognize', { image_path: imgPath });
         if (res && typeof res === 'object') {
-          boot = { ...boot, ...res };
-          showingRaw = false;
           imgLoaded = false;
-          text = res.text || '';
-          toast = text
-            ? `✓ ${res.lang_tag || 'OCR'} 识别完成（${res.elapsed_ms || 0} ms）`
-            : '未在截图中识别到可读文本';
+          applyBootResult(res, res.text ? `✓ ${res.lang_tag || 'OCR'} 识别完成（${res.elapsed_ms || 0} ms）` : '未在截图中识别到可读文本');
         }
       } catch (err) {
         toast = `离线识图失败：${String(err)}`;
@@ -66,11 +64,8 @@
     try {
       const data = await window.tomoyo.callPlugin<OcrBoot>('get_last_ocr', { image_path: raw });
       if (data && typeof data === 'object') {
-        boot = { ...boot, ...data };
-        showingRaw = false;
         imgLoaded = false;
-        text = data.text || '';
-        toast = text ? '已加载最近一次 OCR 识别结果' : '暂无最近一次 OCR 识别记录';
+        applyBootResult(data, data.text ? '已加载最近一次 OCR 识别结果' : '暂无最近一次 OCR 识别记录');
       }
     } catch (err) {
       toast = `加载 OCR 结果失败：${String(err)}`;
@@ -86,12 +81,10 @@
       boot = { ...boot, ppocr_installed: true };
       if (boot.image_path) {
         const res = await window.tomoyo.callPlugin<OcrBoot>('re_recognize', { image_path: boot.image_path, engine: 'ppocr' });
-        if (res && typeof res === 'object') {
-          boot = { ...boot, ...res };
-          text = res.text || '';
-        }
+        if (res && typeof res === 'object') applyBootResult(res, '✓ 已安装 PP-OCRv4 高精度引擎并重新识别');
+      } else {
+        toast = '✓ 已安装 PP-OCRv4 高精度引擎';
       }
-      toast = '✓ 已安装 PP-OCRv4 高精度引擎并重新识别';
     } catch (err) {
       toast = `安装 PP-OCRv4 失败：${String(err)}`;
     } finally {
@@ -105,12 +98,7 @@
     toast = `正在使用 ${eng === 'ppocr' ? 'PP-OCRv4' : 'WinRT'} 重新识别…`;
     try {
       const res = await window.tomoyo.callPlugin<OcrBoot>('re_recognize', { image_path: boot.image_path, engine: eng });
-      if (res && typeof res === 'object') {
-        boot = { ...boot, ...res };
-        showingRaw = false;
-        text = res.text || '';
-        toast = `✓ 已切换 ${res.lang_tag || eng} 重识（${res.elapsed_ms || 0} ms）`;
-      }
+      if (res && typeof res === 'object') applyBootResult(res, `✓ 已切换 ${res.lang_tag || eng} 重识（${res.elapsed_ms || 0} ms）`);
     } catch (err) {
       toast = `切换引擎重识失败：${String(err)}`;
     } finally {
@@ -136,6 +124,36 @@
     if (!sel) { toast = '请先在右侧文本框划选内容'; return; }
     postHost({ cmd: 'copy_text', text: sel });
     toast = `✓ 已复制选中（${sel.length} 字）`;
+  }
+
+  function copyTsv() {
+    const out = boot.tsv_text || text.split(/\r?\n/).map((l) => l.trim().replace(/ {2,}/g, '\t')).join('\r\n');
+    if (!out.trim()) { toast = '当前没有可复制的表格内容'; return; }
+    postHost({ cmd: 'copy_text', text: out });
+    toast = '✓ 已复制为表格 TSV（可直接粘贴进 Excel / 飞书分列）';
+  }
+
+  function copyBox(b: OcrBox) {
+    postHost({ cmd: 'copy_text', text: b.text });
+    toast = `✓ 已复制选中区块「${b.text.slice(0, 24)}」`;
+  }
+
+  function focusBox(i: number, copyNow = false) {
+    const b = boxes[i];
+    if (!b) return;
+    activeBoxIdx = i;
+    if (copyNow) { copyBox(b); return; }
+    if (!taEl) return;
+    const lines = text.split('\n');
+    const idx = Math.max(0, Math.min(b.line_idx, lines.length - 1));
+    let start = 0;
+    for (let k = 0; k < idx; k++) start += lines[k]!.length + 1;
+    const end = start + lines[idx]!.replace(/\r$/, '').length;
+    taEl.focus();
+    taEl.setSelectionRange(start, end);
+    const lh = parseFloat(getComputedStyle(taEl).lineHeight) || 23;
+    taEl.scrollTop = Math.max(0, idx * lh - taEl.clientHeight * 0.35);
+    toast = `定位第 ${idx + 1} 行：${b.text.slice(0, 28)} (${Math.round(b.conf * 100)}%)`;
   }
 
   function mergeSingleLine() {
@@ -174,16 +192,19 @@
     postHost({ cmd: 'toggle_pin_topmost' });
   }
 
+  function onImgLoad(e: Event) {
+    const el = e.currentTarget as HTMLImageElement;
+    imgLoaded = true;
+    if (el.naturalWidth > 0 && el.naturalHeight > 0) natDims = [el.naturalWidth, el.naturalHeight];
+  }
+
   onMount(() => {
     installErrorTelemetry('ocr_viewer');
     applyThemeClass(window.tomoyo?.theme || boot.theme || 'dark');
     if (window.tomoyo?.callPlugin) {
       void hydrateFromPlugin(window.tomoyo.initialQuery || boot.image_path || '');
-      window.tomoyo.onEnter?.((action) => {
-        if (action?.payload) void hydrateFromPlugin(action.payload);
-      });
+      window.tomoyo.onEnter?.((action) => { if (action?.payload) void hydrateFromPlugin(action.payload); });
     }
-
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); copyAll(); }
       else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); togglePin(); }
@@ -206,6 +227,7 @@
     <div class="ocr-acts">
       <Button variant="primary" size="sm" onclick={copyAll}><Copy size={13} />复制全文</Button>
       <Button variant="secondary" size="sm" onclick={copySelection}><Scissors size={13} />复制选中</Button>
+      <Button variant={hasTsvTable ? 'secondary' : 'ghost'} size="sm" onclick={copyTsv}><Table2 size={13} />复制表格</Button>
       <Button variant="secondary" size="sm" onclick={translateText}><Languages size={13} />一键翻译</Button>
       <Button variant="secondary" size="sm" onclick={polishWithAi}><Sparkles size={13} />AI 精校</Button>
       <Button variant="ghost" size="sm" onclick={mergeSingleLine}><WrapText size={13} />合并单行</Button>
@@ -230,65 +252,102 @@
     <section class="pane-img">
       <div class="pane-bar">
         <span class="img-name">{imgName}</span>
-        <Button variant="ghost" size="sm" onclick={() => (actualZoom = !actualZoom)}>
-          {#if actualZoom}<Minimize2 size={13} />适应窗口{:else}<Maximize2 size={13} />100% 原图{/if}
-        </Button>
+        <div class="pane-tools">
+          {#if boxes.length > 0}
+            <Button variant="ghost" size="sm" active={showBoxes} onclick={() => (showBoxes = !showBoxes)}>
+              <ScanText size={13} />框选 ({boxes.length})
+            </Button>
+          {/if}
+          <Button variant="ghost" size="sm" onclick={() => (actualZoom = !actualZoom)}>
+            {#if actualZoom}<Minimize2 size={13} />适应窗口{:else}<Maximize2 size={13} />100% 原图{/if}
+          </Button>
+        </div>
       </div>
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="stage {actualZoom ? 'is-actual' : ''}" onclick={() => (actualZoom = !actualZoom)}>
         {#if boot.image_url}
-          <img
-            src={boot.image_url}
-            alt="OCR Source"
-            style:display={imgLoaded ? 'block' : 'none'}
-            onload={() => (imgLoaded = true)}
-          />
+          <div class="img-wrap">
+            <img src={boot.image_url} alt="OCR Source" style:display={imgLoaded ? 'block' : 'none'} onload={onImgLoad} />
+            {#if imgLoaded && showBoxes && boxes.length > 0 && svgW > 0 && svgH > 0}
+              <svg class="ocr-svg" viewBox={`0 0 ${svgW} ${svgH}`} preserveAspectRatio="xMidYMid meet">
+                {#each boxes as b, i}
+                  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+                  <rect
+                    x={b.x0}
+                    y={b.y0}
+                    width={Math.max(1, b.x1 - b.x0)}
+                    height={Math.max(1, b.y1 - b.y0)}
+                    class="ocr-box {activeBoxIdx === i ? 'is-active' : ''} {hoveredBoxIdx === i ? 'is-hover' : ''}"
+                    vector-effect="non-scaling-stroke"
+                    onclick={(e) => { e.stopPropagation(); focusBox(i, e.ctrlKey || e.metaKey); }}
+                    ondblclick={(e) => { e.stopPropagation(); copyBox(b); }}
+                    onmouseenter={() => (hoveredBoxIdx = i)}
+                    onmouseleave={() => (hoveredBoxIdx = null)}
+                  ><title>{b.text} ({Math.round(b.conf * 100)}% · 双击复制)</title></rect>
+                {/each}
+              </svg>
+            {/if}
+          </div>
         {/if}
         {#if !imgLoaded}
           <span class="t-desc">{engineBusy ? '正在离线高速识图…' : '原图未加载'}</span>
         {/if}
       </div>
+      {#if previewBox}
+        <div class="box-strip">
+          <span class="t-pill">L{previewBox.line_idx + 1} · {Math.round(previewBox.conf * 100)}%</span>
+          <span class="box-txt" title={previewBox.text}>{previewBox.text}</span>
+          <Button variant="ghost" size="sm" onclick={() => previewBox && copyBox(previewBox)}>复制此框</Button>
+        </div>
+      {/if}
     </section>
 
     <section class="pane-txt">
       <div class="pane-bar">
         <span>识别文本（可直接修改、划选、复制）</span>
-        <span class="t-pill">{showingRaw ? '原始 WinRT' : '智能清洗'}</span>
+        <span class="t-pill">{showingRaw ? '原始输出' : '智能清洗'}</span>
       </div>
-      {#if boot.lang_note}
-        <div class="warn-bar">⚠ {boot.lang_note}</div>
-      {/if}
+      {#if boot.lang_note}<div class="warn-bar">⚠ {boot.lang_note}</div>{/if}
       <textarea bind:this={taEl} bind:value={text} spellcheck="false"></textarea>
     </section>
   </div>
 
   <footer class="wb-foot">
     <span class="wb-foot-toast">{toast}</span>
-    <span>Ctrl+Shift+C 复制全文 · Ctrl+Shift+T 置顶 · Esc 关闭释放内存</span>
+    <span>单击框定位行 · 双击框速抄 · Ctrl+Shift+C 全文 · Esc 释放</span>
   </footer>
 </div>
 
 <style>
-  .ocr-meta, .ocr-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .ocr-meta, .ocr-acts, .pane-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .ocr-work { flex: 1; display: flex; min-height: 0; overflow: hidden; }
   .pane-img { width: 46%; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--img-stage); min-width: 0; }
   .pane-txt { flex: 1; display: flex; flex-direction: column; background: var(--surface); min-width: 0; }
   .pane-bar {
     height: 36px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between;
-    background: var(--sidebar); border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted);
+    background: var(--sidebar); border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); gap: 8px;
   }
-  .img-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .stage { flex: 1; overflow: auto; display: flex; align-items: center; justify-content: center; padding: 14px; cursor: zoom-in; }
+  .img-name, .box-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stage {
+    flex: 1; min-height: 0; overflow: auto; container-type: size;
+    display: flex; align-items: center; justify-content: center; padding: 14px; cursor: zoom-in;
+  }
   .stage.is-actual { align-items: flex-start; justify-content: flex-start; cursor: zoom-out; }
-  .stage img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; box-shadow: var(--shadow-pop); }
-  .stage.is-actual img { max-width: none; max-height: none; }
-  .warn-bar {
-    margin: 10px 12px 0; padding: 8px 11px; border-radius: 8px;
-    background: var(--warn-soft); border: 1px solid var(--warn); color: var(--warn); font-size: 12px;
+  .img-wrap { position: relative; display: inline-block; line-height: 0; border-radius: 6px; box-shadow: var(--shadow-pop); }
+  .stage:not(.is-actual) .img-wrap img { display: block; width: auto; height: auto; max-width: calc(100cqw - 28px); max-height: calc(100cqh - 28px); border-radius: 6px; }
+  .stage.is-actual .img-wrap img { display: block; width: auto; height: auto; max-width: none; max-height: none; border-radius: 6px; }
+  .ocr-svg { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 6px; overflow: visible; }
+  .ocr-box { fill: rgba(59, 130, 246, 0.08); stroke: rgba(59, 130, 246, 0.45); stroke-width: 1.5px; cursor: pointer; transition: fill 0.1s ease, stroke 0.1s ease; }
+  .ocr-box.is-hover { fill: rgba(59, 130, 246, 0.18); stroke: var(--accent); stroke-width: 2px; }
+  .ocr-box.is-active { fill: rgba(16, 185, 129, 0.22); stroke: var(--ok); stroke-width: 2.2px; }
+  .box-strip {
+    height: 34px; padding: 0 10px; display: flex; align-items: center; gap: 8px;
+    background: var(--sidebar); border-top: 1px solid var(--border); font-size: 12px; color: var(--text);
   }
+  .box-txt { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 11.5px; }
+  .warn-bar { margin: 10px 12px 0; padding: 8px 11px; border-radius: 8px; background: var(--warn-soft); border: 1px solid var(--warn); color: var(--warn); font-size: 12px; }
   .pane-txt textarea {
     flex: 1; width: 100%; border: 0; outline: none; resize: none; padding: 14px 16px;
-    background: transparent; color: var(--text); font-family: var(--font-ui);
-    font-size: 13.5px; line-height: 1.7;
+    background: transparent; color: var(--text); font-family: var(--font-ui); font-size: 13.5px; line-height: 1.7;
   }
 </style>

@@ -139,14 +139,32 @@ pub fn execute_ocr_file_action(req: &ExecuteRequest) -> ExecuteResponse {
 }
 
 const MAX_INLINE_IMG_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_SERIALIZED_BOXES: usize = 400;
 
-pub fn persist_last_ocr_snapshot(img_path: &Path, out: &OcrOutput) {
-    let dir = tomoyo_data_dir().join("logs");
-    let _ = std::fs::create_dir_all(&dir);
-    let snap = json!({
+pub fn build_ocr_snapshot_json(img_path: &Path, out: &OcrOutput) -> Value {
+    let boxes: Vec<Value> = out
+        .boxes
+        .iter()
+        .take(MAX_SERIALIZED_BOXES)
+        .map(|b| {
+            json!({
+                "x0": b.x0,
+                "y0": b.y0,
+                "x1": b.x1,
+                "y1": b.y1,
+                "text": b.text,
+                "line_idx": b.line_idx,
+                "conf": (b.conf.clamp(0.0, 1.0) * 1000.0).round() / 1000.0,
+            })
+        })
+        .collect();
+    json!({
         "image_path": img_path.to_string_lossy(),
         "text": out.text,
         "raw_text": out.raw_text,
+        "tsv_text": out.tsv_text,
+        "boxes": boxes,
+        "boxes_count": out.boxes.len(),
         "lang_tag": out.lang_tag,
         "lang_note": out.lang_note,
         "lines_count": out.lines.len(),
@@ -154,7 +172,13 @@ pub fn persist_last_ocr_snapshot(img_path: &Path, out: &OcrOutput) {
         "src_dims": [out.src_dims.0, out.src_dims.1],
         "proc_dims": [out.proc_dims.0, out.proc_dims.1],
         "elapsed_ms": out.elapsed_ms,
-    });
+    })
+}
+
+pub fn persist_last_ocr_snapshot(img_path: &Path, out: &OcrOutput) {
+    let dir = tomoyo_data_dir().join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    let snap = build_ocr_snapshot_json(img_path, out);
     let _ = std::fs::write(dir.join("last_ocr.json"), snap.to_string());
 }
 

@@ -14,25 +14,21 @@ use tomoyo_core::{Lang, TypographyConfig};
 use tomoyo_plugin_host::StdioOneShotSpec;
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, ScreenToClient, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_CONTROL, VK_DOWN,
-    VK_ESCAPE, VK_RETURN, VK_UP,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetCursorPos,
-    GetWindowLongPtrW, GetWindowRect, LoadCursorW, PostMessageW, RegisterClassExW, SetCursor,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_DROPSHADOW, GWLP_USERDATA, HWND_TOPMOST,
-    IDC_ARROW, IDC_HAND, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_SHOW, WM_ACTIVATE, WM_ACTIVATEAPP,
-    WM_APP, WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WNDCLASSEXW, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowLongPtrW,
+    GetWindowRect, LoadCursorW, RegisterClassExW, SetCursor, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, CS_DROPSHADOW, GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW, IDC_HAND,
+    SWP_SHOWWINDOW, SW_SHOW, WM_ACTIVATE, WM_ACTIVATEAPP, WM_APP, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_PAINT,
+    WM_SETCURSOR, WNDCLASSEXW, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-const WM_APP_SP_TRANS_READY: u32 = WM_APP + 60;
+pub(super) const WM_APP_SP_TRANS_READY: u32 = WM_APP + 60;
 const WM_APP_SP_DISMISS: u32 = WM_APP + 61;
 
 static REGISTER_CLASS: Once = Once::new();
@@ -61,28 +57,28 @@ pub struct SuperPanelLaunch {
     pub translate_enabled: bool,
 }
 
-struct PanelState {
-    hwnd: HWND,
-    host_hwnd: HWND,
-    exec_msg: u32,
-    exec_slot: Arc<Mutex<Option<SuperPanelExec>>>,
-    translate_spec: Option<StdioOneShotSpec>,
+pub(super) struct PanelState {
+    pub(super) hwnd: HWND,
+    pub(super) host_hwnd: HWND,
+    pub(super) exec_msg: u32,
+    pub(super) exec_slot: Arc<Mutex<Option<SuperPanelExec>>>,
+    pub(super) translate_spec: Option<StdioOneShotSpec>,
     pal: ThemePalette,
-    lang: Lang,
+    pub(super) lang: Lang,
     fonts: FontPack,
-    scale: f32,
-    anchor: POINT,
+    pub(super) scale: f32,
+    pub(super) anchor: POINT,
     opened_at: Instant,
-    seq: u64,
-    ctx: SuperContext,
-    trans: InlineTransState,
-    trans_slot: Arc<Mutex<Option<TransOutcome>>>,
-    translate_enabled: bool,
-    actions: Vec<SuperAction>,
-    layout: SuperPanelLayout,
-    hovered: Option<SuperHit>,
+    pub(super) seq: u64,
+    pub(super) ctx: SuperContext,
+    pub(super) trans: InlineTransState,
+    pub(super) trans_slot: Arc<Mutex<Option<TransOutcome>>>,
+    pub(super) translate_enabled: bool,
+    pub(super) actions: Vec<SuperAction>,
+    pub(super) layout: SuperPanelLayout,
+    pub(super) hovered: Option<SuperHit>,
     pressed_hit: Option<SuperHit>,
-    selected_row: Option<usize>,
+    pub(super) selected_row: Option<usize>,
     mouse_tracked: bool,
     surface: Option<DibSurface>,
 }
@@ -168,7 +164,7 @@ pub fn open_super_panel(cfg: SuperPanelLaunch) {
     }
 }
 
-fn sync_actual_panel_bounds(hwnd: HWND, fx: i32, fy: i32, fw: i32, fh: i32, fresh: bool) {
+pub(super) fn sync_actual_panel_bounds(hwnd: HWND, fx: i32, fy: i32, fw: i32, fh: i32, fresh: bool) {
     let mut wr = RECT::default();
     let (bx, by, bw, bh) = if unsafe { GetWindowRect(hwnd, &mut wr).is_ok() } {
         (wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top)
@@ -176,128 +172,6 @@ fn sync_actual_panel_bounds(hwnd: HWND, fx: i32, fy: i32, fw: i32, fh: i32, fres
         (fx, fy, fw, fh)
     };
     trigger::set_panel_bounds(hwnd, bx, by, bw, bh, WM_APP_SP_DISMISS, fresh);
-}
-
-impl PanelState {
-    fn relayout_and_repaint(&mut self) {
-        self.layout = compute_layout(&self.ctx, &self.trans, self.actions.len());
-        let w_px = (self.layout.w_dip * self.scale).round() as i32;
-        let h_px = (self.layout.h_dip * self.scale).round() as i32;
-        let (x, y) = place_near_cursor(self.anchor, w_px, h_px);
-        unsafe {
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w_px, h_px, SWP_NOACTIVATE);
-        }
-        sync_actual_panel_bounds(self.hwnd, x, y, w_px, h_px, false);
-        let mut pt = POINT::default();
-        if unsafe { GetCursorPos(&mut pt).is_ok() && ScreenToClient(self.hwnd, &mut pt).as_bool() } {
-            self.hovered = self.layout.hit_test(pt.x as f32 / self.scale, pt.y as f32 / self.scale);
-        }
-        unsafe { let _ = InvalidateRect(Some(self.hwnd), None, false); }
-    }
-
-    fn dispatch_and_close(&mut self, kind: SuperActionKind) {
-        if let Ok(mut g) = self.exec_slot.lock() {
-            *g = Some(SuperPanelExec { kind });
-        }
-        unsafe {
-            let _ = PostMessageW(Some(self.host_hwnd), self.exec_msg, WPARAM(0), LPARAM(0));
-        }
-        close_active_panel();
-    }
-
-    fn trigger_hit(&mut self, hit: SuperHit) {
-        match hit {
-            SuperHit::CopyTranslation => {
-                if let InlineTransState::Ready { translated, .. } = &self.trans {
-                    let txt = translated.clone();
-                    let toast = self.lang.pick("✓ 已复制译文", "✓ Copied translation").to_string();
-                    self.dispatch_and_close(SuperActionKind::CopyText { text: txt, toast });
-                }
-            }
-            SuperHit::OpenTranslator => {
-                let src = self.ctx.selected_text().unwrap_or_default().to_string();
-                self.dispatch_and_close(SuperActionKind::OpenTranslator(src));
-            }
-            SuperHit::Row(idx) => {
-                let Some(act) = self.actions.get(idx).cloned() else {
-                    return;
-                };
-                match act.kind {
-                    SuperActionKind::QuickTranslate => {
-                        if let InlineTransState::Ready { translated, .. } = &self.trans {
-                            let txt = translated.clone();
-                            let toast = self.lang.pick("✓ 已复制译文", "✓ Copied translation").to_string();
-                            self.dispatch_and_close(SuperActionKind::CopyText { text: txt, toast });
-                        } else if self.translate_enabled
-                            && let Some(spec) = self.translate_spec.clone()
-                            && let Some(text) = self.ctx.selected_text().map(str::to_string)
-                        {
-                            self.trans = InlineTransState::Loading;
-                            spawn_inline_translate(
-                                text,
-                                spec,
-                                Arc::clone(&self.trans_slot),
-                                self.hwnd,
-                                WM_APP_SP_TRANS_READY,
-                                self.seq,
-                                self.lang,
-                            );
-                            self.relayout_and_repaint();
-                        }
-                    }
-                    other => self.dispatch_and_close(other),
-                }
-            }
-        }
-    }
-
-    fn handle_key(&mut self, vk: u16) {
-        if vk == VK_ESCAPE.0 {
-            close_active_panel();
-            return;
-        }
-        let ctrl = unsafe { (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0 };
-        if ctrl && vk == b'C' as u16 {
-            if let InlineTransState::Ready { translated, .. } = &self.trans {
-                let txt = translated.clone();
-                let toast = self.lang.pick("✓ 已复制译文", "✓ Copied translation").to_string();
-                self.dispatch_and_close(SuperActionKind::CopyText { text: txt, toast });
-            } else if let Some(raw) = self.ctx.selected_text() {
-                let toast = self.lang.pick("✓ 已复制文本", "✓ Copied text").to_string();
-                self.dispatch_and_close(SuperActionKind::CopyText { text: raw.to_string(), toast });
-            }
-            return;
-        }
-        if (b'1' as u16..=b'6' as u16).contains(&vk) {
-            let idx = (vk - b'1' as u16) as usize;
-            if idx < self.actions.len() {
-                self.trigger_hit(SuperHit::Row(idx));
-            }
-            return;
-        }
-        let n = self.actions.len();
-        if n == 0 {
-            return;
-        }
-        if vk == VK_RETURN.0 {
-            if let Some(idx) = self.selected_row {
-                self.trigger_hit(SuperHit::Row(idx));
-            } else if matches!(self.trans, InlineTransState::Ready { .. }) {
-                self.trigger_hit(SuperHit::CopyTranslation);
-            } else {
-                self.trigger_hit(SuperHit::Row(0));
-            }
-            return;
-        }
-        let next = match vk {
-            x if x == VK_DOWN.0 => self.selected_row.map(|c| (c + 1) % n).unwrap_or(0),
-            x if x == VK_UP.0 => self.selected_row.map(|c| (c + n - 1) % n).unwrap_or(n - 1),
-            _ => return,
-        };
-        self.selected_row = Some(next);
-        self.hovered = Some(SuperHit::Row(next));
-        unsafe { let _ = InvalidateRect(Some(self.hwnd), None, false); }
-    }
 }
 
 unsafe extern "system" fn super_panel_wndproc(

@@ -5,9 +5,12 @@ mod ocr_cli;
 mod ocr_engine;
 #[cfg(not(windows))]
 mod ocr_linux;
+mod ocr_net_tokens;
 mod ocr_postprocess;
 mod ocr_preprocess;
 mod ocr_rpc;
+#[cfg(windows)]
+mod ocr_tsv;
 #[cfg(windows)]
 mod ort_ffi;
 #[cfg(windows)]

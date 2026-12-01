@@ -5,6 +5,7 @@ pub mod context_probe;
 pub mod inline_trans;
 pub mod panel_layout;
 pub mod panel_paint;
+mod panel_input;
 pub mod panel_wnd;
 pub mod trigger;
 mod trigger_guard;

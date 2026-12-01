@@ -37,6 +37,7 @@ mod overlay_cursor;
 mod overlay_draw;
 #[cfg(windows)]
 mod overlay_hud_labels;
+mod overlay_icon_glyphs;
 mod overlay_icons;
 #[cfg(windows)]
 mod overlay_ime;
@@ -49,6 +50,7 @@ mod overlay_text;
 #[cfg(windows)]
 mod overlay_text_editor;
 mod overlay_toolbar;
+mod overlay_toolbar_sub;
 #[cfg(windows)]
 mod pin_card;
 #[cfg(windows)]

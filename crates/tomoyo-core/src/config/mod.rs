@@ -2,6 +2,7 @@
 
 mod autostart;
 mod capture;
+mod capture_hotkeys;
 mod hotkey;
 mod local_override;
 mod modules;
@@ -13,7 +14,8 @@ mod typography;
 pub use autostart::{
     heal_windows_autostart_if_blocked, is_autostart_enabled, set_autostart_enabled,
 };
-pub use capture::{sanitize_capture_config, CaptureConfig, CaptureToolHotkeys};
+pub use capture::{sanitize_capture_config, CaptureConfig};
+pub use capture_hotkeys::CaptureToolHotkeys;
 pub use sections::{
     default_ev_favorites, AppsConfig, ClipboardConfig, EverythingConfig, EverythingFavorite,
     SuperPanelConfig, UpdateConfig, WebSearchEngine, WindowConfig,

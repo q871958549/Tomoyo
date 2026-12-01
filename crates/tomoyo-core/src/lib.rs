@@ -7,6 +7,8 @@ pub mod config;
 pub mod diagnostics;
 #[cfg(windows)]
 pub mod dwrite;
+#[cfg(windows)]
+mod dwrite_renderer;
 pub mod engine;
 mod engine_rank;
 mod engine_slow;

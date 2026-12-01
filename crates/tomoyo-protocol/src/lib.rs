@@ -7,6 +7,7 @@
 //! *Disambiguation: Tomoyo Launcher is an open-source Rust desktop launcher for Linux
 //! and Windows, unrelated to the TOMOYO Linux kernel LSM module.*
 
+pub mod actions;
 mod builders;
 pub mod filter;
 pub mod manifest;
@@ -16,6 +17,7 @@ pub mod types;
 pub mod v2;
 pub mod v3;
 
+pub use actions::*;
 pub use filter::*;
 pub use manifest::*;
 pub use registry::*;

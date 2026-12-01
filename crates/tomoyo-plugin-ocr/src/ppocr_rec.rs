@@ -1,13 +1,21 @@
 //! Pure-Rust PP-OCRv4 SVTR recognition preprocessing, width-bucketed batching, CTC decoding, and layout assembly.
 
+use crate::ocr_engine::OcrBox;
 use crate::ocr_postprocess::clean_cjk_spaces;
 use crate::ocr_preprocess::{estimate_bg_rgb, pad_bgra};
+use crate::ocr_tsv::{build_tsv_text, DecodedSpan};
 use crate::ort_ffi::OrtSessionHandle;
 use crate::ppocr_det::{extract_det_boxes, prepare_det_input, TextBox};
 use crate::ppocr_layout::{join_line_spans, median_box_height, order_reading_lines};
 use crate::ppocr_models::model_paths;
 use std::path::Path;
 use std::sync::OnceLock;
+
+pub struct PpocrResult {
+    pub lines: Vec<String>,
+    pub tsv_text: String,
+    pub boxes: Vec<OcrBox>,
+}
 
 const REC_H: u32 = 48;
 
@@ -154,9 +162,9 @@ fn run_rec_box(rt: &PpocrRuntime, bgra: &[u8], w: u32, h: u32, bx: TextBox) -> R
 }
 
 /// Runs PP-OCRv4 Mobile detection + width-bucketed batch recognition over raw BGRA pixels.
-pub fn recognize_bgra_with_ppocr(bgra: &[u8], src_w: u32, src_h: u32) -> Result<Vec<String>, String> {
+pub fn recognize_bgra_with_ppocr(bgra: &[u8], src_w: u32, src_h: u32) -> Result<PpocrResult, String> {
     if src_w < 2 || src_h < 2 {
-        return Ok(Vec::new());
+        return Ok(PpocrResult { lines: Vec::new(), tsv_text: String::new(), boxes: Vec::new() });
     }
     let rt = runtime()?;
     let bg = estimate_bg_rgb(bgra, src_w, src_h);
@@ -167,23 +175,17 @@ pub fn recognize_bgra_with_ppocr(bgra: &[u8], src_w: u32, src_h: u32) -> Result<
     let layout_lines = order_reading_lines(&boxes);
 
     let mut crops = Vec::with_capacity(boxes.len());
+    let mut decoded: Vec<Vec<DecodedSpan>> = Vec::with_capacity(layout_lines.len());
     for (li, line) in layout_lines.iter().enumerate() {
+        let mut row = Vec::with_capacity(line.boxes.len());
         for (bi, &bx) in line.boxes.iter().enumerate() {
             let (tensor, rec_w) = prepare_rec_crop(bgra, src_w, src_h, bx);
             crops.push(CropTask { line_idx: li, box_idx: bi, rec_w, tensor });
+            row.push(DecodedSpan { bx, text: String::new(), conf: 0.0 });
         }
+        decoded.push(row);
     }
     crops.sort_by_key(|c| c.rec_w);
-
-    let mut decoded: Vec<Vec<(TextBox, String)>> = layout_lines
-        .iter()
-        .map(|l| vec![(l.boxes[0], String::new()); l.boxes.len()])
-        .collect();
-    for (li, line) in layout_lines.iter().enumerate() {
-        for (bi, &bx) in line.boxes.iter().enumerate() {
-            decoded[li][bi].0 = bx;
-        }
-    }
 
     let (mut total_conf, mut box_cnt) = (0.0f32, 0usize);
     let mut start = 0usize;
@@ -196,7 +198,8 @@ pub fn recognize_bgra_with_ppocr(bgra: &[u8], src_w: u32, src_h: u32) -> Result<
         let batch_out = run_rec_batch(rt, &crops[start..end])?;
         for (crop, (txt, conf)) in crops[start..end].iter().zip(batch_out) {
             if !txt.is_empty() {
-                decoded[crop.line_idx][crop.box_idx].1 = clean_cjk_spaces(&txt);
+                decoded[crop.line_idx][crop.box_idx].text = clean_cjk_spaces(&txt);
+                decoded[crop.line_idx][crop.box_idx].conf = conf;
                 total_conf += conf;
                 box_cnt += 1;
             }
@@ -205,15 +208,35 @@ pub fn recognize_bgra_with_ppocr(bgra: &[u8], src_w: u32, src_h: u32) -> Result<
     }
 
     let mut lines = Vec::with_capacity(layout_lines.len());
+    let mut out_boxes = Vec::with_capacity(boxes.len());
     for (li, spans) in decoded.iter().enumerate() {
-        let joined = join_line_spans(spans, median_h);
+        let pairs: Vec<(TextBox, String)> = spans.iter().map(|s| (s.bx, s.text.clone())).collect();
+        let joined = join_line_spans(&pairs, median_h);
         if !joined.is_empty() {
             if layout_lines[li].column_break_before && !lines.is_empty() {
                 lines.push(String::new());
             }
+            let out_line_idx = lines.len();
+            for sp in spans {
+                let clean = sp.text.trim();
+                if !clean.is_empty() {
+                    out_boxes.push(OcrBox {
+                        x0: sp.bx.x0, y0: sp.bx.y0, x1: sp.bx.x1, y1: sp.bx.y1,
+                        text: clean.to_string(),
+                        line_idx: out_line_idx,
+                        conf: sp.conf.clamp(0.0, 1.0),
+                    });
+                }
+            }
             lines.push(joined);
         }
     }
+    let tsv_pairs: Vec<(bool, Vec<DecodedSpan>)> = layout_lines
+        .iter()
+        .zip(decoded)
+        .map(|(l, s)| (l.column_break_before, s))
+        .collect();
+    let mut tsv_text = build_tsv_text(&tsv_pairs, median_h);
 
     let narrow_single = boxes.len() == 1 && (boxes[0].x1 - boxes[0].x0) < src_w * 65 / 100;
     if src_h <= 80 && src_w <= 640 && (lines.is_empty() || narrow_single) {
@@ -224,11 +247,16 @@ pub fn recognize_bgra_with_ppocr(bgra: &[u8], src_w: u32, src_h: u32) -> Result<
             let cur_avg = if box_cnt > 0 { total_conf / box_cnt as f32 } else { 0.0 };
             let cur_chars: usize = lines.iter().map(|s| s.chars().count()).sum();
             if lines.is_empty() || clean.chars().count() > cur_chars || (clean.chars().count() == cur_chars && fconf > cur_avg) {
-                lines = vec![clean];
+                lines = vec![clean.clone()];
+                tsv_text = clean.clone();
+                out_boxes = vec![OcrBox {
+                    x0: 0, y0: 0, x1: src_w, y1: src_h,
+                    text: clean, line_idx: 0, conf: fconf.clamp(0.0, 1.0),
+                }];
             }
         }
     }
-    Ok(lines)
+    Ok(PpocrResult { lines, tsv_text, boxes: out_boxes })
 }
 
 #[cfg(test)]

@@ -110,9 +110,11 @@ pub fn recognize_image_linux(
     let src_dims = read_png_dims(path).unwrap_or((0, 0));
 
     Ok(OcrOutput {
+        tsv_text: text.clone(),
         text,
         raw_text,
         lines,
+        boxes: Vec::new(),
         lang_tag: format!("tesseract:{tess_lang}"),
         src_dims,
         proc_dims: src_dims,

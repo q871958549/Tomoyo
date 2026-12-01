@@ -4,6 +4,7 @@
   import { assignCoreHotkeyWithSwap, type CoreHotkeySlot } from '../../lib/hotkeys';
   import { applyThemeClass, applyTypographyFont, installErrorTelemetry, postHost, subscribeHost } from '../../lib/ipc';
   import { OFFICIAL_REPO, tr, type Lang } from '../../lib/i18n';
+  import { computeDisabledPlugins, dispatchSettingsHostEvent, resolveInitialRoutePlan } from '../../lib/settingsOps';
   import type { SettingSearchEntry } from '../../lib/settingsSearch';
   import type {
     CustomFilterTab, HotkeyAuditReport, HotkeyHealthReport, LiveProbeResult,
@@ -64,7 +65,7 @@
   let installProgress = $state<{ percent: number; message: string; done?: boolean; ok?: boolean } | null>(null);
 
   let lang = $derived<Lang>(cfg.language === 'en' ? 'en' : 'zh');
-  $effect(() => { applyTypographyFont(cfg.typography?.font_family, init.system_fonts || []); });
+  $effect(() => { applyTypographyFont(cfg.typography?.font_family, systemFonts); });
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
   let conflictSlots = $derived.by(() =>
@@ -94,9 +95,7 @@
   function onSaveMcp(next: McpServerEntry[]) { mcpServers = next; postHost({ cmd: 'save_mcp_servers', servers: $state.snapshot(next) }); }
   function onProbeMcp(srv: McpServerEntry) { probingMcp = srv.name; mcpProbe = null; postHost({ cmd: 'probe_mcp_server', server: $state.snapshot(srv) }); }
   function onTogglePlugin(id: string, enabled: boolean) {
-    const low = id.toLowerCase();
-    const next = (cfg.disabled_plugins || []).filter((x) => x.toLowerCase() !== low);
-    cfg.disabled_plugins = enabled ? next : [...next, low];
+    cfg.disabled_plugins = computeDisabledPlugins(cfg.disabled_plugins, id, enabled);
     scheduleSave(0);
     setTimeout(() => postHost({ cmd: 'check_hotkey_health' }), 260);
   }
@@ -107,10 +106,7 @@
   function runHotkeyAudit() { auditingHotkeys = true; postHost({ cmd: 'audit_hotkeys' }); }
   function probeHotkeyOwner(spec: string) { probingSpec = spec; probeResult = null; postHost({ cmd: 'probe_hotkey_owner', spec }); }
   function applyFreeKey(slot: CoreHotkeySlot, key: string) {
-    const swapped = assignCoreHotkeyWithSwap(cfg, slot, key, {
-      main: true, clipboard: false,
-      translate: false, capture: false, pin: false, ocr: false, record: false,
-    });
+    const swapped = assignCoreHotkeyWithSwap(cfg, slot, key, { main: true, clipboard: false, translate: false, capture: false, pin: false, ocr: false, record: false });
     scheduleSave(0);
     if (swapped) setToast(lang === 'en' ? '✓ Updated & swapped duplicate key cleanly' : '✓ 已生效（检测到重复绑定，已自动与原槽位互换）');
     setTimeout(runHotkeyAudit, 260);
@@ -140,27 +136,20 @@
   }
 
   function applyInitialRoute(route: string) {
-    const clean = route.trim(), sep = clean.indexOf(':');
-    const tab = (sep >= 0 ? clean.slice(0, sep) : clean).trim();
-    const target = (sep >= 0 ? clean.slice(sep + 1) : '').trim();
-    if (tab === 'plugins') {
-      const hit = target && target !== 'store' ? plugins.find((p) => p.id.toLowerCase() === target.toLowerCase()) : null;
-      if (target === 'store' || (target && !hit)) {
-        subPlugins = 'store'; expandedPlugin = null;
-        if (target && !hit) {
-          storeLoaded = true;
-          fetchStore({ query: target, category: 'all', runtime: 'all', sort: 'default', page: 1 });
-          setToast(lang === 'en' ? `Plugin ${target} not installed — searching Catalog` : `插件 ${target} 尚未安装，已跳转插件市场搜索`, true);
-        }
-      } else { subPlugins = 'installed'; expandedPlugin = hit ? hit.id : null; }
-      switchTab('plugins');
-      document.querySelector('.scroll')?.scrollTo?.(0, 0);
-    } else if (tab === 'system') { subSystem = target === 'logs' ? 'logs' : 'updates'; switchTab('system'); }
-    else if (tab === 'hotkeys' || tab === 'flows' || tab === 'search' || tab === 'core') {
-      if (tab === 'search') subSearch = target === 'web' ? 'web' : 'indexing';
-      if (tab === 'flows') subFlows = target === 'snippets' ? 'snippets' : target === 'mcp' ? 'mcp' : 'flows';
-      switchTab(tab);
+    const plan = resolveInitialRoutePlan(route, plugins, lang);
+    if (!plan) return;
+    if (plan.subSearch) subSearch = plan.subSearch;
+    if (plan.subFlows) subFlows = plan.subFlows;
+    if (plan.subPlugins) subPlugins = plan.subPlugins;
+    if (plan.subSystem) subSystem = plan.subSystem;
+    if (plan.expandedPlugin !== undefined) expandedPlugin = plan.expandedPlugin;
+    if (plan.searchCatalogQuery) {
+      storeLoaded = true;
+      fetchStore({ query: plan.searchCatalogQuery, category: 'all', runtime: 'all', sort: 'default', page: 1 });
     }
+    if (plan.warnToast) setToast(plan.warnToast, true);
+    switchTab(plan.tab);
+    if (plan.scrollTop) document.querySelector('.scroll')?.scrollTo?.(0, 0);
   }
 
   function fetchStore(p?: StoreQueryParams) {
@@ -189,9 +178,7 @@
   function refreshLogs() { postHost({ cmd: 'read_logs', source: logSource, errors_only: logErrorsOnly }); }
   function checkUpdatesNow(manual = true) {
     if (checkTimer) { clearTimeout(checkTimer); checkTimer = null; }
-    checkingUpdates = true;
-    checkStartedAt = Date.now();
-    manualUpdateCheck = manual;
+    checkingUpdates = true; checkStartedAt = Date.now(); manualUpdateCheck = manual;
     postHost({ cmd: 'check_updates', repo: cfg.update.repo || OFFICIAL_REPO });
   }
   function installRelease(rel: ReleaseInfo) {
@@ -201,10 +188,6 @@
   function onThemePick(name: string) { cfg.theme = name; applyThemeClass(name); postHost({ cmd: 'sync_theme', theme: name }); scheduleSave(0); }
   function onLanguageChange(code: Lang) { cfg.language = code; document.documentElement.lang = code === 'en' ? 'en' : 'zh-CN'; scheduleSave(0); }
   function onAutostartChange(v: boolean) { autostart = v; scheduleSave(0); }
-  function checkHotkeyConflictsToast(h: HotkeyHealthReport) {
-    const bad = [h.main, h.clipboard, h.translate, h.capture, h.pin, h.ocr, h.record].filter((s) => s && !s.disabled && !s.ok && s.spec);
-    if (bad.length === 0 && toastWarn) setToast(lang === 'en' ? '✓ All global hotkeys active' : '✓ 所有快捷键已实时生效', false);
-  }
 
   onMount(() => {
     installErrorTelemetry('settings_ui');
@@ -218,128 +201,29 @@
     g.__TOMOYO_NAVIGATE_ROUTE__ = applyInitialRoute;
     requestAnimationFrame(() => postHost({ cmd: 'window_ready' }));
 
-    const unsub = subscribeHost((data) => {
-      const ev = String(data.event || '');
-      if (ev === 'settings_saved') {
-        if (data.config) cfg = data.config as TomoyoConfig;
-        const notes = Array.isArray(data.notes) ? (data.notes as string[]) : [];
-        if (notes.length > 0) setToast(`⚠ ${notes[0]}`, true);
-      } else if (ev === 'hotkey_health' && data.health) {
-        hotkeyHealth = data.health as HotkeyHealthReport; checkHotkeyConflictsToast(hotkeyHealth);
-      } else if (ev === 'hotkey_audit' && data.report) {
-        auditingHotkeys = false; hotkeyAudit = data.report as HotkeyAuditReport;
-      } else if (ev === 'hotkey_probe_result' && data.result) {
-        probingSpec = ''; probeResult = data.result as LiveProbeResult;
-      } else if (ev === 'conflict_process_terminated') {
-        setToast(`${data.ok ? '✓ ' : '✗ '}${data.message || ''}`, !data.ok);
-        if (data.ok) auditingHotkeys = true;
-      } else if (ev === 'folder_picked') {
-        if (data.cancelled) return;
-        if (data.ok && typeof data.path === 'string') {
-          folderErr = '';
-          if (!cfg.apps.extra_dirs.some((d) => d.toLowerCase() === String(data.path).toLowerCase())) {
-            cfg.apps.extra_dirs = [...cfg.apps.extra_dirs, data.path];
-            scheduleSave(0);
-          }
-        } else if (data.error) folderErr = String(data.error);
-      } else if (ev === 'plugin_path_picked') {
-        if (!data.cancelled && data.ok && typeof data.path === 'string' && typeof data.plugin_id === 'string' && typeof data.key === 'string') {
-          const pid = data.plugin_id.toLowerCase();
-          const next = { ...(cfg.plugin_settings || {}) };
-          next[pid] = { ...(next[pid] || {}), [data.key]: data.path };
-          cfg.plugin_settings = next;
-          scheduleSave(0);
-        }
-      } else if (ev === 'secrets_status') {
-        if (data.status) {
-          const st = data.status as { deepl?: boolean; openai?: boolean; plugins?: Record<string, boolean> };
-          secretsStatus = {
-            deepl: st.deepl ?? secretsStatus.deepl,
-            openai: st.openai ?? secretsStatus.openai,
-            plugins: { ...(secretsStatus.plugins || {}), ...(st.plugins || {}) },
-          };
-        }
-        if (data.message) setToast(`${data.ok ? '✓ ' : '✗ '}${data.message}`, !data.ok);
-      } else if (ev === 'store_loaded') {
-        storeLoading = false;
-        storeItems = Array.isArray(data.items) ? (data.items as StoreItem[]) : [];
-        storeMeta = {
-          total: Number(data.total ?? storeItems.length),
-          catalogTotal: Number(data.catalog_total ?? storeItems.length),
-          page: Number(data.page ?? 1),
-          totalPages: Number(data.total_pages ?? 1),
-          categoryCounts: (data.category_counts as Record<string, number>) || {},
-        };
-        const srcs = Array.isArray(data.sources) ? (data.sources as string[]).join(' · ') : 'Registry';
-        const errs = Array.isArray(data.errors) && data.errors.length ? ` (${(data.errors as string[]).join('; ')})` : '';
-        storeStatus = srcs + errs;
-      } else if (ev === 'plugin_detail') {
-        storeDetailLoading = false;
-        if (data.ok && data.detail) storeDetail = data.detail as StoreItem;
-        else if (data.error) setToast(`✗ ${data.error}`, true);
-      } else if (ev === 'plugin_health_report') {
-        checkingPluginHealth = false;
-        pluginHealth = data;
-        const sm = (data.summary || {}) as { healthy?: number; total?: number; mirrors_ok?: number; mirrors_total?: number };
-        setToast(lang === 'en' ? `✓ Plugin health: ${sm.healthy ?? 0}/${sm.total ?? 0} healthy` : `✓ 插件体检完成：${sm.healthy ?? 0}/${sm.total ?? 0} 健康 · 镜像 ${sm.mirrors_ok ?? 0}/${sm.mirrors_total ?? 0} 可达`);
-      } else if (ev === 'store_action_result' || ev === 'perm_action_result') {
-        if (ev === 'store_action_result') {
-          const pid = String(data.plugin_id || ''), req = String(data.requested_id || ''), k = req || pid || '__manual__';
-          installingIds = installingIds.filter((x) => x !== pid && x !== req && x !== '__manual__');
-          if (data.ok) {
-            installErrors = { ...installErrors, [pid]: '', [req]: '', __manual__: '' };
-            if (Array.isArray(data.plugins)) plugins = data.plugins as typeof plugins;
-            fetchStore();
-          } else installErrors = { ...installErrors, [k]: String(data.message || '') };
-        }
-        setToast(`${data.ok ? '✓ ' : '✗ '}${data.message || ''}`, !data.ok);
-      } else if (ev === 'logs_loaded') {
-        const iss = (data.issues || {}) as { warnings?: number; errors?: number; has_crash_report?: boolean };
-        logMeta = `${data.source || logSource} · ERROR ${iss.errors || 0} / WARN ${iss.warnings || 0}${iss.has_crash_report ? ' · 存在崩溃快照' : ''} · ${data.logs_dir || init.logs_dir}`;
-        logContent = String(data.content || '');
-        if (data.cleared) setToast(lang === 'en' ? '✓ Archived logs & crash snapshot' : '✓ 已归档旧日志与崩溃快照');
-      } else if (ev === 'diag_bundle_copied') {
-        setToast(lang === 'en' ? '✓ Diagnostic bundle copied' : '✓ 已复制脱敏诊断报告到剪贴板');
-      } else if (ev === 'config_backup_exported' && typeof data.json === 'string') {
-        const blob = new Blob([data.json], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a'); a.href = url; a.download = `tomoyo-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        setToast(lang === 'en' ? '✓ Desensitized backup exported' : '✓ 已导出脱敏配置备份（不含 DPAPI 密钥）');
-      } else if (ev === 'config_backup_imported') {
-        if (data.ok && data.config) { cfg = data.config as TomoyoConfig; applyThemeClass(cfg.theme); document.documentElement.lang = cfg.language === 'en' ? 'en' : 'zh-CN'; }
-        setToast(`${data.ok ? '✓ ' : '✗ '}${data.message || ''}`, !data.ok);
-      } else if (ev === 'flows_saved') {
-        if (data.ok && Array.isArray(data.flows)) flows = data.flows as WorkflowDef[];
-        setToast(`${data.ok ? '✓ ' : '✗ '}${data.message || ''}`, !data.ok);
-      } else if (ev === 'snippets_saved') {
-        if (data.ok && Array.isArray(data.snippets)) snippets = data.snippets as SnippetEntry[];
-        setToast(`${data.ok ? '✓ ' : '✗ '}${data.message || ''}`, !data.ok);
-      } else if (ev === 'mcp_servers_saved') {
-        if (data.ok && Array.isArray(data.servers)) mcpServers = data.servers as McpServerEntry[];
-        setToast(`${data.ok ? '✓ ' : '✗ '}${data.message || ''}`, !data.ok);
-      } else if (ev === 'mcp_probe_result') {
-        probingMcp = ''; mcpProbe = data as unknown as McpProbeResult;
-        setToast(`${data.ok ? '✓ ' : '✗ '}${data.name || ''}: ${data.message || ''}`, !data.ok);
-      } else if (ev === 'flow_dry_run_result' && data.ok) {
-        dryRes = data;
-      } else if (ev === 'plugin_updates_status' && Array.isArray(data.updates)) {
-        const upds = new Map((data.updates as Array<{ id: string; latest_version: string; update_source: string; update_sha256: string }>).map((u) => [u.id.toLowerCase(), u]));
-        plugins = plugins.map((p) => { const u = upds.get(p.id.toLowerCase()); return u ? { ...p, update_available: true, latest_version: u.latest_version, update_source: u.update_source, update_sha256: u.update_sha256 } : p; });
-      } else if (ev === 'sync_dir_updated') {
-        if (data.cancelled) return;
-        if (data.ok) {
-          syncDir = String(data.sync_dir || '');
-          if (typeof data.config_path === 'string') configPath = data.config_path;
-          if (data.config) { cfg = data.config as TomoyoConfig; applyThemeClass(cfg.theme); document.documentElement.lang = cfg.language === 'en' ? 'en' : 'zh-CN'; }
-        }
-        setToast(`${data.ok ? '✓ ' : '✗ '}${data.message || ''}`, !data.ok);
-      } else if (ev === 'update_status') {
-        const nextSt = (data.status as UpdateStatus) || null;
+    const unsub = subscribeHost((data) => dispatchSettingsHostEvent(data, {
+      getCfg: () => cfg, setCfg: (c) => (cfg = c), getLang: () => lang, getInit: () => init,
+      getLogSource: () => logSource, getPlugins: () => plugins, setPlugins: (p) => (plugins = p),
+      getSecretsStatus: () => secretsStatus, setSecretsStatus: (s) => (secretsStatus = s),
+      getToastWarn: () => toastWarn, setToast, scheduleSave, fetchStore,
+      setHotkeyHealth: (h) => (hotkeyHealth = h), setAuditingHotkeys: (v) => (auditingHotkeys = v),
+      setHotkeyAudit: (r) => (hotkeyAudit = r), setProbingSpec: (v) => (probingSpec = v),
+      setProbeResult: (r) => (probeResult = r), setFolderErr: (e) => (folderErr = e),
+      setStoreLoading: (v) => (storeLoading = v), setStoreItems: (items) => (storeItems = items),
+      setStoreMeta: (m) => (storeMeta = m), setStoreStatus: (s) => (storeStatus = s),
+      setStoreDetailLoading: (v) => (storeDetailLoading = v), setStoreDetail: (d) => (storeDetail = d),
+      setCheckingPluginHealth: (v) => (checkingPluginHealth = v), setPluginHealth: (h) => (pluginHealth = h),
+      updateInstalling: (fn) => (installingIds = fn(installingIds)),
+      updateInstallErrors: (patch) => (installErrors = { ...installErrors, ...patch }),
+      setLogMeta: (m) => (logMeta = m), setLogContent: (c) => (logContent = c),
+      setFlows: (f) => (flows = f), setSnippets: (s) => (snippets = s),
+      setMcpServers: (m) => (mcpServers = m), setProbingMcp: (s) => (probingMcp = s),
+      setMcpProbe: (r) => (mcpProbe = r), setDryRes: (d) => (dryRes = d),
+      setSyncDir: (d) => (syncDir = d), setConfigPath: (p) => (configPath = p),
+      getInstallProgress: () => installProgress, setInstallProgress: (p) => (installProgress = p),
+      handleUpdateStatus: (nextSt) => {
         const finish = () => {
-          checkingUpdates = false;
-          updateStatus = nextSt;
-          updatePulse = true;
+          checkingUpdates = false; updateStatus = nextSt; updatePulse = true;
           setTimeout(() => { updatePulse = false; }, 750);
           if (manualUpdateCheck && nextSt) {
             manualUpdateCheck = false;
@@ -352,17 +236,9 @@
           }
         };
         const remain = (manualUpdateCheck ? 480 : 0) - (Date.now() - checkStartedAt);
-        if (remain > 0) checkTimer = setTimeout(finish, remain);
-        else finish();
-      } else if (ev === 'update_install_progress' && data.progress) {
-        const p = data.progress as { percent?: number; message?: string };
-        installProgress = { percent: Number(p.percent || 5), message: String(p.message || '') };
-      } else if (ev === 'update_install_result') {
-        installProgress = { percent: data.ok ? 100 : installProgress?.percent || 0, message: String(data.message || ''), done: true, ok: !!data.ok };
-        setToast(`${data.ok ? '✓ ' : '✗ '}${data.message || ''}`, !data.ok);
-        if (data.ok && data.launched_installer) setTimeout(() => postHost({ cmd: 'close' }), 450);
-      }
-    });
+        if (remain > 0) checkTimer = setTimeout(finish, remain); else finish();
+      },
+    }));
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;

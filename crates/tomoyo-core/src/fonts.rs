@@ -203,6 +203,7 @@ pub fn list_system_font_families() -> Vec<String> {
         "Sarasa UI SC",
         "MiSans",
         "LXGW WenKai Screen",
+        "LXGW WenKai Mono Screen",
         "LXGW WenKai GB Screen",
         "Noto Sans CJK SC",
         "Noto Sans SC",
