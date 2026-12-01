@@ -34,8 +34,13 @@ for (const { entry, outFile } of targets) {
   if (openIdx >= 0 && closeIdx > openIdx) {
     const openEnd = html.indexOf('>', openIdx) + 1;
     const js = html.slice(openEnd, closeIdx);
-    const withoutScript = html.slice(0, openIdx) + html.slice(closeIdx + '</script>'.length);
+    const withoutScript = (html.slice(0, openIdx) + html.slice(closeIdx + '</script>'.length)).replace(/\r\n?/g, '\n');
+    if (withoutScript.includes('\r')) {
+      throw new Error(`Unexpected CR byte in HTML shell for ${entry}`);
+    }
     html = withoutScript.replace('</body>', () => `<script>${js}</script>\n</body>`);
+  } else {
+    html = html.replace(/\r\n?/g, '\n');
   }
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
   fs.writeFileSync(outFile, html, 'utf8');

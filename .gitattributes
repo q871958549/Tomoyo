@@ -1,7 +1,26 @@
-# Keep plugin bundle text files strictly LF across Windows & Linux so SHA-256 verification is deterministic.
+# Deterministic LF across Windows & Linux for reproducible builds, plugin SHA-256 hashes, and clean diffs.
 plugins/** text eol=lf
+frontend/** text eol=lf
+crates/** text eol=lf
+docs/** text eol=lf
+registry/** text eol=lf
+.githooks/** text eol=lf
+.github/** text eol=lf
 scripts/*.sh text eol=lf
+scripts/*.mjs text eol=lf
+*.rs text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+*.m text eol=lf
+*.toml text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+.gitattributes text eol=lf
+.editorconfig text eol=lf
 *.png binary
+*.jpg binary
 *.ico binary
 *.wasm binary
 *.ttf binary

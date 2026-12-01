@@ -11,7 +11,7 @@ const checkBinaries = args.includes("--check-binaries");
 const maxLines = Number(args.find((a) => a.startsWith("--max-lines="))?.split("=")[1] ?? 450);
 const warnLines = Number(args.find((a) => a.startsWith("--warn-lines="))?.split("=")[1] ?? 380);
 const maxSoftWarnings = Number(args.find((a) => a.startsWith("--max-soft-warnings="))?.split("=")[1] ?? 52);
-const totalSteps = checkBinaries ? 7 : 6;
+const totalSteps = checkBinaries ? 8 : 7;
 let violations = 0;
 
 function walk(dir, filterFn, out = []) {
@@ -195,7 +195,64 @@ if (!enumMatch) {
 }
 violations += ipcViolations;
 
-console.log(`=== [6/${totalSteps}] Executing WebView UI JS runtime smoke gate ===`);
+console.log(`=== [6/${totalSteps}] Checking Cross-OS Determinism (LF EOLs) & Win <-> Linux Parity ===`);
+let crossViolations = 0;
+const htmlBundles = ["frontend/dist/settings.html", ...walk("plugins", (f) => path.basename(f) === "index.html")];
+for (const hb of htmlBundles) {
+  if (!fs.existsSync(hb)) continue;
+  const buf = fs.readFileSync(hb);
+  if (buf.includes(0x0d)) {
+    console.error(`  [FAIL] Unexpected CR (0x0D) byte in WebView HTML bundle: ${hb}`);
+    crossViolations++;
+  }
+}
+if (fs.existsSync(".git")) {
+  try {
+    const eolLines = execFileSync("git", ["ls-files", "--eol"], { encoding: "utf8" }).split(/\r?\n/);
+    for (const line of eolLines) {
+      if (!line.includes("attr/text eol=lf")) continue;
+      if (/\bi\/(?:crlf|mixed)\b|\bw\/(?:crlf|mixed)\b/.test(line)) {
+        const file = line.split("\t")[1] || line.trim();
+        console.error(`  [FAIL] EOL drift on LF-pinned file (${file}): run \`git add --renormalize ${file}\``);
+        crossViolations++;
+      }
+    }
+  } catch (e) {
+    console.error(`  [FAIL] Unable to verify git EOL attributes: ${e.message}`);
+    crossViolations++;
+  }
+}
+const asyncFields = [...bridgeRaw.matchAll(/\bpub\s+(async_[a-z0-9_]+)\b/g)].map((m) => m[1]);
+const linWorkers = fs.readFileSync("crates/tomoyo-webview-host/src/linux_workers.rs", "utf8");
+const winWorkers = fs.readFileSync("crates/tomoyo-webview-host/src/win_workers.rs", "utf8");
+for (const f of asyncFields) {
+  if (!linWorkers.includes(`act.${f}`)) { console.error(`  [FAIL] linux_workers.rs missing dispatch for act.${f}`); crossViolations++; }
+  if (!winWorkers.includes(`act.${f}`)) { console.error(`  [FAIL] win_workers.rs missing dispatch for act.${f}`); crossViolations++; }
+}
+const crossModes = new Set(["0", "1", "2", "3", "4", "5", "8"]);
+for (const rf of walk("crates/tomoyo-webview-host/src", (f) => f.endsWith(".rs"))) {
+  const b = path.basename(rf);
+  if (b.startsWith("win_") || ["inline_dock.rs", "hotkey_doctor.rs", "hotkey_probe.rs", "hotkey_capture.rs"].includes(b)) continue;
+  for (const m of fs.readFileSync(rf, "utf8").matchAll(/notify_parent_mode\s*\([^,]+,\s*(\d+)\s*\)/g)) {
+    if (!["6", "7"].includes(m[1])) crossModes.add(m[1]);
+  }
+}
+const winWndproc = fs.readFileSync("crates/tomoyo-app/src/window/wndproc.rs", "utf8");
+const linCmds = fs.readFileSync("crates/tomoyo-app/src/linux/shell_commands.rs", "utf8");
+for (const mode of crossModes) {
+  if (mode !== "0" && !new RegExp(`\\b${mode}\\s*=>`).test(winWndproc)) {
+    console.error(`  [FAIL] Windows wndproc.rs missing WM_APP_CONFIG_SAVED arm for mode ${mode}`); crossViolations++;
+  }
+  if (!linCmds.includes(`"reload:${mode}"`)) {
+    console.error(`  [FAIL] Linux shell_commands.rs missing "reload:${mode}" handler`); crossViolations++;
+  }
+}
+violations += crossViolations;
+if (crossViolations === 0) {
+  console.log(`  [OK] Zero CR bytes / EOL drift; ${asyncFields.length} async workers & ${crossModes.size} reload modes symmetric across Win <-> Linux.`);
+}
+
+console.log(`=== [7/${totalSteps}] Executing WebView UI JS runtime smoke gate ===`);
 try {
   execFileSync(process.execPath, ["scripts/check_webview_ui.mjs"], { stdio: "inherit" });
 } catch {
@@ -204,7 +261,7 @@ try {
 }
 
 if (checkBinaries) {
-  console.log(`=== [7/${totalSteps}] Checking release binary size ceilings ===`);
+  console.log(`=== [8/${totalSteps}] Checking release binary size ceilings ===`);
   const isWin = process.platform === "win32";
   const ext = isWin ? ".exe" : "";
   const binBudgets = {

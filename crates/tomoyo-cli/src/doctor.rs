@@ -124,6 +124,21 @@ fn probe_local_governance(warnings: &mut usize) {
                 println!("  [WARN] Git hooks inactive — run `node scripts/setup-governance.mjs --install-timer`");
             }
         }
+        if let Ok(eol) = std::process::Command::new("git").args(["ls-files", "--eol"]).output()
+            && eol.status.success()
+        {
+            let drift = String::from_utf8_lossy(&eol.stdout)
+                .lines()
+                .filter(|l| l.contains("attr/text eol=lf"))
+                .filter(|l| l.contains("i/crlf") || l.contains("i/mixed") || l.contains("w/crlf") || l.contains("w/mixed"))
+                .count();
+            if drift > 0 {
+                *warnings += 1;
+                println!("  [WARN] {drift} eol=lf file(s) have CRLF/mixed EOL drift — run `git add --renormalize .`");
+            } else {
+                println!("  [OK]   Cross-OS EOL hygiene clean (0 CRLF/mixed drift on eol=lf files)");
+            }
+        }
     }
 }
 

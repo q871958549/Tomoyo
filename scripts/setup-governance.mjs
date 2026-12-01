@@ -21,8 +21,35 @@ for (const hook of [".githooks/pre-commit", ".githooks/pre-push"]) {
 }
 
 execFileSync("git", ["config", "core.hooksPath", ".githooks"], { stdio: "inherit" });
+execFileSync("git", ["config", "core.autocrlf", "false"], { stdio: "inherit" });
 const configured = execFileSync("git", ["config", "--get", "core.hooksPath"], { encoding: "utf8" }).trim();
-console.log(`[OK] Git hooks enabled: core.hooksPath=${configured}`);
+console.log(`[OK] Git hooks & LF policy enabled: core.hooksPath=${configured}, core.autocrlf=false`);
+
+const eolOut = execFileSync("git", ["ls-files", "--eol"], { encoding: "utf8" });
+const eolDrift = eolOut
+  .split(/\r?\n/)
+  .filter((line) => line.includes("attr/text eol=lf"))
+  .map((line) => line.trim())
+  .filter((line) => /\bi\/(?:crlf|mixed)\b|\bw\/(?:crlf|mixed)\b/.test(line))
+  .map((line) => line.split("\t")[1])
+  .filter(Boolean);
+if (eolDrift.length > 0) {
+  console.warn(`[WARN] ${eolDrift.length} eol=lf file(s) need LF renormalization (run \`git add --renormalize .\`):`);
+  for (const f of eolDrift) console.warn(`  - ${f}`);
+} else {
+  console.log("[OK] Zero CRLF/mixed EOL drift detected on eol=lf files.");
+}
+
+if (fs.existsSync("frontend/package-lock.json")) {
+  const installedLock = "frontend/node_modules/.package-lock.json";
+  const stale = !fs.existsSync(installedLock)
+    || fs.statSync("frontend/package-lock.json").mtimeMs > fs.statSync(installedLock).mtimeMs;
+  if (stale) {
+    console.warn("[WARN] frontend/node_modules is missing or older than package-lock.json — run `cd frontend && npm ci`.");
+  } else {
+    console.log("[OK] frontend/node_modules is in sync with frontend/package-lock.json.");
+  }
+}
 
 if (installTimer) {
   if (process.platform !== "linux") {
