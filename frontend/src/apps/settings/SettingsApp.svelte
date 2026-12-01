@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { hydrateSettingsInit } from '../../lib/defaults';
+  import { hydrateSettingsInit, resetPluginConfigFields } from '../../lib/defaults';
   import { assignCoreHotkeyWithSwap, type CoreHotkeySlot } from '../../lib/hotkeys';
   import { applyThemeClass, applyTypographyFont, installErrorTelemetry, postHost, subscribeHost } from '../../lib/ipc';
   import { OFFICIAL_REPO, tr, type Lang } from '../../lib/i18n';
@@ -84,6 +84,11 @@
     if (displayModes !== undefined) { cfg.plugin_display_modes = displayModes; scheduleSave(0); }
     else scheduleSave(120);
   }
+  function onResetPluginConfig(pluginId: string) {
+    const r = resetPluginConfigFields(cfg, pluginId);
+    onUpdatePluginConfig(r.hotkeys, r.settings, r.displayModes);
+    setToast(lang === 'en' ? '✓ Plugin defaults restored' : '✓ 已恢复该插件默认设置');
+  }
   function onSaveFlows(next: WorkflowDef[]) { flows = next; postHost({ cmd: 'save_flows', flows: $state.snapshot(next) }); }
   function onSaveSnippets(next: SnippetEntry[]) { snippets = next; postHost({ cmd: 'save_snippets', snippets: $state.snapshot(next) }); }
   function onSaveMcp(next: McpServerEntry[]) { mcpServers = next; postHost({ cmd: 'save_mcp_servers', servers: $state.snapshot(next) }); }
@@ -135,15 +140,23 @@
   }
 
   function applyInitialRoute(route: string) {
-    const [tab, target] = route.trim().split(':', 2);
+    const clean = route.trim(), sep = clean.indexOf(':');
+    const tab = (sep >= 0 ? clean.slice(0, sep) : clean).trim();
+    const target = (sep >= 0 ? clean.slice(sep + 1) : '').trim();
     if (tab === 'plugins') {
-      subPlugins = target === 'store' ? 'store' : 'installed';
-      if (target && target !== 'store') expandedPlugin = target;
+      const hit = target && target !== 'store' ? plugins.find((p) => p.id.toLowerCase() === target.toLowerCase()) : null;
+      if (target === 'store' || (target && !hit)) {
+        subPlugins = 'store'; expandedPlugin = null;
+        if (target && !hit) {
+          storeLoaded = true;
+          fetchStore({ query: target, category: 'all', runtime: 'all', sort: 'default', page: 1 });
+          setToast(lang === 'en' ? `Plugin ${target} not installed — searching Catalog` : `插件 ${target} 尚未安装，已跳转插件市场搜索`, true);
+        }
+      } else { subPlugins = 'installed'; expandedPlugin = hit ? hit.id : null; }
       switchTab('plugins');
-    } else if (tab === 'system') {
-      subSystem = target === 'logs' ? 'logs' : 'updates';
-      switchTab('system');
-    } else if (tab === 'hotkeys' || tab === 'flows' || tab === 'search' || tab === 'core') {
+      document.querySelector('.scroll')?.scrollTo?.(0, 0);
+    } else if (tab === 'system') { subSystem = target === 'logs' ? 'logs' : 'updates'; switchTab('system'); }
+    else if (tab === 'hotkeys' || tab === 'flows' || tab === 'search' || tab === 'core') {
       if (tab === 'search') subSearch = target === 'web' ? 'web' : 'indexing';
       if (tab === 'flows') subFlows = target === 'snippets' ? 'snippets' : target === 'mcp' ? 'mcp' : 'flows';
       switchTab(tab);
@@ -342,23 +355,20 @@
       }
     });
 
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) postHost({ cmd: 'close' }); };
-    window.addEventListener('keydown', onKey);
-    return () => {
-      unsub();
-      if (checkTimer) clearTimeout(checkTimer);
-      window.removeEventListener('keydown', onKey);
-      delete g.__TOMOYO_NAVIGATE_ROUTE__;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (activeTab === 'plugins' && subPlugins === 'installed' && expandedPlugin) expandedPlugin = null;
+      else postHost({ cmd: 'close' });
     };
+    window.addEventListener('keydown', onKey);
+    return () => { unsub(); if (checkTimer) clearTimeout(checkTimer); window.removeEventListener('keydown', onKey); delete g.__TOMOYO_NAVIGATE_ROUTE__; };
   });
 </script>
 
 <div class="window-frame">
-  {#if init.frameless !== false}
-    <SettingsTitlebar {lang} />
-  {/if}
+  {#if init.frameless !== false}<SettingsTitlebar {lang} />{/if}
   <div class="shell">
-  <SettingsSidebar {lang} {activeTab} conflictCount={conflictSlots.length} {pluginUpdateCount} onSelectTab={switchTab} onApplyHit={applySearchHit} />
+  <SettingsSidebar {lang} {activeTab} conflictCount={conflictSlots.length} {pluginUpdateCount} onSelectTab={(id) => { if (id === 'plugins' && activeTab === 'plugins') expandedPlugin = null; switchTab(id); }} onApplyHit={applySearchHit} />
 
   <main class="main">
     <div class="scroll">
@@ -387,11 +397,13 @@
           <div class="subbar"><Segmented value={subFlows} options={[{ value: 'flows', label: lang === 'en' ? 'Action Flows' : '工作流管道' }, { value: 'snippets', label: lang === 'en' ? 'Snippets (snip)' : '短语模板库' }, { value: 'mcp', label: lang === 'en' ? 'MCP Tools' : 'MCP 服务' }]} onchange={(v) => (subFlows = v)} /></div>
           <FlowsTab {lang} sub={subFlows} {flows} flowsPath={init.flows_path || ''} {snippets} snippetsPath={init.snippets_path || ''} {dryRes} {mcpServers} mcpPath={init.mcp_path || ''} {probingMcp} {mcpProbe} {onSaveFlows} {onSaveSnippets} {onSaveMcp} {onProbeMcp} />
         {:else if activeTab === 'plugins'}
-          <div class="subbar">
-            <Segmented value={subPlugins} options={[{ value: 'installed', label: lang === 'en' ? 'Modules & Plugins' : '已安装与插件设置' }, { value: 'store', label: tr(lang, 'nav_store') }]} onchange={(v) => { subPlugins = v; if (v === 'store' && !storeLoaded) { storeLoaded = true; fetchStore(); } }} />
-          </div>
+          {#if !(subPlugins === 'installed' && expandedPlugin)}
+            <div class="subbar">
+              <Segmented value={subPlugins} options={[{ value: 'installed', label: lang === 'en' ? 'Modules & Plugins' : '已安装与插件设置' }, { value: 'store', label: tr(lang, 'nav_store') }]} onchange={(v) => { subPlugins = v; if (v === 'store' && !storeLoaded) { storeLoaded = true; fetchStore(); } }} />
+            </div>
+          {/if}
           {#if subPlugins === 'installed'}
-            <PluginsTab {cfg} {lang} {plugins} officialIcons={init.official_icons || {}} {configPath} pluginsDir={init.plugins_dir} {secretsStatus} expandedId={expandedPlugin} healthReport={pluginHealth} checkingHealth={checkingPluginHealth} onCheckHealth={checkPluginHealth} onToggleExpand={(id) => (expandedPlugin = id)} {onTogglePlugin} {onUpdatePluginConfig} />
+            <PluginsTab {cfg} {lang} {plugins} officialIcons={init.official_icons || {}} {configPath} pluginsDir={init.plugins_dir} {secretsStatus} expandedId={expandedPlugin} healthReport={pluginHealth} checkingHealth={checkingPluginHealth} onCheckHealth={checkPluginHealth} onToggleExpand={(id) => (expandedPlugin = id)} {onTogglePlugin} {onUpdatePluginConfig} {onResetPluginConfig} />
           {:else}
             <StoreTab {lang} items={storeItems} installedIds={plugins.map((p) => p.id)} meta={storeMeta} statusText={storeStatus} loading={storeLoading} detail={storeDetail} detailLoading={storeDetailLoading} onQuery={fetchStore} onInspectDetail={inspectStoreDetail} onCloseDetail={() => (storeDetail = null)} />
           {/if}

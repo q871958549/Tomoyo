@@ -182,6 +182,11 @@ describe('Tomoyo Svelte 5 WebView UIs', () => {
     cbSwitch?.click();
     flushSync();
 
+    // Return from Clipboard dedicated detail page to All Plugins list before opening OCR detail
+    expect(document.querySelector('button[data-back-plugins]')).not.toBeNull();
+    document.querySelector<HTMLButtonElement>('button[data-back-plugins]')?.click();
+    flushSync();
+
     document.querySelector<HTMLButtonElement>('button[data-config-plugin="dev.tomoyo.ocr"]')?.click();
     flushSync();
     expect(document.querySelector('[data-plugin-drawer="dev.tomoyo.ocr"]')).not.toBeNull();
@@ -202,6 +207,10 @@ describe('Tomoyo Svelte 5 WebView UIs', () => {
     flushSync();
     expect(wv.posted.some((m) => m.cmd === 'save_settings' && (m.config as { plugin_display_modes?: Record<string, string> })?.plugin_display_modes?.['dev.tomoyo.ocr'] === 'inline')).toBe(true);
     expect(wv.posted.some((m) => m.cmd === 'save_settings' && (m.config as { plugin_settings?: Record<string, Record<string, unknown>> })?.plugin_settings?.['dev.tomoyo.ocr']?.export_dir === '/tmp/ocr-out')).toBe(true);
+
+    // Return to Plugins overview so the Store subbar is visible again
+    document.querySelector<HTMLButtonElement>('button[data-back-plugins]')?.click();
+    flushSync();
 
     // Scalable StoreTab search + pagination + multi-platform compatibility guard
     const storeSeg = [...document.querySelectorAll<HTMLButtonElement>('.subbar button')].find((b) => b.textContent?.includes('插件市场'));

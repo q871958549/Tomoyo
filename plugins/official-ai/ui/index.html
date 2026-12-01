@@ -54,6 +54,7 @@
     </div>
     <div class="row">
       <span id="backendPill" class="pill">连接中…</span>
+      <button class="btn" id="settingsBtn" title="AI 插件设置">设置</button>
       <button class="btn" id="closeBtn">关闭 (Esc)</button>
     </div>
   </header>
@@ -150,6 +151,13 @@
   let state = { history: [], tools: [], selTool: null, mcpLoaded: false };
   const setStatus = (msg, kind = '') => { const el = $('statusText'); el.textContent = msg; el.className = 'status ' + kind; };
   const copyText = (txt) => { if (t.copyText) t.copyText(txt); setStatus('已复制到剪贴板', 'ok'); };
+  const openSettings = (target) => {
+    const raw = JSON.stringify({ cmd: 'open_settings', target: String(target || 'plugins:dev.tomoyo.ai') });
+    if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage(raw);
+    else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.tomoyo) {
+      window.webkit.messageHandlers.tomoyo.postMessage(raw);
+    }
+  };
   const pasteClose = (txt) => {
     if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage(JSON.stringify({ cmd: 'copy_and_paste', text: String(txt || '') }));
     else copyText(txt);
@@ -160,6 +168,7 @@
     if (name === 'mcp' && !state.mcpLoaded) loadMcpTools(false);
   };
   document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+  $('settingsBtn').onclick = () => openSettings('plugins:dev.tomoyo.ai');
   $('closeBtn').onclick = () => t.close && t.close();
 
   function renderCodeBlocks(md) {
@@ -238,7 +247,9 @@
         const errs = (res.errors || []).join('; ');
         const msg = document.createElement('div'); msg.className = 'list-s';
         msg.textContent = errs ? ('探测失败: ' + errs) : '无可用 MCP 工具；请在设置中心「工作流 → MCP 服务」添加';
-        list.appendChild(msg);
+        const go = document.createElement('button'); go.className = 'btn'; go.style.cssText = 'margin-top:6px;width:100%';
+        go.textContent = '打开 MCP 服务设置 →'; go.onclick = () => openSettings('flows:mcp');
+        list.append(msg, go);
       }
       state.tools.forEach((tool) => {
         const btn = document.createElement('button'); btn.className = 'list-item';
@@ -286,8 +297,11 @@
       const box = $('kbHits'); box.innerHTML = '';
       const hits = Array.isArray(res.hits) ? res.hits : [];
       if (!hits.length) {
-        const empty = document.createElement('div'); empty.className = 'card'; empty.textContent = '未匹配到相关文档，可在「设置 → 插件中心 → 本地 AI 助手」配置 semantic_dirs。';
-        box.appendChild(empty);
+        const empty = document.createElement('div'); empty.className = 'card';
+        const txt = document.createElement('div'); txt.textContent = '未匹配到相关文档，可在「设置 → 插件中心 → 本地 AI 助手」配置 semantic_dirs。';
+        const go = document.createElement('button'); go.className = 'btn'; go.style.alignSelf = 'flex-start';
+        go.textContent = '配置本地语义目录 →'; go.onclick = () => openSettings('plugins:dev.tomoyo.ai');
+        empty.append(txt, go); box.appendChild(empty);
       }
       hits.forEach((h) => {
         const card = document.createElement('div'); card.className = 'card';

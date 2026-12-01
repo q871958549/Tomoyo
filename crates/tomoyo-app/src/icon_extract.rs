@@ -66,15 +66,17 @@ fn has_per_file_icon(path: &str) -> bool {
 /// Extracts a razor-sharp straight-alpha RGBA icon resampled to exact `target_px x target_px`.
 pub fn extract_shell_icon_rgba(path: &str, target_px: u32) -> Option<DecodedRgba> {
     let dst = target_px.clamp(16, 128);
-    let req = (dst * 2).clamp(96, 256) as i32;
+    let need_hidpi = dst > 48;
+    let req = (dst * 2).clamp(64, 128) as i32;
     let raw = if path.starts_with("shell:") {
         extract_via_image_factory(path, req)?
-    } else if has_per_file_icon(path) || std::path::Path::new(path).is_dir() {
+    } else if need_hidpi && (has_per_file_icon(path) || std::path::Path::new(path).is_dir()) {
         extract_via_image_factory(path, req)
             .or_else(|| extract_via_shell_image_list(path, false, true))
             .or_else(|| extract_via_shgetfileinfo(path))?
     } else {
-        extract_via_shell_image_list(path, true, true)
+        let attr_fast = !has_per_file_icon(path) && !std::path::Path::new(path).is_dir();
+        extract_via_shell_image_list(path, attr_fast, need_hidpi)
             .or_else(|| extract_via_shgetfileinfo(path))?
     };
 

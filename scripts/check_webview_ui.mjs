@@ -126,8 +126,23 @@ const settingsPosted = await runCompiledHtml(
         win.document.querySelector('button[data-config-plugin="dev.tomoyo.clipboard"]')?.click();
         await new Promise((r) => setTimeout(r, 5));
         if (!win.document.body.textContent.includes('剪贴板历史快捷搜索')) {
-          throw new Error('settings.html: clipboard Protocol v3 drawer failed to expand');
+          throw new Error('settings.html: clipboard Protocol v3 detail failed to open');
         }
+        if (!win.document.querySelector('button[data-back-plugins]') || win.document.querySelector('button[data-config-plugin="dev.tomoyo.clipboard"]')) {
+          throw new Error('settings.html: dedicated plugin detail view should show Back button and hide list view');
+        }
+        win.document.querySelector('button[data-back-plugins]')?.click();
+        await new Promise((r) => setTimeout(r, 5));
+        if (!win.document.querySelector('button[data-config-plugin="dev.tomoyo.clipboard"]')) {
+          throw new Error('settings.html: returning from plugin detail failed to restore plugins list');
+        }
+        win.__TOMOYO_NAVIGATE_ROUTE__?.('plugins:DEV.TOMOYO.CLIPBOARD');
+        await new Promise((r) => setTimeout(r, 5));
+        if (!win.document.querySelector('button[data-back-plugins]') || !win.document.body.textContent.includes('剪贴板历史快捷搜索')) {
+          throw new Error('settings.html: __TOMOYO_NAVIGATE_ROUTE__ failed case-insensitive plugin detail routing');
+        }
+        win.document.querySelector('button[data-back-plugins]')?.click();
+        await new Promise((r) => setTimeout(r, 5));
       }
     }
     if (!posted.some((m) => m.cmd === 'check_hotkey_health')) {

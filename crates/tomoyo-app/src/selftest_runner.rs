@@ -148,9 +148,10 @@ pub(crate) fn run_self_test(fonts: &PrivateFonts, strict_budget: bool) {
     assert!(shell.is_renderer_hibernated(), "renderer should release surfaces on hibernate");
 
     let soak_queries = ["jsq", "f Cargo.toml", "2^16", ":stats", "g rust", "cb", "@pdf"];
+    let warmup = soak_queries.len() * 3;
     let mut baseline = current_process_stats();
-    for cycle in 0..(soak_queries.len() + 100) {
-        if cycle == soak_queries.len() {
+    for cycle in 0..(warmup + 100) {
+        if cycle == warmup {
             baseline = current_process_stats();
             log_mem("3. baseline (hibernated+mi_purge)");
         }

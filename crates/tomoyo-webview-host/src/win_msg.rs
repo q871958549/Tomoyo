@@ -72,10 +72,20 @@ pub(crate) unsafe fn dispatch_webview_message(
         }
         st.inline_owner = None;
     }
-    if act.window_ready && !st.window_revealed {
-        st.window_revealed = true;
-        unsafe {
-            reveal_host_window_and_notify(hwnd, TIMER_REVEAL_FALLBACK, notify_hwnd);
+    if act.window_ready {
+        if !st.window_revealed {
+            st.window_revealed = true;
+            unsafe {
+                reveal_host_window_and_notify(hwnd, TIMER_REVEAL_FALLBACK, notify_hwnd);
+            }
+        }
+        if st.settings_mode
+            && let Some(route) = st.pending_settings_route.take()
+            && let Some(wv) = wv_sender.or(st.webview.as_ref())
+        {
+            unsafe {
+                crate::single_instance::navigate_settings_route(wv, &route);
+            }
         }
     }
     if act.toggle_topmost {

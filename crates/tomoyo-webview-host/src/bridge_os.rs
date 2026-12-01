@@ -139,6 +139,10 @@ pub fn set_clipboard_text(text: &str) {
 pub fn set_clipboard_text(_text: &str) {}
 
 pub fn spawn_settings_center(target: &str, notify_hwnd: Option<isize>) {
+    #[cfg(windows)]
+    if crate::single_instance::try_focus_existing_settings(target) {
+        return;
+    }
     let Ok(exe) = std::env::current_exe() else { return };
     let cfg = tomoyo_core::TomoyoConfig::load_or_create();
     let mut cmd = std::process::Command::new(exe);

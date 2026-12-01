@@ -231,6 +231,16 @@
 .v3-inline { gap: 6px; }
 .v3-ui-launch { display: flex; justify-content: flex-end; }
 .v2-events { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 8px; border-top: 1px dashed var(--border); font-size: 11.5px; color: var(--muted); }
+.plug-detail-wrap { display: flex; flex-direction: column; gap: 12px; }
+.plug-hero { padding: 14px 16px; gap: 12px; }
+.plug-nav { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.plug-nav-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.plug-avatar.lg { width: 40px; height: 40px; border-radius: 10px; font-size: 16px; }
+.plug-off-note { display: flex; align-items: center; gap: 7px; padding: 8px 10px; border-radius: 8px; background: var(--danger-soft); color: var(--danger); font-size: 12px; font-weight: 500; }
+.plug-reset-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; }
+.v2-drawer.is-detail { margin: 0; padding: 0; border: 0; background: transparent; gap: 12px; }
+.v2-drawer.is-detail .v2-sec { padding: 14px 16px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); }
+.v2-drawer.is-detail .v2-events { padding: 10px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); }
 
 .packs-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .pack-item { gap: 5px; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--canvas); }

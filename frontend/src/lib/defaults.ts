@@ -201,3 +201,23 @@ export function localizePermission(perm: string, isEn: boolean): string {
   };
   return map[perm.toLowerCase()] ?? perm;
 }
+
+export function resetPluginConfigFields(cfg: TomoyoConfig, pluginId: string): {
+  hotkeys: Record<string, string>;
+  settings: Record<string, Record<string, string | number | boolean>>;
+  displayModes: Record<string, string>;
+} {
+  const pidLow = pluginId.toLowerCase();
+  const prefix = `${pidLow}:`;
+  const settings = { ...(cfg.plugin_settings || {}) };
+  delete settings[pidLow];
+  delete settings[pluginId];
+  const displayModes = { ...(cfg.plugin_display_modes || {}) };
+  delete displayModes[pidLow];
+  delete displayModes[pluginId];
+  const hotkeys: Record<string, string> = {};
+  for (const [k, v] of Object.entries(cfg.plugin_hotkeys || {})) {
+    if (!k.toLowerCase().startsWith(prefix)) hotkeys[k] = v;
+  }
+  return { hotkeys, settings, displayModes };
+}

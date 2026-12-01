@@ -567,6 +567,8 @@
      - **工程天花板治理（`settings.html = 291.8 KB` · 软水位棘轮 `78 → 66`）**：抽取设置中心公共样式 [`settings-shared.css`](../frontend/src/styles/settings-shared.css)（保留共享 UI 原语按需局部样式以守住各插件独立包体积）；并拆分 `annotate` / `overlay` / `overlay_input` / `pin_window` / `export` / `icon_extract` / `window/mod` / `snap_detect` / `win_record` / `tomoyo-capture/main` / `sanitize` / `preview_docs` 等 440+ 行热点模块，将超 380 行文件软水位棘轮由 **`78` 压降至 `66`（当前 `65/66`）**；
      - **截图与桌面贴图日常顺手度升级**：选中矢量标注支持方向键 `1px` / `Shift+方向键 8px` 像素级微调与撤销/重做 HUD 提示（[`overlay_keys.rs`](../crates/tomoyo-capture/src/overlay_keys.rs)）；`Ctrl+S` 升级为 `PNG / JPEG (WIC) / BMP` 三格式可选另存（[`save_dialog.rs`](../crates/tomoyo-capture/src/save_dialog.rs) + [`wic_encode.rs`](../crates/tomoyo-core/src/wic_encode.rs)）；桌面贴图新增鼠标点击穿透模式（[`pin_window.rs`](../crates/tomoyo-capture/src/pin_window.rs) + [`pin_menu.rs`](../crates/tomoyo-capture/src/pin_menu.rs)，支持 `WS_EX_TRANSPARENT` + 柔紫微边、`Alt` 暂态悬停恢复、`Alt+X` 切换及老板键优先退出穿透）。
 
+     - **插件专属设置直达闭环**：修复多例唤醒丢路由（[`single_instance.rs`](../crates/tomoyo-webview-host/src/single_instance.rs) + [`bridge_os.rs`](../crates/tomoyo-webview-host/src/bridge_os.rs) 原子交接与就绪队列），升级插件设置页为 **Master-Detail 专属配置视图**（[`PluginsTab.svelte`](../frontend/src/apps/settings/PluginsTab.svelte) + [`SettingsApp.svelte`](../frontend/src/apps/settings/SettingsApp.svelte)，支持大小写无关深链与一键恢复默认配置），并补齐 AI 工作台齿轮/空态跳转与启动器右键「配置插件」直达入口。
+
 ---
 
 ## 负面清单（Anti-Roadmap · 永久架构红线）

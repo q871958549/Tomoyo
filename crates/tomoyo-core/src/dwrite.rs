@@ -5,7 +5,7 @@
 use crate::color_lut::{blend_bgra_cleartype_linear, blend_bgra_linear};
 use std::cell::RefCell;
 use std::ffi::c_void;
-use std::sync::Mutex;
+use std::sync::OnceLock;
 use windows::core::{implement, w, IUnknown, Interface, PCWSTR, Ref, Result, BOOL};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::DirectWrite::{
@@ -28,28 +28,26 @@ pub enum DWriteAlign {
     Right,
 }
 
-#[derive(Clone)]
 struct DWriteSession {
     factory: IDWriteFactory,
     renderer: IDWriteTextRenderer,
     highlight_marker: Option<IUnknown>,
 }
 unsafe impl Send for DWriteSession {}
+unsafe impl Sync for DWriteSession {}
 
-static DWRITE_SESSION: Mutex<Option<DWriteSession>> = Mutex::new(None);
+static DWRITE_SESSION: OnceLock<Option<DWriteSession>> = OnceLock::new();
 
-fn acquire_session() -> Option<DWriteSession> {
-    let mut guard = DWRITE_SESSION.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(s) = guard.as_ref() {
-        return Some(s.clone());
-    }
-    let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()? };
-    let renderer: IDWriteTextRenderer = CpuGlyphRenderer.into();
-    let marker_r: IDWriteTextRenderer = CpuGlyphRenderer.into();
-    let highlight_marker = marker_r.cast::<IUnknown>().ok();
-    let session = DWriteSession { factory, renderer, highlight_marker };
-    *guard = Some(session.clone());
-    Some(session)
+fn acquire_session() -> Option<&'static DWriteSession> {
+    DWRITE_SESSION
+        .get_or_init(|| unsafe {
+            let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
+            let renderer: IDWriteTextRenderer = CpuGlyphRenderer.into();
+            let marker_r: IDWriteTextRenderer = CpuGlyphRenderer.into();
+            let highlight_marker = marker_r.cast::<IUnknown>().ok();
+            Some(DWriteSession { factory, renderer, highlight_marker })
+        })
+        .as_ref()
 }
 
 thread_local! {
@@ -62,7 +60,6 @@ pub fn trim_dwrite_scratch() {
         buf.clear();
         buf.shrink_to_fit();
     });
-    *DWRITE_SESSION.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 pub struct DWriteFont {

@@ -8,8 +8,9 @@ use crate::inline_dock::{
 };
 use crate::single_instance::{
     acquire_or_activate_plugin, acquire_or_activate_settings, handle_activate_plugin_msg,
-    handle_activate_settings_msg, reactivate_webview_with_query, EPHEMERAL_WINDOW_CLASS,
-    SETTINGS_WINDOW_CLASS, WM_APP_ACTIVATE_PLUGIN, WM_APP_ACTIVATE_SETTINGS,
+    handle_activate_settings_msg, navigate_settings_route, reactivate_webview_with_query,
+    EPHEMERAL_WINDOW_CLASS, SETTINGS_WINDOW_CLASS, WM_APP_ACTIVATE_PLUGIN,
+    WM_APP_ACTIVATE_SETTINGS,
 };
 use crate::win_msg::{dispatch_webview_message, pick_builtin_html};
 use crate::win_theme::{
@@ -67,6 +68,7 @@ pub(crate) struct HostWindowState {
     pub picking_folder: bool,
     pub pending_plugin_path: Option<(String, String, bool)>,
     pub pending_reactivate_query: Option<String>,
+    pub pending_settings_route: Option<String>,
     pub settings_mode: bool,
     pub window_revealed: bool,
     pub notify_hwnd: Option<isize>,
@@ -142,9 +144,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             LRESULT(0)
         }
-        WM_APP_ACTIVATE_SETTINGS => {
-            let wv = (!ptr.is_null()).then(|| unsafe { (*ptr).webview.as_ref() }).flatten();
-            unsafe { handle_activate_settings_msg(hwnd, wv); }
+        WM_APP_ACTIVATE_SETTINGS if !ptr.is_null() => {
+            let st = unsafe { &mut *ptr };
+            unsafe { handle_activate_settings_msg(hwnd, st.webview.as_ref(), st.window_revealed, &mut st.pending_settings_route); }
             LRESULT(0)
         }
         WM_APP_ACTIVATE_PLUGIN if !ptr.is_null() => {
@@ -186,6 +188,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 if !st.window_revealed {
                     st.window_revealed = true;
                     unsafe { reveal_host_window_and_notify(hwnd, TIMER_REVEAL_FALLBACK, st.notify_hwnd); }
+                    if st.settings_mode && let Some(route) = st.pending_settings_route.take() && let Some(wv) = st.webview.as_ref() {
+                        unsafe { navigate_settings_route(wv, &route); }
+                    }
                 }
             } else if wparam.0 == TIMER_REACTIVATE_FLUSH && !ptr.is_null() {
                 let st = unsafe { &mut *ptr };
@@ -228,7 +233,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 
 pub fn run_windows_host(opts: LaunchArgs) {
     let _singleton_guard = if opts.settings_mode {
-        let Some(g) = acquire_or_activate_settings() else { return };
+        let Some(g) = acquire_or_activate_settings(&opts.query) else { return };
         Some(g)
     } else if !opts.self_test && !opts.plugin_id.trim().is_empty() {
         let Some(g) = acquire_or_activate_plugin(&opts.plugin_id, &opts.query) else { return };
@@ -280,6 +285,7 @@ pub fn run_windows_host(opts: LaunchArgs) {
         picking_folder: false,
         pending_plugin_path: None,
         pending_reactivate_query: None,
+        pending_settings_route: None,
         settings_mode: opts.settings_mode,
         window_revealed: !opts.settings_mode,
         notify_hwnd: opts.notify_hwnd,

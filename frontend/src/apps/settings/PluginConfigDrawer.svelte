@@ -16,13 +16,15 @@
     cfg: TomoyoConfig;
     lang: Lang;
     pluginSecrets?: Record<string, boolean>;
+    hideLaunchBtn?: boolean;
+    detailMode?: boolean;
     onChangeDisplayMode: (pluginId: string, mode: string) => void;
     onChangeHotkey: (slotKey: string, spec: string) => void;
     onChangeSetting: (pluginId: string, key: string, value: string | number | boolean) => void;
   }
 
   let {
-    plugin, cfg, lang, pluginSecrets = {},
+    plugin, cfg, lang, pluginSecrets = {}, hideLaunchBtn = false, detailMode = false,
     onChangeDisplayMode, onChangeHotkey, onChangeSetting,
   }: Props = $props();
   let isEn = $derived(lang === 'en');
@@ -101,8 +103,8 @@
   }
 </script>
 
-<div class="v2-drawer" data-plugin-drawer={plugin.id}>
-  {#if plugin.has_ui}
+<div class="v2-drawer {detailMode ? 'is-detail' : ''}" data-plugin-drawer={plugin.id}>
+  {#if plugin.has_ui && !hideLaunchBtn}
     <div class="v3-ui-launch">
       <Button variant="secondary" size="sm" onclick={() => postHost({ cmd: 'open_plugin_ui', plugin_id: plugin.id, query: '' })}>
         <Icon name="ExternalLink" size={12} />

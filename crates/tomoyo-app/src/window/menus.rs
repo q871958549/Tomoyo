@@ -10,7 +10,7 @@ use crate::popup_menu::{
     PopupMenuStyle,
 };
 use tomoyo_core::Lang;
-use tomoyo_protocol::SearchFilter;
+use tomoyo_protocol::{ActionKind, SearchFilter};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::UpdateWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
@@ -331,34 +331,43 @@ impl AppShell {
         }
     }
 
+    fn resolve_result_plugin(&self, item: &tomoyo_protocol::ResultItem) -> Option<(String, String)> {
+        let act_pid = item.actions.iter().find_map(|a| match &a.kind {
+            ActionKind::PluginExecute { plugin_id, .. } | ActionKind::OpenWebView { plugin_id, .. } => Some(plugin_id.as_str()),
+            _ => None,
+        });
+        let cand = act_pid.unwrap_or(item.provider_id.as_str());
+        self.plugin_host.list_plugins().into_iter().find(|p| p.id.eq_ignore_ascii_case(cand)).map(|p| (p.id, p.name))
+    }
+
     pub(super) fn show_result_context_menu(&mut self, idx: usize) {
-        let Some(item) = self.results.get(idx).cloned() else {
-            return;
-        };
+        let Some(item) = self.results.get(idx).cloned() else { return; };
         const CMD_COPY_TITLE: u32 = 9001;
         const CMD_TOGGLE_PREVIEW: u32 = 9002;
+        const CMD_PLUGIN_SETTINGS: u32 = 9003;
         let l = self.lang;
+        let plugin_target = self.resolve_result_plugin(&item);
 
-        let mut entries = Vec::with_capacity(item.actions.len() + 3);
+        let mut entries = Vec::with_capacity(item.actions.len() + 4);
         for (ai, act) in item.actions.iter().enumerate() {
             entries.push(PopupEntry::item((ai + 1) as u32, act.label.clone(), act.shortcut.as_deref(), false));
         }
-        if !item.actions.is_empty() {
-            entries.push(PopupEntry::Separator);
-        }
+        if !item.actions.is_empty() { entries.push(PopupEntry::Separator); }
         entries.push(PopupEntry::item(CMD_COPY_TITLE, l.pick("复制文本内容", "Copy Text"), Some("Ctrl+C"), false));
         entries.push(PopupEntry::item(CMD_TOGGLE_PREVIEW, l.pick("右侧实时预览", "Live Preview Pane"), Some("Ctrl+P"), self.preview_enabled));
+        if let Some((_, ref pname)) = plugin_target {
+            entries.push(PopupEntry::item(CMD_PLUGIN_SETTINGS, format!("{}「{pname}」", l.pick("配置插件", "Configure")), None, false));
+        }
 
         let Some(cmd) = self.run_tracked_popup(&entries) else { return };
         if cmd == CMD_COPY_TITLE {
             let text = item.copy_text.as_deref().unwrap_or(&item.title);
-            if set_clipboard_text(text) {
-                self.show_toast(self.lang.pick("已复制到剪贴板", "Copied to clipboard"));
-            }
+            if set_clipboard_text(text) { self.show_toast(self.lang.pick("已复制到剪贴板", "Copied to clipboard")); }
             return;
         }
-        if cmd == CMD_TOGGLE_PREVIEW {
-            self.execute_tryable_menu_command(CMD_PREVIEW);
+        if cmd == CMD_TOGGLE_PREVIEW { self.execute_tryable_menu_command(CMD_PREVIEW); return; }
+        if cmd == CMD_PLUGIN_SETTINGS && let Some((pid, _)) = plugin_target {
+            self.open_settings_center_at(Some(&format!("plugins:{pid}")));
             return;
         }
         let action_idx = (cmd - 1) as usize;
