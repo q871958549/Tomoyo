@@ -1,13 +1,67 @@
 //! Protocol v3 Hybrid RPC backend for the standalone Offline OCR Inspector WebView (`ui/index.html`).
 
-use crate::ocr_engine::{recognize_image, tomoyo_data_dir, LangPref, OcrOutput};
+use crate::ocr_engine::{recognize_image_with_engine, tomoyo_data_dir, EnginePref, LangPref, OcrOutput};
 use base64::Engine;
 use serde_json::{json, Value};
 use std::path::Path;
 use tomoyo_sdk::{ExecuteRequest, ExecuteResponse, OpenWebViewRequest};
 
+#[cfg(windows)]
+pub fn engine_status_json() -> Value {
+    let st = crate::ppocr_models::ppocr_status();
+    json!({
+        "installed": st.installed,
+        "dir": st.dir.to_string_lossy(),
+        "total_bytes": st.total_bytes,
+        "total_mb": (st.total_bytes as f64 / (1024.0 * 1024.0) * 10.0).round() / 10.0,
+        "missing": st.missing,
+    })
+}
+
+#[cfg(not(windows))]
+pub fn engine_status_json() -> Value {
+    json!({ "installed": false, "dir": "", "total_bytes": 0, "total_mb": 0.0, "missing": ["windows-only"] })
+}
+
+pub fn engine_summary_label() -> String {
+    let st = engine_status_json();
+    if st.get("installed").and_then(Value::as_bool).unwrap_or(false) {
+        format!("PP-OCRv4 ONNX（主引擎 · {:.1} MB）+ WinRT（兜底）", st.get("total_mb").and_then(Value::as_f64).unwrap_or(0.0))
+    } else {
+        "Windows.Media.Ocr（当前）· 输入 `ocr setup` 可加装 PP-OCRv4".into()
+    }
+}
+
+#[cfg(windows)]
+pub fn run_install_models_json() -> Result<Value, String> {
+    let st = crate::ppocr_models::install_ppocr_models()?;
+    Ok(json!({
+        "installed": st.installed,
+        "dir": st.dir.to_string_lossy(),
+        "total_bytes": st.total_bytes,
+        "total_mb": (st.total_bytes as f64 / (1024.0 * 1024.0) * 10.0).round() / 10.0,
+        "missing": st.missing,
+    }))
+}
+
+#[cfg(not(windows))]
+pub fn run_install_models_json() -> Result<Value, String> {
+    Err("Linux 端使用系统 Tesseract，无需下载 PP-OCRv4 Windows 模型包".into())
+}
+
+pub fn execute_re_recognize(params: &Value) -> Result<Value, String> {
+    let img = params.get("image_path").and_then(Value::as_str).map(str::trim).unwrap_or("");
+    if img.is_empty() || !Path::new(img).is_file() {
+        return Err(format!("原图路径无效：{img}"));
+    }
+    let eng = EnginePref::from_setting(params.get("engine").and_then(Value::as_str));
+    let out = recognize_image_with_engine(Path::new(img), LangPref::Auto, false, eng)?;
+    persist_last_ocr_snapshot(Path::new(img), &out);
+    Ok(load_last_ocr_payload(img))
+}
+
 /// Executes direct `ocr_file` action (e.g. from Super Panel on a selected image file),
-/// runs offline WinRT/Tesseract OCR, persists the snapshot, copies text, and opens the reviewer.
+/// runs offline OCR, persists the snapshot, copies text, and opens the reviewer.
 pub fn execute_ocr_file_action(req: &ExecuteRequest) -> ExecuteResponse {
     let raw = req
         .payload
@@ -29,12 +83,9 @@ pub fn execute_ocr_file_action(req: &ExecuteRequest) -> ExecuteResponse {
         Some("en") => LangPref::En,
         _ => LangPref::Auto,
     };
-    let raw_mode = req
-        .plugin_settings
-        .get("raw_output")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    match recognize_image(img_path, pref, raw_mode) {
+    let eng = EnginePref::from_setting(req.plugin_settings.get("engine").and_then(Value::as_str));
+    let raw_mode = req.plugin_settings.get("raw_output").and_then(Value::as_bool).unwrap_or(false);
+    match recognize_image_with_engine(img_path, pref, raw_mode, eng) {
         Ok(out) => {
             if out.text.trim().is_empty() {
                 return ExecuteResponse {
@@ -85,8 +136,7 @@ pub fn persist_last_ocr_snapshot(img_path: &Path, out: &OcrOutput) {
     let _ = std::fs::write(dir.join("last_ocr.json"), snap.to_string());
 }
 
-/// Loads the persisted `logs/last_ocr.json` snapshot and attaches a bounded `data:image/...;base64,...`
-/// URI for the original image so the Hybrid WebView requires zero host-side custom URI schemes.
+/// Loads `logs/last_ocr.json` with embedded `data:image/...;base64,...` URI and `ppocr_installed`.
 pub fn load_last_ocr_payload(fallback_img: &str) -> Value {
     let snap_path = tomoyo_data_dir().join("logs").join("last_ocr.json");
     let mut snap: Value = std::fs::read_to_string(&snap_path)
@@ -102,9 +152,11 @@ pub fn load_last_ocr_payload(fallback_img: &str) -> Value {
         .to_string();
 
     let image_url = encode_image_data_uri(Path::new(&img_path));
+    let ppocr_installed = engine_status_json().get("installed").and_then(Value::as_bool).unwrap_or(false);
     if let Some(obj) = snap.as_object_mut() {
         obj.insert("image_path".into(), json!(img_path));
         obj.insert("image_url".into(), json!(image_url));
+        obj.insert("ppocr_installed".into(), json!(ppocr_installed));
     }
     snap
 }
@@ -115,12 +167,7 @@ fn encode_image_data_uri(path: &Path) -> Option<String> {
         return None;
     }
     let bytes = std::fs::read(path).ok()?;
-    let mime = match path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .as_deref()
-    {
+    let mime = match path.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).as_deref() {
         Some("jpg" | "jpeg") => "image/jpeg",
         Some("webp") => "image/webp",
         Some("gif") => "image/gif",
@@ -128,8 +175,7 @@ fn encode_image_data_uri(path: &Path) -> Option<String> {
         Some("ico") => "image/x-icon",
         _ => "image/png",
     };
-    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
-    Some(format!("data:{mime};base64,{b64}"))
+    Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
 #[cfg(test)]

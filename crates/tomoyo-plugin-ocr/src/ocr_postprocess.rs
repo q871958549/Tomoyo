@@ -7,9 +7,30 @@
 /// mis-punctuated by CJK-first OCR models.
 pub fn clean_cjk_spaces(line: &str) -> String {
     let base = strip_cjk_spaces_base(line);
-    let mac_fixed = normalize_mac_addresses(&base);
+    let glyph_fixed = normalize_cjk_ocr_glyphs(&base);
+    let mac_fixed = normalize_mac_addresses(&glyph_fixed);
     let ip_fixed = normalize_ipv4_addresses(&mac_fixed);
     normalize_ascii_or_mixed_punct(&ip_fixed)
+}
+
+/// Repairs context-obvious Kangxi radical confusions (notably `囗` U+56D7 -> `口` U+53E3
+/// next to Han characters, e.g. `出囗` -> `出口`, `端囗` -> `端口`, `窗囗` -> `窗口`).
+fn normalize_cjk_ocr_glyphs(s: &str) -> String {
+    if !s.contains('囗') {
+        return s.to_string();
+    }
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len());
+    for (i, &c) in chars.iter().enumerate() {
+        if c == '囗' {
+            let prev_han = i > 0 && is_han(chars[i - 1]);
+            let next_han = i + 1 < chars.len() && is_han(chars[i + 1]);
+            out.push(if prev_han || next_han { '口' } else { c });
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn strip_cjk_spaces_base(line: &str) -> String {
@@ -293,6 +314,11 @@ fn count_structured_hits(cleaned: &str) -> (usize, usize) {
     (macs, ips)
 }
 
+fn is_rare_winrt_garble(ch: char) -> bool {
+    matches!(ch, '\u{3400}'..='\u{4DBF}')
+        || "囗匚籪窒酽榀蓣苻缶窀叾苤耒皂蹴".contains(ch)
+}
+
 /// Scores an OCR pass so multi-pass selection prefers structurally sound, balanced output.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn score_ocr_lines(lines: &[String]) -> i64 {
@@ -310,7 +336,7 @@ pub fn score_ocr_lines(lines: &[String]) -> i64 {
             if ch.is_ascii_alphanumeric() {
                 score += 10;
             } else if is_han(ch) {
-                score += 12;
+                score += if is_rare_winrt_garble(ch) { -4 } else { 12 };
             } else if matches!(ch, '-' | '.' | ':' | '/' | '(' | ')' | '[' | ']' | '_' | '@' | '=' | '+') {
                 score += 9;
                 match ch {
@@ -326,11 +352,7 @@ pub fn score_ocr_lines(lines: &[String]) -> i64 {
                     '）' => if cn_parens > 0 { cn_parens -= 1; matched_pairs += 1; } else { dangling += 1; },
                     _ => {}
                 }
-                if has_cjk {
-                    score += 6;
-                } else {
-                    score += if ch == '，' { -2 } else { 1 };
-                }
+                score += if has_cjk { 6 } else if ch == '，' { -2 } else { 1 };
             } else if matches!(ch, '|' | '~' | '^' | '`' | '\\') {
                 score -= 6;
             } else if !ch.is_whitespace() {
@@ -371,6 +393,7 @@ mod tests {
         assert_eq!(clean_cjk_spaces("今天，天气很好（测试）"), "今天，天气很好（测试）");
         assert_eq!(clean_cjk_spaces("张三·李四：选项 1，2，3"), "张三·李四：选项 1，2，3");
         assert_eq!(clean_cjk_spaces("离 线 识 图 取 字"), "离线识图取字");
+        assert_eq!(clean_cjk_spaces("电 子 烟 产 品 出 囗 备 案"), "电子烟产品出口备案");
         assert_eq!(clean_cjk_spaces("Security Posture Awareness"), "Security Posture Awareness");
         assert_eq!(clean_cjk_spaces("华为 防 火 墙 192.168.1.7"), "华为防火墙 192.168.1.7");
         assert_eq!(clean_cjk_spaces("192 ． 168 ． 1 ． 7：60186"), "192.168.1.7:60186");
@@ -379,9 +402,13 @@ mod tests {
     }
 
     #[test]
-    fn scorer_prefers_clean_mac_ip_over_fused_garble() {
+    fn scorer_prefers_clean_mac_ip_and_common_cjk_over_garble() {
         let good = vec!["00 · BE · 43 · D5 · 7C-CF （ 192 ， 168 ， 6 ， 181 ）".to_string()];
         let fused = vec!["00 · BE · 43 · D5 · 70CF092，168，6，181）".to_string()];
         assert!(score_ocr_lines(&good) > score_ocr_lines(&fused));
+
+        let nav_clean = vec!["电子烟产品出口备案".to_string()];
+        let nav_garble = vec!["弓子，铲品出囗籪窒".to_string()];
+        assert!(score_ocr_lines(&nav_clean) > score_ocr_lines(&nav_garble));
     }
 }

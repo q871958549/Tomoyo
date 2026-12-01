@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import {
     Copy,
+    Download,
     ExternalLink,
     FileCode2,
     Languages,
@@ -9,6 +10,7 @@
     Maximize2,
     Minimize2,
     Pin,
+    RefreshCw,
     Scissors,
     Settings,
     WrapText,
@@ -20,6 +22,7 @@
   interface OcrBoot {
     theme?: string; text?: string; raw_text?: string; image_path?: string; image_url?: string;
     lang_tag?: string; lang_note?: string; src_dims?: [number, number]; proc_dims?: [number, number]; elapsed_ms?: number;
+    ppocr_installed?: boolean;
   }
 
   const initialBoot = (window.__TOMOYO_OCR_DATA__ ?? {}) as OcrBoot;
@@ -30,6 +33,7 @@
   let actualZoom = $state(false);
   let pinnedTop = $state(false);
   let imgLoaded = $state(false);
+  let engineBusy = $state(false);
   let toast = $state(initialBoot.text ? '已加载最近一次 OCR 识别结果' : '正在通过插件 RPC 加载最近一次 OCR 结果…');
   let taEl: HTMLTextAreaElement | undefined = $state();
 
@@ -46,6 +50,47 @@
       }
     } catch (err) {
       toast = `加载 OCR 结果失败：${String(err)}`;
+    }
+  }
+
+  async function installPpocr() {
+    if (!window.tomoyo?.callPlugin || engineBusy) return;
+    engineBusy = true;
+    toast = '正在下载离线 PP-OCRv4 模型包（约 16 MB）…';
+    try {
+      await window.tomoyo.callPlugin('install_ppocr_models', {});
+      boot = { ...boot, ppocr_installed: true };
+      if (boot.image_path) {
+        const res = await window.tomoyo.callPlugin<OcrBoot>('re_recognize', { image_path: boot.image_path, engine: 'ppocr' });
+        if (res && typeof res === 'object') {
+          boot = { ...boot, ...res };
+          text = res.text || '';
+        }
+      }
+      toast = '✓ 已安装 PP-OCRv4 高精度引擎并重新识别';
+    } catch (err) {
+      toast = `安装 PP-OCRv4 失败：${String(err)}`;
+    } finally {
+      engineBusy = false;
+    }
+  }
+
+  async function reRecognizeWith(eng: 'ppocr' | 'winrt') {
+    if (!window.tomoyo?.callPlugin || !boot.image_path || engineBusy) return;
+    engineBusy = true;
+    toast = `正在使用 ${eng === 'ppocr' ? 'PP-OCRv4' : 'WinRT'} 重新识别…`;
+    try {
+      const res = await window.tomoyo.callPlugin<OcrBoot>('re_recognize', { image_path: boot.image_path, engine: eng });
+      if (res && typeof res === 'object') {
+        boot = { ...boot, ...res };
+        showingRaw = false;
+        text = res.text || '';
+        toast = `✓ 已切换 ${res.lang_tag || eng} 重识（${res.elapsed_ms || 0} ms）`;
+      }
+    } catch (err) {
+      toast = `切换引擎重识失败：${String(err)}`;
+    } finally {
+      engineBusy = false;
     }
   }
 
@@ -133,6 +178,14 @@
       <Button variant="ghost" size="sm" onclick={mergeSingleLine}><WrapText size={13} />合并单行</Button>
       <Button variant="ghost" size="sm" onclick={stripBlankLines}><ListX size={13} />去空行</Button>
       <Button variant="ghost" size="sm" active={showingRaw} onclick={toggleRaw}><FileCode2 size={13} />{showingRaw ? '清洗文本' : '原始输出'}</Button>
+      {#if !boot.ppocr_installed}
+        <Button variant="secondary" size="sm" disabled={engineBusy} onclick={installPpocr}><Download size={13} />{engineBusy ? '下载模型中…' : '安装高精度引擎'}</Button>
+      {:else}
+        {@const nextEng = boot.lang_tag === 'PP-OCRv4' ? 'winrt' : 'ppocr'}
+        <Button variant="ghost" size="sm" disabled={engineBusy} onclick={() => reRecognizeWith(nextEng)}>
+          <RefreshCw size={13} />{engineBusy ? '重识中…' : nextEng === 'winrt' ? '切 WinRT 重识' : '切 PP-OCRv4 重识'}
+        </Button>
+      {/if}
       <Button variant="icon" size="sm" title="打开原图" onclick={() => boot.image_path && postHost({ cmd: 'open_path', path: boot.image_path })}><ExternalLink size={14} /></Button>
       <Button variant="icon" size="sm" title="OCR 插件设置" onclick={() => postHost({ cmd: 'open_settings', target: 'plugins:dev.tomoyo.ocr' })}><Settings size={14} /></Button>
       <Button variant="icon" size="sm" active={pinnedTop} title="置顶" onclick={togglePin}><Pin size={14} /></Button>
