@@ -47,6 +47,7 @@ pub struct StitchCanvas {
     has_fixed_left: bool,
     has_fixed_right: bool,
     sidebar_fill_row: Vec<u8>,
+    last_diag: String,
     undo_stack: Vec<UndoEntry>,
 }
 
@@ -59,13 +60,14 @@ impl StitchCanvas {
             frames: 1, init_luma, chrome_locked: false,
             act_x0: 0, act_x1: width, act_y0: 0, act_y1: height,
             has_fixed_left: false, has_fixed_right: false,
-            sidebar_fill_row: Vec::new(), undo_stack: Vec::new(),
+            sidebar_fill_row: Vec::new(), last_diag: String::new(), undo_stack: Vec::new(),
         }
     }
 
     pub fn is_light_content(&self) -> bool { self.init_luma >= 140 }
     pub fn can_undo(&self) -> bool { !self.undo_stack.is_empty() }
     pub fn prev_frame_slice(&self) -> &[u8] { &self.prev_frame }
+    pub fn last_match_diag(&self) -> &str { &self.last_diag }
 
     pub fn undo_last(&mut self) -> bool {
         let Some(u) = self.undo_stack.pop() else { return false; };
@@ -120,15 +122,17 @@ impl StitchCanvas {
             return StitchOutcome::Unchanged;
         }
         let Some((dx0, dx1, dy0, dy1)) = detect_active_rect(&self.prev_frame, frame, fw, fh, true) else {
+            self.last_diag = "v:detect_active_rect=None".into();
             return StitchOutcome::Unchanged;
         };
         let prev_state = (self.chrome_locked, (self.act_x0, self.act_x1, self.act_y0, self.act_y1), (self.has_fixed_left, self.has_fixed_right));
         if !self.chrome_locked {
             let body = (dy0, dy1, dx0, dx1);
+            let full_x1 = fw.saturating_sub(4).max(dx1);
             self.act_x0 = dx0;
             self.act_x1 = dx1;
-            self.act_y0 = if dy0 > 0 && dy0 < fh / 3 && band_has_chrome(&self.prev_frame, fw, fh, (0, dy0, dx0, dx1), body) { dy0 } else { 0 };
-            self.act_y1 = if dy1 < fh && fh.saturating_sub(dy1) < fh / 3 && band_has_chrome(&self.prev_frame, fw, fh, (dy1, fh, dx0, dx1), body) { dy1 } else { fh };
+            self.act_y0 = if dy0 > 0 && dy0 < fh * 55 / 100 && band_has_chrome(&self.prev_frame, fw, fh, (0, dy0, 4, full_x1), body) { dy0 } else { 0 };
+            self.act_y1 = if dy1 < fh && fh.saturating_sub(dy1) < fh * 55 / 100 && band_has_chrome(&self.prev_frame, fw, fh, (dy1, fh, 4, full_x1), body) { dy1 } else { fh };
             self.has_fixed_left = dx0 >= 44 && band_has_chrome(&self.prev_frame, fw, fh, (self.act_y0, self.act_y1, 4, dx0), body);
             self.has_fixed_right = fw.saturating_sub(dx1) >= 44 && band_has_chrome(&self.prev_frame, fw, fh, (self.act_y0, self.act_y1, dx1 + 4, fw), body);
             if self.has_fixed_left || self.has_fixed_right {
@@ -136,18 +140,43 @@ impl StitchCanvas {
             }
         } else {
             self.act_x0 = self.act_x0.min(dx0);
-            self.act_x1 = self.act_x1.max(dx1).min(fw.saturating_sub(26).max(dx1));
-            self.act_y0 = self.act_y0.min(dy0);
+            self.act_x1 = self.act_x1.max(dx1).min(fw.saturating_sub(34).max(dx1));
             self.act_y1 = self.act_y1.max(dy1);
         }
 
-        let (ax0, ax1, ay0, ay1) = (self.act_x0, self.act_x1, self.act_y0, self.act_y1);
-        if ax1.saturating_sub(ax0) < 24 || ay1.saturating_sub(ay0) < 48 { return StitchOutcome::Unchanged; }
+        let (ax0, ax1, ay0, mut ay1) = (self.act_x0, self.act_x1, self.act_y0, self.act_y1);
+        if ax1.saturating_sub(ax0) < 24 || ay1.saturating_sub(ay0) < 48 {
+            self.last_diag = format!("v:small_act=({ax0}..{ax1},{ay0}..{ay1})");
+            return StitchOutcome::Unchanged;
+        }
 
-        let Some((delta, best_sad, second_sad, full_zero)) = find_vertical_delta(&self.prev_frame, frame, fw, ax0, ax1, ay0, ay1) else {
+        let mut cand = find_vertical_delta(&self.prev_frame, frame, fw, ax0, ax1, ay0, ay1);
+        let mut accepted = cand.is_some_and(|(_, bs, ss, fz)| accept_delta(bs, ss, fz));
+        if !accepted && ay1.saturating_sub(ay0) >= 120 {
+            let base_top = ay0.max(dy0).min(fh * 55 / 100);
+            let q_y0 = (base_top + ay1.saturating_sub(base_top) / 4).min(fh * 55 / 100);
+            let mut tries = [(false, 0u32, 0u32); 2];
+            let mut tc = 0usize;
+            if dy0 > ay0 && dy0 < fh * 55 / 100 { tries[tc] = (true, dy0, ay1.min(dy1)); tc += 1; }
+            if q_y0 > ay0 && ay1.saturating_sub(q_y0) >= 64 { tries[tc] = (false, q_y0, ay1); tc += 1; }
+            for &(lock_top, ry0, ry1) in &tries[..tc] {
+                if ry1.saturating_sub(ry0) < 64 { continue; }
+                let retry = find_vertical_delta(&self.prev_frame, frame, fw, ax0, ax1, ry0, ry1);
+                if retry.is_some_and(|(_, bs, ss, fz)| bs < 2.2 && accept_delta(bs, ss, fz)) {
+                    if lock_top { self.act_y0 = ry0; self.act_y1 = ry1; }
+                    ay1 = ry1; cand = retry; accepted = true;
+                    break;
+                }
+            }
+        }
+        let Some((delta, best_sad, second_sad, full_zero)) = cand else {
+            self.last_diag = format!("v:find=None act=({ax0}..{ax1},{ay0}..{ay1}) det=({dx0}..{dx1},{dy0}..{dy1})");
             return StitchOutcome::Unchanged;
         };
-        if !accept_delta(best_sad, second_sad, full_zero) { return StitchOutcome::Unchanged; }
+        self.last_diag = format!(
+            "v:ok={accepted} d={delta} bs={best_sad:.3} ss={second_sad:.3} fz={full_zero:.3} act=({ax0}..{ax1},{ay0}..{ay1}) det=({dx0}..{dx1},{dy0}..{dy1})"
+        );
+        if !accepted { return StitchOutcome::Unchanged; }
         if self.height + delta > MAX_STITCH_EXTENT { return StitchOutcome::LimitReached; }
 
         let bot_static = fh.saturating_sub(ay1) as usize;
@@ -248,10 +277,12 @@ impl StitchCanvas {
 }
 
 fn accept_delta(best_sad: f32, second_sad: f32, full_zero: f32) -> bool {
-    full_zero >= 0.04
-        && best_sad <= 11.0
-        && best_sad < full_zero * 0.42
-        && (best_sad < 2.2 || best_sad < full_zero * 0.22 || (best_sad < 8.5 && second_sad > best_sad * 1.25 + 0.12))
+    full_zero >= 0.025
+        && best_sad <= 12.0
+        && best_sad < full_zero * 0.55
+        && (best_sad < 2.2
+            || best_sad < full_zero * 0.25
+            || (best_sad < 9.0 && second_sad > best_sad * 1.22 + 0.10))
 }
 
 #[cfg(test)]

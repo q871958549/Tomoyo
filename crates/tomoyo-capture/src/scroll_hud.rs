@@ -7,6 +7,7 @@ use crate::annotate::AnnotColor;
 use crate::screen::ScreenRect;
 use crate::stitch::{ScrollAxis, StitchCanvas};
 use std::ffi::c_void;
+use std::io::Write;
 use tomoyo_core::dwrite::{draw_text, DWriteAlign, DWriteFont};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -20,11 +21,12 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
-    MOUSEEVENTF_HWHEEL, MOUSEEVENTF_MOVE, MOUSEEVENTF_WHEEL, MOUSEINPUT, VK_SHIFT,
+    MOUSEEVENTF_HWHEEL, MOUSEEVENTF_MOVE, MOUSEEVENTF_WHEEL, MOUSEINPUT, VK_DOWN, VK_RIGHT,
+    VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GetClientRect, GetCursorPos, GetWindowLongPtrW, SetCursorPos, GWLP_USERDATA,
-    WM_PAINT,
+    DefWindowProcW, GetClientRect, GetCursorPos, GetWindowLongPtrW, PostMessageW, SetCursorPos,
+    WindowFromPoint, GWLP_USERDATA, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_PAINT,
 };
 
 pub(crate) const HUD_W: i32 = 486;
@@ -207,7 +209,7 @@ pub(crate) fn pick_scroll_target(
     avoid_b: Option<ScreenRect>,
 ) -> (i32, i32) {
     const ANCHORS: [(i32, i32, i32, i32); 5] = [
-        (1, 2, 1, 2), (2, 3, 1, 2), (1, 3, 1, 2), (1, 2, 7, 20), (1, 2, 13, 20),
+        (1, 2, 11, 20), (1, 2, 7, 10), (3, 5, 11, 20), (2, 5, 11, 20), (1, 2, 2, 5),
     ];
     let start = (attempt as usize) % ANCHORS.len();
     for step in 0..ANCHORS.len() {
@@ -218,7 +220,7 @@ pub(crate) fn pick_scroll_target(
             return (x, y);
         }
     }
-    (region.x + region.w / 2, region.y + region.h / 2)
+    (region.x + region.w / 2, region.y + region.h * 11 / 20)
 }
 
 pub(crate) fn send_scroll_step(cx: i32, cy: i32, axis: ScrollAxis, wheel_delta: i32, horiz_shift_mode: bool) {
@@ -228,23 +230,67 @@ pub(crate) fn send_scroll_step(cx: i32, cy: i32, axis: ScrollAxis, wheel_delta: 
         SendInput(&mv, std::mem::size_of::<INPUT>() as i32);
         std::thread::sleep(std::time::Duration::from_millis(18));
 
-        let mag = wheel_delta.clamp(60, 240);
+        let ticks = (wheel_delta / 120).clamp(1, 3);
+        let (flags, data) = match axis {
+            ScrollAxis::Vertical => (MOUSEEVENTF_WHEEL, (-120i32) as u32),
+            ScrollAxis::Horizontal if horiz_shift_mode => (MOUSEEVENTF_WHEEL, (-120i32) as u32),
+            ScrollAxis::Horizontal => (MOUSEEVENTF_HWHEEL, 120u32),
+        };
         if axis == ScrollAxis::Horizontal && horiz_shift_mode {
             let down = [INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_SHIFT, ..Default::default() } } }];
-            let wheel = [INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { mouseData: (-mag) as u32, dwFlags: MOUSEEVENTF_WHEEL, ..Default::default() } } }];
-            let up = [INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_SHIFT, dwFlags: KEYEVENTF_KEYUP, ..Default::default() } } }];
             SendInput(&down, std::mem::size_of::<INPUT>() as i32);
-            SendInput(&wheel, std::mem::size_of::<INPUT>() as i32);
-            std::thread::sleep(std::time::Duration::from_millis(8));
-            SendInput(&up, std::mem::size_of::<INPUT>() as i32);
-        } else {
-            let (flags, data) = match axis {
-                ScrollAxis::Vertical => (MOUSEEVENTF_WHEEL, (-mag) as u32),
-                ScrollAxis::Horizontal => (MOUSEEVENTF_HWHEEL, mag as u32),
-            };
+        }
+        for i in 0..ticks {
             let inp = [INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { mouseData: data, dwFlags: flags, ..Default::default() } } }];
             SendInput(&inp, std::mem::size_of::<INPUT>() as i32);
+            if i + 1 < ticks { std::thread::sleep(std::time::Duration::from_millis(14)); }
         }
+        if axis == ScrollAxis::Horizontal && horiz_shift_mode {
+            std::thread::sleep(std::time::Duration::from_millis(8));
+            let up = [INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_SHIFT, dwFlags: KEYEVENTF_KEYUP, ..Default::default() } } }];
+            SendInput(&up, std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+}
+
+pub(crate) fn send_scroll_wm_wheel(cx: i32, cy: i32, axis: ScrollAxis, wheel_delta: i32) {
+    unsafe {
+        let target = WindowFromPoint(POINT { x: cx, y: cy });
+        if target.is_invalid() { return; }
+        let (msg, delta): (u32, i32) = match axis {
+            ScrollAxis::Vertical => (WM_MOUSEWHEEL, -(wheel_delta.clamp(120, 360))),
+            ScrollAxis::Horizontal => (WM_MOUSEHWHEEL, wheel_delta.clamp(120, 360)),
+        };
+        let wp = WPARAM(((delta << 16) as u32) as usize);
+        let lp = LPARAM((((cy & 0xFFFF) << 16) | (cx & 0xFFFF)) as isize);
+        let _ = PostMessageW(Some(target), msg, wp, lp);
+    }
+}
+
+pub(crate) fn send_scroll_key_fallback(axis: ScrollAxis) {
+    let vk = if axis == ScrollAxis::Vertical { VK_DOWN } else { VK_RIGHT };
+    unsafe {
+        for i in 0..4 {
+            let seq = [
+                INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, ..Default::default() } } },
+                INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: KEYEVENTF_KEYUP, ..Default::default() } } },
+            ];
+            SendInput(&seq, std::mem::size_of::<INPUT>() as i32);
+            if i < 3 { std::thread::sleep(std::time::Duration::from_millis(12)); }
+        }
+    }
+}
+
+pub(crate) fn init_scroll_log() {
+    let p = tomoyo_core::logs_dir().join("capture_scroll.log");
+    if let Some(par) = p.parent() { let _ = std::fs::create_dir_all(par); }
+    let _ = std::fs::write(&p, b"--- tomoyo scroll capture 2.2 ---\n");
+}
+
+pub(crate) fn log_scroll_event(msg: &str) {
+    let p = tomoyo_core::logs_dir().join("capture_scroll.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+        let _ = writeln!(f, "{msg}");
     }
 }
 

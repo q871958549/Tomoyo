@@ -11,7 +11,9 @@ use crate::save_dialog::prompt_save_image_path;
 use crate::screen::ScreenRect;
 use crate::scroll_hud::{
     apply_scroll_dwm, build_hud_buttons, capture_region_bgra, cursor_pos, frame_wndproc,
-    paint_hud_canvas, pick_scroll_target, send_scroll_step, HudBtn, HudCmd, HUD_H, HUD_W,
+    init_scroll_log, log_scroll_event, paint_hud_canvas, pick_scroll_target,
+    send_scroll_key_fallback, send_scroll_step, send_scroll_wm_wheel, HudBtn, HudCmd, HUD_H,
+    HUD_W,
 };
 use crate::scroll_preview::{LivePreviewStrip, WM_APP_PREVIEW_TOGGLE, WM_APP_PREVIEW_WHEEL};
 use crate::stitch::{frame_changed_ratio, ScrollAxis, StitchCanvas, StitchOutcome};
@@ -38,8 +40,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const TIMER_CAPTURE: usize = 701;
+const TIMER_INTERVAL_MS: u32 = 85;
 const HINT_MANUAL: &str = "手动滚动或点自动 (Ctrl+Z 撤销)";
 const HINT_AUTO: &str = "自动滚动中… (Space 暂停)";
+
+fn initial_wheel_delta(axis: ScrollAxis, w: i32, h: i32) -> i32 {
+    let ext = if axis == ScrollAxis::Vertical { h } else { w };
+    if ext >= 700 { 240 } else { 120 }
+}
 
 pub enum ScrollOutcome {
     Done,
@@ -56,6 +64,7 @@ struct ScrollState {
     auto_scroll: bool,
     awaiting_settle: bool,
     settle_ticks: u32,
+    quiet_ticks: u32,
     wheel_delta: i32,
     no_move_steps: u32,
     no_stitch_steps: u32,
@@ -162,9 +171,12 @@ pub fn run_scroll_capture(
             p.redraw(&canvas, font.as_ref());
         }
 
+        init_scroll_log();
+        log_scroll_event(&format!("session start {w}x{h} at ({screen_x},{screen_y})"));
         let mut st = Box::new(ScrollState {
             region, hud_rect, save_dir, canvas, last_raw, last_stitched,
-            auto_scroll: false, awaiting_settle: false, settle_ticks: 0, wheel_delta: 120,
+            auto_scroll: false, awaiting_settle: false, settle_ticks: 0, quiet_ticks: 0,
+            wheel_delta: initial_wheel_delta(ScrollAxis::Vertical, w, h),
             no_move_steps: 0, no_stitch_steps: 0, target_attempt: 0, horiz_shift_mode: false,
             last_auto_cursor: None, status_hint: HINT_MANUAL, hovered: None, btns: Vec::new(),
             frame_hwnd, preview, mem_dc, dib_bmp, dib_bits: bits as *mut u8, font, outcome: None,
@@ -173,7 +185,7 @@ pub fn run_scroll_capture(
 
         SetWindowLongPtrW(hud_hwnd, GWLP_USERDATA, &mut *st as *mut ScrollState as isize);
         let _ = ShowWindow(hud_hwnd, SW_SHOWNOACTIVATE);
-        let _ = SetTimer(Some(hud_hwnd), TIMER_CAPTURE, 150, None);
+        let _ = SetTimer(Some(hud_hwnd), TIMER_CAPTURE, TIMER_INTERVAL_MS, None);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).into() {
@@ -191,9 +203,7 @@ impl ScrollState {
     }
 
     fn stop_auto(&mut self, hwnd: HWND, hint: &'static str) {
-        self.auto_scroll = false;
-        self.awaiting_settle = false;
-        self.settle_ticks = 0;
+        (self.auto_scroll, self.awaiting_settle, self.settle_ticks, self.quiet_ticks) = (false, false, 0, 0);
         self.last_auto_cursor = None;
         self.status_hint = hint;
         self.rebuild_btns();
@@ -204,54 +214,42 @@ impl ScrollState {
         match self.canvas.push_frame(frame, self.region.w as u32, self.region.h as u32) {
             StitchOutcome::Appended { delta_px } => {
                 self.last_stitched = frame.to_vec();
-                self.no_move_steps = 0;
-                self.no_stitch_steps = 0;
-                let extent = if self.canvas.axis == ScrollAxis::Vertical {
-                    self.region.h.max(1) as u32
-                } else {
-                    self.region.w.max(1) as u32
-                };
-                if delta_px < extent / 7 {
-                    self.wheel_delta = (self.wheel_delta + 60).min(240);
-                } else if delta_px > extent * 45 / 100 {
-                    self.wheel_delta = (self.wheel_delta - 60).max(60);
-                }
-                if self.auto_scroll {
-                    self.status_hint = HINT_AUTO;
-                }
+                (self.no_move_steps, self.no_stitch_steps) = (0, 0);
+                let extent = if self.canvas.axis == ScrollAxis::Vertical { self.region.h } else { self.region.w }.max(1) as u32;
+                if delta_px < extent / 7 { self.wheel_delta = (self.wheel_delta + 120).min(360); }
+                else if delta_px > extent * 45 / 100 { self.wheel_delta = (self.wheel_delta - 120).max(120); }
+                log_scroll_event(&format!("append +{}px ({} frames) wd={}", delta_px, self.canvas.frames, self.wheel_delta));
+                if self.auto_scroll { self.status_hint = HINT_AUTO; }
                 self.rebuild_btns();
                 if let Some(p) = self.preview.as_mut() { p.redraw(&self.canvas, self.font.as_ref()); }
                 unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
             }
-            StitchOutcome::LimitReached => {
-                self.stop_auto(hwnd, "已达最大高度 · 可复制");
-            }
-            StitchOutcome::Unchanged => {
-                if self.auto_scroll {
-                    let moved = frame_changed_ratio(
-                        &self.last_stitched, frame, self.region.w as u32, self.region.h as u32,
-                    ) > 0.0015;
-                    if !moved {
-                        self.no_move_steps += 1;
-                        if self.canvas.axis == ScrollAxis::Horizontal && !self.horiz_shift_mode && self.no_move_steps == 1 {
-                            self.horiz_shift_mode = true;
-                            self.target_attempt = 0;
-                            self.status_hint = "切换 Shift+滚轮横滚…";
-                            unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
-                        } else {
-                            self.target_attempt = self.target_attempt.wrapping_add(1);
-                            if self.no_move_steps >= 3 {
-                                let hint = if self.canvas.frames <= 1 { "未响应滚轮 · 先点击窗口" } else { "已滚到底部 · 可复制" };
-                                self.stop_auto(hwnd, hint);
-                            }
-                        }
+            StitchOutcome::LimitReached => { self.stop_auto(hwnd, "已达最大高度 · 可复制"); }
+            StitchOutcome::Unchanged => if self.auto_scroll {
+                let moved = frame_changed_ratio(&self.last_stitched, frame, self.region.w as u32, self.region.h as u32) > 0.0003;
+                if !moved {
+                    self.no_move_steps += 1;
+                    let (tx, ty) = pick_scroll_target(self.region, self.target_attempt, self.hud_rect, self.preview.as_ref().map(|p| p.rect()));
+                    if self.canvas.axis == ScrollAxis::Horizontal && !self.horiz_shift_mode && self.no_move_steps == 1 {
+                        (self.horiz_shift_mode, self.target_attempt, self.status_hint) = (true, 0, "切换 Shift+滚轮横滚…");
+                        unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+                    } else if self.no_move_steps == 1 {
+                        send_scroll_wm_wheel(tx, ty, self.canvas.axis, self.wheel_delta);
+                        self.target_attempt = self.target_attempt.wrapping_add(1);
+                    } else if self.no_move_steps == 4 {
+                        send_scroll_key_fallback(self.canvas.axis);
+                        self.target_attempt = self.target_attempt.wrapping_add(1);
+                    } else if self.no_move_steps >= 5 {
+                        log_scroll_event(&format!("stop nomove frames={}", self.canvas.frames));
+                        self.stop_auto(hwnd, if self.canvas.frames <= 1 { "未响应滚轮 · 先点击网页" } else { "已滚到底部 · 可复制" });
                     } else {
-                        self.wheel_delta = 60;
-                        self.no_stitch_steps += 1;
-                        if self.no_stitch_steps >= 3 {
-                            self.stop_auto(hwnd, "跳变已暂停 · 微调续接");
-                        }
+                        self.target_attempt = self.target_attempt.wrapping_add(1);
                     }
+                } else {
+                    self.wheel_delta = 120;
+                    self.no_stitch_steps += 1;
+                    log_scroll_event(&format!("unchanged moved try={} {}", self.no_stitch_steps, self.canvas.last_match_diag()));
+                    if self.no_stitch_steps >= 4 { self.stop_auto(hwnd, "拼接未对齐 · 手动微调"); }
                 }
             }
         }
@@ -265,7 +263,8 @@ impl ScrollState {
                     SetWindowLongPtrW(self.frame_hwnd, GWLP_USERDATA, i32::from(next_axis == ScrollAxis::Horizontal) as isize);
                     let _ = InvalidateRect(Some(self.frame_hwnd), None, false);
                 }
-                (self.auto_scroll, self.awaiting_settle, self.settle_ticks, self.wheel_delta) = (false, false, 0, 120);
+                (self.auto_scroll, self.awaiting_settle, self.settle_ticks, self.quiet_ticks) = (false, false, 0, 0);
+                self.wheel_delta = initial_wheel_delta(next_axis, self.region.w, self.region.h);
                 (self.no_move_steps, self.no_stitch_steps, self.target_attempt, self.horiz_shift_mode) = (0, 0, 0, false);
                 self.last_auto_cursor = None;
                 self.status_hint = HINT_MANUAL;
@@ -279,7 +278,8 @@ impl ScrollState {
             }
             HudCmd::ToggleAuto => {
                 self.auto_scroll = !self.auto_scroll;
-                (self.awaiting_settle, self.settle_ticks, self.wheel_delta) = (false, 0, 120);
+                (self.awaiting_settle, self.settle_ticks, self.quiet_ticks) = (false, 0, 0);
+                self.wheel_delta = initial_wheel_delta(self.canvas.axis, self.region.w, self.region.h);
                 (self.no_move_steps, self.no_stitch_steps, self.target_attempt, self.horiz_shift_mode) = (0, 0, 0, false);
                 self.last_auto_cursor = None;
                 self.status_hint = if self.auto_scroll { HINT_AUTO } else { HINT_MANUAL };
@@ -303,7 +303,7 @@ impl ScrollState {
                     self.outcome = Some(ScrollOutcome::Done);
                     unsafe { let _ = DestroyWindow(hwnd); }
                 } else {
-                    unsafe { let _ = ShowWindow(hwnd, SW_SHOW); let _ = SetTimer(Some(hwnd), TIMER_CAPTURE, 150, None); }
+                    unsafe { let _ = ShowWindow(hwnd, SW_SHOW); let _ = SetTimer(Some(hwnd), TIMER_CAPTURE, TIMER_INTERVAL_MS, None); }
                 }
                 return;
             }
@@ -356,7 +356,7 @@ unsafe extern "system" fn hud_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                     if !st.awaiting_settle {
                         if let Some((lx, ly)) = st.last_auto_cursor
                             && let Some((mx, my)) = cursor_pos()
-                            && ((mx - lx).abs() > 24 || (my - ly).abs() > 24 || st.hud_rect.contains(mx, my))
+                            && ((mx - lx).abs() > 36 || (my - ly).abs() > 36 || st.hud_rect.contains(mx, my))
                         {
                             st.stop_auto(hwnd, "移动鼠标已暂停");
                             return LRESULT(0);
@@ -365,17 +365,17 @@ unsafe extern "system" fn hud_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                         let (tx, ty) = pick_scroll_target(st.region, st.target_attempt, st.hud_rect, st.preview.as_ref().map(|p| p.rect()));
                         send_scroll_step(tx, ty, st.canvas.axis, st.wheel_delta, st.horiz_shift_mode);
                         st.last_auto_cursor = cursor_pos().or(Some((tx, ty)));
-                        st.awaiting_settle = true;
-                        st.settle_ticks = 0;
-                    } else if st.settle_ticks == 0 || (changed > 0.0015 && st.settle_ticks < 6) {
-                        st.last_raw = frame;
-                        st.settle_ticks += 1;
+                        (st.awaiting_settle, st.settle_ticks, st.quiet_ticks) = (true, 0, 0);
                     } else {
+                        st.settle_ticks += 1;
+                        st.quiet_ticks = if changed <= 0.0003 { st.quiet_ticks + 1 } else { 0 };
                         st.last_raw = frame.clone();
-                        st.awaiting_settle = false;
-                        st.feed_settled_frame(hwnd, &frame);
+                        if (st.settle_ticks >= 2 && st.quiet_ticks >= 2) || st.settle_ticks >= 9 {
+                            st.awaiting_settle = false;
+                            st.feed_settled_frame(hwnd, &frame);
+                        }
                     }
-                } else if changed > 0.002 && st.settle_ticks < 3 {
+                } else if changed > 0.0005 && st.settle_ticks < 3 {
                     st.last_raw = frame;
                     st.settle_ticks += 1;
                 } else {

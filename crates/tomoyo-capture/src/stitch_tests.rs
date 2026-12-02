@@ -202,3 +202,77 @@ fn undo_last_restores_vertical_and_horizontal_canvas_cleanly() {
     assert_eq!((ch.width, ch.height, ch.frames), (200, 160, 1));
     assert_eq!(ch.bgra, hf0);
 }
+
+fn fill_box(buf: &mut [u8], w: u32, x0: u32, y0: u32, x1: u32, y1: u32, c: u8) {
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let o = ((y * w + x) * 4) as usize;
+            buf[o] = c; buf[o + 1] = c; buf[o + 2] = c;
+        }
+    }
+}
+
+#[test]
+fn stitches_sparse_white_web_page_with_tall_sticky_header_and_material_shadow() {
+    let (w, vh, hdr_h) = (800u32, 520u32, 160u32);
+    let doc_h = 1100u32;
+    let mut doc = vec![255u8; (w * doc_h * 4) as usize];
+    for card_idx in 0..8u32 {
+        let cy0 = card_idx * 124 + 16;
+        let cy1 = cy0 + 104;
+        fill_box(&mut doc, w, 200, cy0, 600, cy0 + 1, 224);
+        fill_box(&mut doc, w, 200, cy1 - 1, 600, cy1, 224);
+        let bar_w = 110 + ((card_idx * 37) % 140);
+        fill_box(&mut doc, w, 224, cy0 + 22, 224 + bar_w, cy0 + 30, 56);
+        fill_box(&mut doc, w, 224, cy0 + 48, 224 + ((card_idx * 53 + 70) % 180), cy0 + 54, 130);
+    }
+    let compose = |sy: u32, with_shadow: bool| -> Vec<u8> {
+        let mut out = vec![255u8; (w * vh * 4) as usize];
+        for r in hdr_h..vh {
+            let sr = r - hdr_h + sy;
+            out[((r * w) * 4) as usize..(((r + 1) * w) * 4) as usize]
+                .copy_from_slice(&doc[((sr * w) * 4) as usize..(((sr + 1) * w) * 4) as usize]);
+        }
+        fill_box(&mut out, w, 0, 0, w, 40, 48); // browser bar
+        fill_box(&mut out, w, 16, 62, 140, 88, 66); // far-left brand logo
+        fill_box(&mut out, w, 660, 62, 780, 88, 120); // far-right alert badge
+        fill_box(&mut out, w, 300, 128, 520, 138, 37); // sticky tabs underline
+        if with_shadow {
+            for r in hdr_h..(hdr_h + 8) {
+                fill_box(&mut out, w, 0, r, w, r + 1, 236);
+            }
+        }
+        fill_box(&mut out, w, 756, 476, 784, 504, 195); // floating help widget
+        out
+    };
+
+    let mut cv = StitchCanvas::new(ScrollAxis::Vertical, w, vh, compose(0, false));
+    assert_eq!(cv.push_frame(&compose(110, true), w, vh), StitchOutcome::Appended { delta_px: 110 });
+    assert_eq!(cv.act_y0, hdr_h);
+    assert_eq!(cv.push_frame(&compose(230, true), w, vh), StitchOutcome::Appended { delta_px: 120 });
+    assert_eq!((cv.frames, cv.height), (3, vh + 230));
+}
+
+#[test]
+fn stitches_delayed_sticky_sub_header_and_ignores_transient_hover_noise() {
+    let (w, vh, base_hdr) = (600u32, 460u32, 70u32);
+    let doc = sparse_white_settings_doc(w, 1000);
+    let compose = |sy: u32, hdr_h: u32, hover: bool| -> Vec<u8> {
+        let mut out = vec![255u8; (w * vh * 4) as usize];
+        for r in base_hdr..vh {
+            let sr = r - base_hdr + sy;
+            out[((r * w) * 4) as usize..(((r + 1) * w) * 4) as usize]
+                .copy_from_slice(&doc[((sr * w) * 4) as usize..(((sr + 1) * w) * 4) as usize]);
+        }
+        fill_box(&mut out, w, 14, 18, 180, 42, 60);
+        if hdr_h > base_hdr { fill_box(&mut out, w, 160, base_hdr, 440, hdr_h, 90); }
+        if hover { fill_box(&mut out, w, 40, 10, 120, 12, 160); }
+        out
+    };
+    let mut cv = StitchCanvas::new(ScrollAxis::Vertical, w, vh, compose(0, base_hdr, false));
+    assert_eq!(cv.push_frame(&compose(80, base_hdr, false), w, vh), StitchOutcome::Appended { delta_px: 80 });
+    assert_eq!(cv.push_frame(&compose(176, 140, true), w, vh), StitchOutcome::Appended { delta_px: 96 });
+    assert_eq!(cv.push_frame(&compose(280, 140, false), w, vh), StitchOutcome::Appended { delta_px: 104 });
+    assert!(cv.act_y0 >= base_hdr);
+    assert_eq!(cv.height, vh + 280);
+}
