@@ -134,7 +134,7 @@ fn probe_local_governance(warnings: &mut usize) {
                 .count();
             if drift > 0 {
                 *warnings += 1;
-                println!("  [WARN] {drift} eol=lf file(s) have CRLF/mixed EOL drift — run `git add --renormalize .`");
+                println!("  [WARN] {drift} eol=lf file(s) have CRLF/mixed EOL drift — run `node scripts/setup-governance.mjs --fix-eol`");
             } else {
                 println!("  [OK]   Cross-OS EOL hygiene clean (0 CRLF/mixed drift on eol=lf files)");
             }

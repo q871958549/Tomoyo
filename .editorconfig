@@ -15,3 +15,9 @@ indent_size = 2
 
 [*.md]
 trim_trailing_whitespace = false
+
+[*.{ps1,iss}]
+end_of_line = crlf
+
+[packaging/winget/*.yaml]
+end_of_line = crlf

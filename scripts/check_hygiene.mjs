@@ -209,13 +209,22 @@ for (const hb of htmlBundles) {
 if (fs.existsSync(".git")) {
   try {
     const eolLines = execFileSync("git", ["ls-files", "--eol"], { encoding: "utf8" }).split(/\r?\n/);
+    const eolDrifted = [];
     for (const line of eolLines) {
       if (!line.includes("attr/text eol=lf")) continue;
       if (/\bi\/(?:crlf|mixed)\b|\bw\/(?:crlf|mixed)\b/.test(line)) {
-        const file = line.split("\t")[1] || line.trim();
-        console.error(`  [FAIL] EOL drift on LF-pinned file (${file}): run \`git add --renormalize ${file}\``);
-        crossViolations++;
+        eolDrifted.push(line.split("\t")[1] || line.trim());
       }
+    }
+    if (eolDrifted.length > 0) {
+      for (const file of eolDrifted.slice(0, 20)) {
+        console.error(`  [FAIL] EOL drift on LF-pinned file (${file})`);
+      }
+      if (eolDrifted.length > 20) {
+        console.error(`  [FAIL] ... and ${eolDrifted.length - 20} more LF-pinned file(s) with EOL drift`);
+      }
+      console.error("  [HINT] Run `node scripts/setup-governance.mjs --fix-eol` to align local index & working tree.");
+      crossViolations += eolDrifted.length;
     }
   } catch (e) {
     console.error(`  [FAIL] Unable to verify git EOL attributes: ${e.message}`);

@@ -94,17 +94,19 @@ pub fn pick_release_assets(assets: &[CandidateAsset]) -> PickedAssets {
     #[cfg(target_os = "linux")]
     {
         #[cfg(target_arch = "aarch64")]
-        let (suffixes, excluded): (&[&str], &[&str]) = (
+        let (suffixes, excluded, fallback_excluded): (&[&str], &[&str], &[&str]) = (
             &["-linux-aarch64.tar.gz", "-linux-arm64.tar.gz", ".tar.gz", ".appimage"],
             &["x86_64", "x64", "amd64", "-core.tar.gz"],
+            &["x86_64", "x64", "amd64"],
         );
         #[cfg(not(target_arch = "aarch64"))]
-        let (suffixes, excluded): (&[&str], &[&str]) = (
+        let (suffixes, excluded, fallback_excluded): (&[&str], &[&str], &[&str]) = (
             &["-linux-x86_64.tar.gz", "-linux-x64.tar.gz", ".tar.gz", ".appimage"],
             &["arm64", "aarch64", "-core.tar.gz"],
+            &["arm64", "aarch64"],
         );
         if let Some(hit) = find_asset_matching(assets, suffixes, excluded)
-            .or_else(|| find_asset_matching(assets, &["-core.tar.gz", ".tar.gz"], &["arm64", "aarch64"]))
+            .or_else(|| find_asset_matching(assets, &[".tar.gz", "-core.tar.gz"], fallback_excluded))
         {
             out.portable_url = Some(hit.url.clone());
             out.portable_name = Some(hit.name.clone());

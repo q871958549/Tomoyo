@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Activates versioned Git anti-bloat hooks (.githooks) and optional weekly systemd --user workspace GC timer.
-// Usage: node scripts/setup-governance.mjs [--install-timer]
+// Activates versioned Git anti-bloat hooks (.githooks), deterministic LF/CRLF policy,
+// working-tree EOL sync (--fix-eol), and optional weekly systemd --user workspace GC timer.
+// Usage: node scripts/setup-governance.mjs [--fix-eol] [--install-timer]
 
 import fs from "node:fs";
 import os from "node:os";
@@ -8,6 +9,7 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 
 const repoRoot = path.resolve(".");
+const fixEol = process.argv.includes("--fix-eol");
 const installTimer = process.argv.includes("--install-timer");
 
 for (const hook of [".githooks/pre-commit", ".githooks/pre-push"]) {
@@ -25,19 +27,71 @@ execFileSync("git", ["config", "core.autocrlf", "false"], { stdio: "inherit" });
 const configured = execFileSync("git", ["config", "--get", "core.hooksPath"], { encoding: "utf8" }).trim();
 console.log(`[OK] Git hooks & LF policy enabled: core.hooksPath=${configured}, core.autocrlf=false`);
 
-const eolOut = execFileSync("git", ["ls-files", "--eol"], { encoding: "utf8" });
-const eolDrift = eolOut
-  .split(/\r?\n/)
-  .filter((line) => line.includes("attr/text eol=lf"))
-  .map((line) => line.trim())
-  .filter((line) => /\bi\/(?:crlf|mixed)\b|\bw\/(?:crlf|mixed)\b/.test(line))
-  .map((line) => line.split("\t")[1])
-  .filter(Boolean);
-if (eolDrift.length > 0) {
-  console.warn(`[WARN] ${eolDrift.length} eol=lf file(s) need LF renormalization (run \`git add --renormalize .\`):`);
-  for (const f of eolDrift) console.warn(`  - ${f}`);
+function scanEolState() {
+  const eolOut = execFileSync("git", ["ls-files", "--eol"], { encoding: "utf8" });
+  const indexDrift = [];
+  const lfWorktreeDrift = [];
+  const crlfWorktreeDrift = [];
+  for (const raw of eolOut.split(/\r?\n/)) {
+    if (!raw.includes("\t")) continue;
+    const [meta, file] = raw.split("\t");
+    if (!file) continue;
+    if (meta.includes("attr/text eol=lf")) {
+      if (/\bi\/(?:crlf|mixed)\b/.test(meta)) indexDrift.push(file);
+      if (/\bw\/(?:crlf|mixed)\b/.test(meta)) lfWorktreeDrift.push(file);
+    } else if (meta.includes("attr/text eol=crlf")) {
+      if (/\bi\/(?:crlf|mixed)\b/.test(meta)) indexDrift.push(file);
+      if (/\bw\/(?:lf|mixed)\b/.test(meta)) crlfWorktreeDrift.push(file);
+    }
+  }
+  return {
+    indexDrift,
+    lfWorktreeDrift,
+    crlfWorktreeDrift,
+    allDrift: [...new Set([...indexDrift, ...lfWorktreeDrift, ...crlfWorktreeDrift])],
+  };
+}
+
+function rewriteFileEol(file, targetEol) {
+  if (!fs.existsSync(file)) return false;
+  const buf = fs.readFileSync(file);
+  if (buf.includes(0)) return false;
+  const src = buf.toString("utf8");
+  const normalized = targetEol === "crlf"
+    ? src.replace(/\r\n?/g, "\n").replace(/\n/g, "\r\n")
+    : src.replace(/\r\n?/g, "\n");
+  if (normalized === src) return false;
+  fs.writeFileSync(file, normalized, "utf8");
+  return true;
+}
+
+let state = scanEolState();
+if (fixEol && state.allDrift.length > 0) {
+  if (state.indexDrift.length > 0) {
+    for (let i = 0; i < state.indexDrift.length; i += 50) {
+      execFileSync("git", ["add", "--renormalize", "--", ...state.indexDrift.slice(i, i + 50)], { stdio: "inherit" });
+    }
+  }
+  let rewritten = 0;
+  for (const file of state.lfWorktreeDrift) {
+    if (rewriteFileEol(file, "lf")) rewritten++;
+  }
+  for (const file of state.crlfWorktreeDrift) {
+    if (rewriteFileEol(file, "crlf")) rewritten++;
+  }
+  if (rewritten > 0) {
+    spawnSync("git", ["update-index", "--really-refresh", "-q"], { stdio: "ignore" });
+    console.log(`[OK] Normalized working-tree EOLs on ${rewritten} file(s) to match .gitattributes.`);
+  }
+  state = scanEolState();
+}
+
+if (state.allDrift.length > 0) {
+  console.warn(`[WARN] ${state.allDrift.length} file(s) need .gitattributes EOL alignment (run \`node scripts/setup-governance.mjs --fix-eol\`):`);
+  for (const f of state.allDrift.slice(0, 20)) console.warn(`  - ${f}`);
+  if (state.allDrift.length > 20) console.warn(`  ... and ${state.allDrift.length - 20} more`);
 } else {
-  console.log("[OK] Zero CRLF/mixed EOL drift detected on eol=lf files.");
+  console.log("[OK] Zero CRLF/mixed EOL drift detected on governed files.");
 }
 
 if (fs.existsSync("frontend/package-lock.json")) {

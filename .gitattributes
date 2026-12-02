@@ -3,6 +3,7 @@ plugins/** text eol=lf
 frontend/** text eol=lf
 crates/** text eol=lf
 docs/** text eol=lf
+site/** text eol=lf
 registry/** text eol=lf
 .githooks/** text eol=lf
 .github/** text eol=lf
@@ -17,8 +18,18 @@ scripts/*.mjs text eol=lf
 *.md text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
+*.html text eol=lf
+*.svg text eol=lf
+*.xml text eol=lf
+*.desktop text eol=lf
+*.txt text eol=lf
+.gitignore text eol=lf
+LICENSE* text eol=lf
 .gitattributes text eol=lf
 .editorconfig text eol=lf
+*.ps1 text eol=crlf
+*.iss text eol=crlf
+packaging/winget/*.yaml text eol=crlf
 *.png binary
 *.jpg binary
 *.ico binary

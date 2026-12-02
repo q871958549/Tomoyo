@@ -93,7 +93,7 @@ WebView 前端位于 `frontend/`，通过 Vite + `vite-plugin-singlefile` 编译
 为根治在 Windows 与 Linux 双端交替开发时因换行符、构建产物、`node_modules` 漂移或平台桥接遗漏引发的隐性回归，所有双端提交严格遵循以下约定：
 
 ### 4.1 确定性 LF 与构建产物规整（零换行漂移）
-- **版本化 LF 边界（[`.gitattributes`](../.gitattributes) + [`.editorconfig`](../.editorconfig)）**：所有 `plugins/**`、`frontend/**`、`crates/**`、`docs/**`、`registry/**`、`.githooks/**`、`.github/**` 及常见源码/文本扩展名一律强制 `text eol=lf`，避免插件 `SHA-256` 校验摘要因多出 1 字节 `\r` 而在双端产生不同哈希。仅 Windows 专属脚本（`*.ps1` / `tomoyo.iss`）保留默认属性。
+- **版本化 LF 边界（[`.gitattributes`](../.gitattributes) + [`.editorconfig`](../.editorconfig)）**：所有 `plugins/**`、`frontend/**`、`crates/**`、`docs/**`、`registry/**`、`.githooks/**`、`.github/**` 及常见源码/文本扩展名一律强制 `text eol=lf`，避免插件 `SHA-256` 校验摘要因多出 1 字节 `\r` 而在双端产生不同哈希。Windows 原生脚本与包清单（`*.ps1`、`*.iss`、`packaging/winget/*.yaml`）则显式锁定 `text eol=crlf`（与 `sync-release-manifests.mjs` 的 Winget CRLF 输出一致）。
 - **前端脚本构建规整（[`frontend/scripts/build-all.mjs`](../frontend/scripts/build-all.mjs)）**：写入单文件 HTML 前对外壳标记统一规整 `\r\n -> \n` 并断言零 `\r` 字节（不改写压缩 JS 字符串），由 `check_hygiene.mjs` 门禁 `[6/8]` 全局守卫。
 
 ### 4.2 双端运行契约静态对称校验（自动拦截单边遗漏）
@@ -105,7 +105,7 @@ WebView 前端位于 `frontend/`，通过 Vite + `vite-plugin-singlefile` 编译
 ### 4.3 跨机切换标准动作与变更核对清单
 - **每次在另一台系统拉取代码后必跑**：
   ```bash
-  git pull --ff-only && node scripts/setup-governance.mjs && (cd frontend && npm ci)
+  git pull --ff-only && node scripts/setup-governance.mjs --fix-eol && (cd frontend && npm ci)
   ```
-  其中 `setup-governance.mjs` 自动激活 `.githooks`、将本仓 `core.autocrlf` 锁定为 `false`、检查 LF 索引漂移并核验 `frontend/node_modules` 与 `package-lock.json` 同步状态。（首次从旧缓存切换的 Windows 工作区如见 EOL 提示，运行一次 `git add --renormalize . && git status` 即可彻底消解。）
+  其中 `setup-governance.mjs` 自动激活 `.githooks`、将本仓 `core.autocrlf` 锁定为 `false`、`--fix-eol` 对未修改的已跟踪文件按 `.gitattributes` 重新规范化索引并刷新工作区换行（规避 Windows 旧 `core.autocrlf=true` 缓存残留导致 `git add --renormalize .` 无法更新工作区 `w/crlf` 的陷阱），并核验 `frontend/node_modules` 与 `package-lock.json` 同步状态。
 - **双端功能修改自查表**：凡改动 **字体安装/枚举**（同步检查 `fontconfig` 多语言名称 + `pango_draw.c` + `dwrite.rs`）、**全局热键/避让**（同步检查 `KGlobalAccel`/Portal + Win32 `RegisterHotKey`/Hook）、**工作流/IPC**（同步检查 `shell_commands.rs` + `wndproc.rs` + `flow_exec.rs`）或 **插件前端打包**（重建后立即 `tomoyo-cli registry build-shards && registry check`），须经本清单与双端 CI 核验后再推 `main`。
