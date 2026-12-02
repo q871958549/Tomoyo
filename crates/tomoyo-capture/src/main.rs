@@ -182,6 +182,8 @@ fn run_windows_main() {
         CaptureMode::QuickTranslate
     } else if args.iter().any(|a| a == "--record") {
         CaptureMode::Record
+    } else if args.iter().any(|a| a == "--scroll") {
+        CaptureMode::ScrollLong
     } else {
         CaptureMode::Region
     };
@@ -296,6 +298,8 @@ fn run_windows_main() {
     } else if args.iter().any(|a| a == "--record") {
         if linux_record::try_stop_active_recording() { return; }
         CaptureMode::Record
+    } else if args.iter().any(|a| a == "--scroll") {
+        CaptureMode::ScrollLong
     } else {
         CaptureMode::Region
     };

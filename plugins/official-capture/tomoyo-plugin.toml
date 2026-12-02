@@ -18,7 +18,7 @@ command = "tomoyo-plugin-capture"
 args = []
 
 [triggers]
-keywords = ["cap", "shot", "jt", "pin", "jtocr", "jtfy", "rec", "lp"]
+keywords = ["cap", "shot", "jt", "pin", "jtocr", "jtfy", "rec", "lp", "scroll", "cjt"]
 
 [resources]
 max_memory_mb = 48
@@ -46,6 +46,11 @@ label = "全局区域录屏 (MP4/GIF)"
 default_hotkey = ""
 
 [[hotkeys]]
+id = "scroll"
+label = "全局滚动长截图 (Scroll Capture)"
+default_hotkey = ""
+
+[[hotkeys]]
 id = "repeat_region"
 label = "重截上次选区 (Repeat Last Region)"
 default_hotkey = ""
@@ -64,6 +69,11 @@ action_id = "run_region"
 id = "record"
 label = "区域录屏 (MP4/GIF)"
 action_id = "run_record"
+
+[[tray_actions]]
+id = "scroll"
+label = "滚动长截图 (纵/横)"
+action_id = "run_scroll"
 
 [[tray_actions]]
 id = "toggle_pins"

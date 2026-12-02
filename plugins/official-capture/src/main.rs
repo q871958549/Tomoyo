@@ -70,6 +70,15 @@ const COMMANDS: &[CaptureCmd] = &[
         base_score: 9_740,
     },
     CaptureCmd {
+        id: "capture:scroll",
+        mode: "scroll",
+        title: "滚动长截图 (Scroll Capture)",
+        subtitle: "选区或吸附窗口后直接进入纵/横向长截图 · 支持自动滚动、Ctrl+Z 撤销与 Esc 取消",
+        badge: "LONG",
+        keywords: "长截图 滚动截图 纵横长图 scroll long capture cjt",
+        base_score: 9_750,
+    },
+    CaptureCmd {
         id: "capture:repeat",
         mode: "repeat_region",
         title: "重截上次选区并复制 (Repeat Last Region)",
@@ -106,6 +115,7 @@ impl TomoyoPlugin for CapturePlugin {
                 ("jtocr", "ocr") => Some(cmd.base_score + 400),
                 ("jtfy", "translate") => Some(cmd.base_score + 400),
                 ("rec" | "lp", "record") => Some(cmd.base_score + 400),
+                ("scroll" | "cjt", "scroll") => Some(cmd.base_score + 400),
                 ("cap" | "shot" | "jt" | "", _) => {
                     if arg.is_empty() {
                         Some(cmd.base_score)
@@ -208,7 +218,7 @@ fn resolve_capture_mode(req: &ExecuteRequest) -> &str {
         return stripped;
     }
     match req.action_id.as_str() {
-        "pin" | "pin_clipboard" | "ocr" | "translate" | "record" | "region" | "repeat_region" | "toggle_pins" => {
+        "pin" | "pin_clipboard" | "ocr" | "translate" | "record" | "scroll" | "region" | "repeat_region" | "toggle_pins" => {
             req.action_id.as_str()
         }
         _ => "region",
@@ -220,6 +230,7 @@ fn launch_capture_mode(mode: &str, delay_for_launcher_hide: bool) -> ExecuteResp
         "ocr" => "--ocr",
         "translate" => "--translate",
         "record" => "--record",
+        "scroll" => "--scroll",
         "pin_clipboard" | "pin" => "--pin-clipboard",
         "repeat_region" => "--repeat-region",
         "toggle_pins" => "--toggle-pins",
@@ -326,7 +337,7 @@ fn main() {
         let mut ctx = QueryContext::new("cap", 1, 10);
         ctx.keyword = Some("cap".into());
         ctx.args.clear();
-        assert_eq!(p.query(&ctx).len(), 7);
+        assert_eq!(p.query(&ctx).len(), 8);
         println!("[OK] tomoyo-plugin-capture v{} self-test passed", env!("CARGO_PKG_VERSION"));
         return;
     }
@@ -345,8 +356,13 @@ mod tests {
         let hits = CapturePlugin.query(&ctx);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, "capture:record");
+        let mut sctx = QueryContext::new("scroll", 1, 10);
+        sctx.keyword = Some("scroll".into());
+        sctx.args.clear();
+        assert_eq!(CapturePlugin.query(&sctx)[0].id, "capture:scroll");
         assert_eq!(resolve_capture_mode(&ExecuteRequest::new("pin", "id", json!({}))), "pin");
         assert_eq!(resolve_capture_mode(&ExecuteRequest::new("run_pin_clipboard", "id", json!({}))), "pin_clipboard");
+        assert_eq!(resolve_capture_mode(&ExecuteRequest::new("scroll", "id", json!({}))), "scroll");
         assert_eq!(resolve_capture_mode(&ExecuteRequest::new("region", "id", json!({}))), "region");
     }
 }

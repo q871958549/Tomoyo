@@ -33,6 +33,7 @@ impl OverlayState {
                     match self.mode {
                         CaptureMode::QuickOcr => { self.execute_action(hwnd, ToolbarCmd::Ocr); return true; }
                         CaptureMode::QuickTranslate => { self.execute_action(hwnd, ToolbarCmd::Translate); return true; }
+                        CaptureMode::ScrollLong => { self.execute_action(hwnd, ToolbarCmd::ScrollLong); return true; }
                         CaptureMode::Record => { self.record_open = true; }
                         CaptureMode::Region => {}
                     }

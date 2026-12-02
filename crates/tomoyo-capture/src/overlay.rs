@@ -51,6 +51,7 @@ pub enum CaptureMode {
     QuickOcr,
     QuickTranslate,
     Record,
+    ScrollLong,
 }
 
 pub enum CaptureOutcome {

@@ -275,7 +275,7 @@ fn handle_left_up(st: &mut OverlayState) -> c_int {
         match st.mode {
             CaptureMode::QuickOcr => return c_int::from(st.exec_cmd(ToolbarCmd::Ocr)),
             CaptureMode::QuickTranslate => return c_int::from(st.exec_cmd(ToolbarCmd::Translate)),
-            CaptureMode::Region | CaptureMode::Record => {}
+            CaptureMode::Region | CaptureMode::Record | CaptureMode::ScrollLong => {}
         }
     }
     0

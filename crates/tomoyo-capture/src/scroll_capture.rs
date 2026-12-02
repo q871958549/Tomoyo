@@ -11,9 +11,9 @@ use crate::save_dialog::prompt_save_image_path;
 use crate::screen::ScreenRect;
 use crate::scroll_hud::{
     apply_scroll_dwm, build_hud_buttons, capture_region_bgra, cursor_pos, frame_wndproc,
-    init_scroll_log, log_scroll_event, paint_hud_canvas, pick_scroll_target,
-    send_scroll_key_fallback, send_scroll_step, send_scroll_wm_wheel, HudBtn, HudCmd, HUD_H,
-    HUD_W,
+    init_scroll_log, install_scroll_key_hook, log_scroll_event, paint_hud_canvas,
+    pick_scroll_target, send_scroll_key_fallback, send_scroll_step, send_scroll_wm_wheel,
+    set_scroll_key_hook_paused, HudBtn, HudCmd, HUD_H, HUD_W, WM_APP_SCROLL_CMD,
 };
 use crate::scroll_preview::{LivePreviewStrip, WM_APP_PREVIEW_TOGGLE, WM_APP_PREVIEW_WHEEL};
 use crate::stitch::{frame_changed_ratio, ScrollAxis, StitchCanvas, StitchOutcome};
@@ -184,6 +184,7 @@ pub fn run_scroll_capture(
         st.rebuild_btns();
 
         SetWindowLongPtrW(hud_hwnd, GWLP_USERDATA, &mut *st as *mut ScrollState as isize);
+        let _key_hook = install_scroll_key_hook(hud_hwnd);
         let _ = ShowWindow(hud_hwnd, SW_SHOWNOACTIVATE);
         let _ = SetTimer(Some(hud_hwnd), TIMER_CAPTURE, TIMER_INTERVAL_MS, None);
 
@@ -296,6 +297,7 @@ impl ScrollState {
                 }
             }
             HudCmd::Save => {
+                set_scroll_key_hook_paused(true);
                 unsafe { let _ = KillTimer(Some(hwnd), TIMER_CAPTURE); let _ = ShowWindow(hwnd, SW_HIDE); }
                 if let Some(path) = prompt_save_image_path(None, &self.save_dir) {
                     let _ = save_bgra_by_path(&path, self.canvas.width, self.canvas.height, &self.canvas.bgra);
@@ -303,6 +305,7 @@ impl ScrollState {
                     self.outcome = Some(ScrollOutcome::Done);
                     unsafe { let _ = DestroyWindow(hwnd); }
                 } else {
+                    set_scroll_key_hook_paused(false);
                     unsafe { let _ = ShowWindow(hwnd, SW_SHOW); let _ = SetTimer(Some(hwnd), TIMER_CAPTURE, TIMER_INTERVAL_MS, None); }
                 }
                 return;
@@ -347,6 +350,10 @@ unsafe extern "system" fn hud_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         WM_APP_PREVIEW_WHEEL => {
             let delta = (wparam.0 as i32) as i16;
             if let Some(p) = st.preview.as_mut() { p.scroll_review(delta, &st.canvas, st.font.as_ref()); }
+            LRESULT(0)
+        }
+        WM_APP_SCROLL_CMD => {
+            if let Some(cmd) = HudCmd::from_usize(wparam.0) { st.execute(hwnd, cmd); }
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_CAPTURE => {

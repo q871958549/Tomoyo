@@ -8,6 +8,7 @@ use crate::screen::ScreenRect;
 use crate::stitch::{ScrollAxis, StitchCanvas};
 use std::ffi::c_void;
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use tomoyo_core::dwrite::{draw_text, DWriteAlign, DWriteFont};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -20,37 +21,37 @@ use windows::Win32::Graphics::Gdi::{
     BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
-    MOUSEEVENTF_HWHEEL, MOUSEEVENTF_MOVE, MOUSEEVENTF_WHEEL, MOUSEINPUT, VK_DOWN, VK_RIGHT,
-    VK_SHIFT,
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+    KEYEVENTF_KEYUP, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_MOVE, MOUSEEVENTF_WHEEL, MOUSEINPUT,
+    VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, GetClientRect, GetCursorPos, GetWindowLongPtrW, PostMessageW, SetCursorPos,
-    WindowFromPoint, GWLP_USERDATA, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_PAINT,
+    CallNextHookEx, DefWindowProcW, GetClientRect, GetCursorPos, GetWindowLongPtrW, PostMessageW,
+    SetCursorPos, SetWindowsHookExW, UnhookWindowsHookEx, WindowFromPoint, GWLP_USERDATA,
+    HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, WH_KEYBOARD_LL, WM_APP, WM_KEYDOWN,
+    WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_PAINT, WM_SYSKEYDOWN,
 };
 
 pub(crate) const HUD_W: i32 = 486;
 pub(crate) const HUD_H: i32 = 74;
+pub(crate) const WM_APP_SCROLL_CMD: u32 = WM_APP + 73;
 
+#[repr(usize)]
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HudCmd {
-    ToggleAxis,
-    ToggleAuto,
-    Undo,
-    Save,
-    Pin,
-    Copy,
-    Cancel,
+pub(crate) enum HudCmd { ToggleAxis = 0, ToggleAuto = 1, Undo = 2, Save = 3, Pin = 4, Copy = 5, Cancel = 6 }
+
+impl HudCmd {
+    pub fn from_usize(v: usize) -> Option<Self> {
+        Some(match v {
+            0 => Self::ToggleAxis, 1 => Self::ToggleAuto, 2 => Self::Undo, 3 => Self::Save,
+            4 => Self::Pin, 5 => Self::Copy, 6 => Self::Cancel, _ => return None,
+        })
+    }
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct HudBtn {
-    pub cmd: HudCmd,
-    pub rect: ScreenRect,
-    pub label: &'static str,
-    pub accent: bool,
-    pub active: bool,
-    pub enabled: bool,
+    pub cmd: HudCmd, pub rect: ScreenRect, pub label: &'static str, pub accent: bool, pub active: bool, pub enabled: bool,
 }
 
 pub(crate) fn build_hud_buttons(axis: ScrollAxis, auto_scroll: bool, can_undo: bool) -> Vec<HudBtn> {
@@ -324,4 +325,44 @@ pub(crate) fn capture_region_bgra(x: i32, y: i32, w: i32, h: i32) -> Option<Vec<
         let _ = ReleaseDC(None, screen_dc);
         out
     }
+}
+
+static HOOK_HUD_HWND: AtomicIsize = AtomicIsize::new(0);
+static HOOK_PAUSED: AtomicBool = AtomicBool::new(false);
+pub(crate) struct ScrollKeyHook(HHOOK);
+impl Drop for ScrollKeyHook {
+    fn drop(&mut self) { HOOK_HUD_HWND.store(0, Ordering::Release); unsafe { let _ = UnhookWindowsHookEx(self.0); } }
+}
+pub(crate) fn set_scroll_key_hook_paused(paused: bool) { HOOK_PAUSED.store(paused, Ordering::Release); }
+pub(crate) fn install_scroll_key_hook(hud_hwnd: HWND) -> Option<ScrollKeyHook> {
+    HOOK_PAUSED.store(false, Ordering::Release);
+    HOOK_HUD_HWND.store(hud_hwnd.0 as isize, Ordering::Release);
+    unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(scroll_ll_kbd_proc), None, 0) }
+        .map(ScrollKeyHook)
+        .map_err(|_| { HOOK_HUD_HWND.store(0, Ordering::Release); })
+        .ok()
+}
+unsafe extern "system" fn scroll_ll_kbd_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let hud_raw = HOOK_HUD_HWND.load(Ordering::Acquire);
+    let msg = wparam.0 as u32;
+    if code == HC_ACTION as i32 && hud_raw != 0 && !HOOK_PAUSED.load(Ordering::Acquire) && (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
+        let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+        if (kb.flags.0 & LLKHF_INJECTED.0) == 0 {
+            let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 };
+            let cmd = match kb.vkCode as u16 {
+                v if v == VK_ESCAPE.0 => Some(HudCmd::Cancel),
+                v if v == VK_RETURN.0 => Some(HudCmd::Copy),
+                v if v == VK_SPACE.0 => Some(HudCmd::ToggleAuto),
+                v if ctrl && v == b'Z' as u16 => Some(HudCmd::Undo),
+                v if ctrl && v == b'S' as u16 => Some(HudCmd::Save),
+                _ => None,
+            };
+            if let Some(c) = cmd {
+                let hwnd = HWND(hud_raw as *mut c_void);
+                unsafe { let _ = PostMessageW(Some(hwnd), WM_APP_SCROLL_CMD, WPARAM(c as usize), LPARAM(0)); }
+                return LRESULT(1);
+            }
+        }
+    }
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }

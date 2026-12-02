@@ -42,7 +42,7 @@ unsafe extern "C" {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CaptureMode { Region, QuickOcr, QuickTranslate, Record }
+pub enum CaptureMode { Region, QuickOcr, QuickTranslate, Record, ScrollLong }
 
 pub enum CaptureOutcome {
     Done,
