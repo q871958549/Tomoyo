@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
 pub(super) const HOTKEY_ID: i32 = 1;
+pub(super) const HOTKEY_SUPER_PANEL_ID: i32 = 2;
 pub(super) const EDIT_CTRL_ID: usize = 101;
 pub(super) const EDIT_SUBCLASS_ID: usize = 1;
 pub(super) const WM_APP_RESULTS_READY: u32 = WM_APP + 1;

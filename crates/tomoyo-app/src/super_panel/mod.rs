@@ -52,6 +52,7 @@ pub enum InlineTransState {
         translated: String,
         engine_name: String,
         phonetic: Option<String>,
+        dict: Option<String>,
     },
     Error { message: String },
 }

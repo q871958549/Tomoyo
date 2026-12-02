@@ -4,22 +4,29 @@
 //! `IUIAutomationTextPattern` / `IUIAutomationTextPattern2` without touching the OS clipboard
 //! or injecting synthetic `Ctrl+C`. Also protects interactive shells from accidental `SIGINT`.
 
-use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+use windows::Win32::Foundation::{HWND, POINT, RPC_E_CHANGED_MODE};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
 };
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationTextPattern, IUIAutomationTextPattern2,
-    IUIAutomationTextRangeArray, UIA_TextPattern2Id, UIA_TextPatternId,
+    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern,
+    IUIAutomationTextPattern2, IUIAutomationTextRangeArray, IUIAutomationTreeWalker,
+    UIA_TextPattern2Id, UIA_TextPatternId,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, WindowFromPoint, GA_ROOT,
+};
 
 const MAX_UIA_RANGES: i32 = 4;
+const MAX_UIA_ANCESTORS: usize = 8;
 
-/// Attempts to capture the focused window's active text selection purely through Windows
-/// UI Automation (`TextPattern2` → `TextPattern`) with **zero** clipboard access and
-/// **zero** synthetic keyboard input.
-pub fn try_read_focused_uia_selection(max_chars: usize) -> Option<String> {
+/// Attempts to capture an active text selection at `anchor` (via `ElementFromPoint`) or on
+/// the focused UIA element, walking up to 8 ancestors for `TextPattern2` / `TextPattern`.
+/// Returns `(selected_text, probe_method)` where `probe_method` is `"uia_point"` or `"uia_focus"`.
+pub fn try_read_uia_selection_at(
+    anchor: Option<POINT>,
+    max_chars: usize,
+) -> Option<(String, &'static str)> {
     if max_chars == 0 {
         return None;
     }
@@ -30,7 +37,7 @@ pub fn try_read_focused_uia_selection(max_chars: usize) -> Option<String> {
             tracing::debug!(?hr, "UIA COM initialization failed; falling back to clipboard probe");
             return None;
         }
-        let result = read_focused_uia_selection_inner(max_chars);
+        let result = read_uia_selection_inner(anchor, max_chars);
         if should_uninit {
             CoUninitialize();
         }
@@ -38,25 +45,77 @@ pub fn try_read_focused_uia_selection(max_chars: usize) -> Option<String> {
     }
 }
 
-unsafe fn read_focused_uia_selection_inner(max_chars: usize) -> Option<String> {
+/// Attempts to capture the focused window's active text selection purely through Windows
+/// UI Automation (`TextPattern2` → `TextPattern`) with **zero** clipboard access and
+/// **zero** synthetic keyboard input.
+pub fn try_read_focused_uia_selection(max_chars: usize) -> Option<String> {
+    try_read_uia_selection_at(None, max_chars).map(|(text, _)| text)
+}
+
+unsafe fn read_uia_selection_inner(
+    anchor: Option<POINT>,
+    max_chars: usize,
+) -> Option<(String, &'static str)> {
     let uia: IUIAutomation =
         unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()? };
-    let focused = unsafe { uia.GetFocusedElement().ok()? };
+    let walker = unsafe { uia.ControlViewWalker().ok() };
 
-    let ranges = unsafe {
-        focused
-            .GetCurrentPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id)
+    if let Some(pt) = anchor
+        && let Ok(under) = unsafe { uia.ElementFromPoint(pt) }
+        && let Some(text) = unsafe { read_selection_with_ancestors(walker.as_ref(), under, max_chars) }
+    {
+        return Some((text, "uia_point"));
+    }
+
+    if let Ok(focused) = unsafe { uia.GetFocusedElement() }
+        && let Some(text) =
+            unsafe { read_selection_with_ancestors(walker.as_ref(), focused, max_chars) }
+    {
+        return Some((text, "uia_focus"));
+    }
+
+    None
+}
+
+unsafe fn read_selection_with_ancestors(
+    walker: Option<&IUIAutomationTreeWalker>,
+    start: IUIAutomationElement,
+    max_chars: usize,
+) -> Option<String> {
+    let mut current = start;
+    for depth in 0..=MAX_UIA_ANCESTORS {
+        if let Some(ranges) = unsafe { get_element_selection_ranges(&current) }
+            && let Some(text) = unsafe { extract_text_from_ranges(&ranges, max_chars) }
+        {
+            return Some(text);
+        }
+        if depth == MAX_UIA_ANCESTORS {
+            break;
+        }
+        let Some(w) = walker else {
+            break;
+        };
+        let Ok(parent) = (unsafe { w.GetParentElement(&current) }) else {
+            break;
+        };
+        current = parent;
+    }
+    None
+}
+
+unsafe fn get_element_selection_ranges(
+    el: &IUIAutomationElement,
+) -> Option<IUIAutomationTextRangeArray> {
+    unsafe {
+        el.GetCurrentPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id)
             .ok()
             .and_then(|p| p.GetSelection().ok())
             .or_else(|| {
-                focused
-                    .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+                el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
                     .ok()
                     .and_then(|p| p.GetSelection().ok())
             })
-    }?;
-
-    unsafe { extract_text_from_ranges(&ranges, max_chars) }
+    }
 }
 
 unsafe fn extract_text_from_ranges(
@@ -100,17 +159,38 @@ fn join_uia_ranges(parts: &[String], max_chars: usize) -> Option<String> {
     (!joined.is_empty()).then_some(joined)
 }
 
-/// Returns `true` when the active foreground window belongs to a terminal or SSH client
-/// where sending a fallback `Ctrl+C` without an active selection could emit `SIGINT` and
-/// terminate a running command.
+/// Returns `true` when the active foreground window or the root window under `anchor`
+/// belongs to a terminal or SSH client where sending a fallback `Ctrl+C` without an active
+/// selection could emit `SIGINT` and terminate a running command.
+pub fn is_terminal_target_window(anchor: Option<POINT>) -> bool {
+    if is_terminal_hwnd(unsafe { GetForegroundWindow() }) {
+        return true;
+    }
+    if let Some(pt) = anchor {
+        let under = unsafe { WindowFromPoint(pt) };
+        if !under.is_invalid() {
+            let root = unsafe { GetAncestor(under, GA_ROOT) };
+            let target = if !root.is_invalid() { root } else { under };
+            if is_terminal_hwnd(target) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Returns `true` when the active foreground window belongs to a terminal or SSH client.
 pub fn is_terminal_foreground_window() -> bool {
-    let fg = unsafe { GetForegroundWindow() };
-    if fg.is_invalid() {
+    is_terminal_target_window(None)
+}
+
+fn is_terminal_hwnd(hwnd: HWND) -> bool {
+    if hwnd.is_invalid() {
         return false;
     }
     let mut pid = 0u32;
     unsafe {
-        GetWindowThreadProcessId(fg, Some(&mut pid));
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
     }
     if pid == 0 {
         return false;

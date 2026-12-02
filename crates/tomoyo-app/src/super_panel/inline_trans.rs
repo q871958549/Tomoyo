@@ -16,7 +16,7 @@ use tomoyo_plugin_host::StdioOneShotSpec;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
-const QUICK_TRANSLATE_TIMEOUT: Duration = Duration::from_secs(8);
+const QUICK_TRANSLATE_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct TransOutcome {
     pub seq: u64,
@@ -97,7 +97,7 @@ fn run_plugin_quick_translate(spec: &StdioOneShotSpec, text: &str, lang: Lang) -
             Ok(None) if Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
-                tracing::warn!("Super Panel inline translate timed out after 8s");
+                tracing::warn!("Super Panel inline translate timed out after 10s");
                 return InlineTransState::Error {
                     message: lang.pick("翻译请求超时，请点击「对照」重试", "Translation timed out").into(),
                 };
@@ -121,10 +121,41 @@ fn run_plugin_quick_translate(spec: &StdioOneShotSpec, text: &str, lang: Lang) -
     parse_translate_json(&val, lang)
 }
 
+fn first_trimmed_field<'a>(arr: &'a [Value], key: &str, primary_idx: usize) -> Option<&'a str> {
+    let pick = |v: &'a Value| {
+        v.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    arr.get(primary_idx)
+        .and_then(pick)
+        .or_else(|| arr.iter().find_map(pick))
+}
+
+fn format_concise_dict(raw: &str) -> Option<String> {
+    let lines: Vec<String> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .take(2)
+        .map(|line| {
+            let count = line.chars().count();
+            if count > 72 {
+                let head: String = line.chars().take(71).collect();
+                format!("{head}…")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
 pub fn parse_translate_json(val: &Value, lang: Lang) -> InlineTransState {
     let results = val.get("results").and_then(Value::as_array);
     if let Some(arr) = results {
-        for r in arr {
+        for (idx, r) in arr.iter().enumerate() {
             let ok = r.get("ok").and_then(Value::as_bool).unwrap_or(false);
             let translated = r.get("translated").and_then(Value::as_str).unwrap_or("").trim();
             if ok && !translated.is_empty() {
@@ -133,16 +164,13 @@ pub fn parse_translate_json(val: &Value, lang: Lang) -> InlineTransState {
                     .and_then(Value::as_str)
                     .unwrap_or("Translate")
                     .to_string();
-                let phonetic = r
-                    .get("phonetic")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(ToString::to_string);
+                let phonetic = first_trimmed_field(arr, "phonetic", idx).map(ToString::to_string);
+                let dict = first_trimmed_field(arr, "extra_dict", idx).and_then(format_concise_dict);
                 return InlineTransState::Ready {
                     translated: translated.to_string(),
                     engine_name,
                     phonetic,
+                    dict,
                 };
             }
         }
@@ -175,10 +203,36 @@ mod tests {
             ]
         });
         match parse_translate_json(&val, Lang::Zh) {
-            InlineTransState::Ready { translated, engine_name, phonetic } => {
+            InlineTransState::Ready { translated, engine_name, phonetic, dict } => {
                 assert_eq!(translated, "你好，世界");
                 assert_eq!(engine_name, "Google");
                 assert_eq!(phonetic.as_deref(), Some("həˈloʊ"));
+                assert_eq!(dict, None);
+            }
+            other => panic!("expected Ready, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn merges_cross_engine_phonetic_and_truncates_dict_to_two_concise_lines() {
+        let long_line = format!("adj. {}", "a".repeat(80));
+        let val = json!({
+            "results": [
+                { "engine_id": "google", "engine_name": "Google 翻译", "ok": true, "translated": "正确的", "phonetic": null, "extra_dict": null },
+                { "engine_id": "mymemory", "engine_name": "MyMemory / 有道词典", "ok": true, "translated": "对了", "phonetic": "/kəˈrekt/", "extra_dict": format!("{long_line}\nv. 改正，纠正\nn. 第三行应截断") }
+            ]
+        });
+        match parse_translate_json(&val, Lang::Zh) {
+            InlineTransState::Ready { translated, engine_name, phonetic, dict } => {
+                assert_eq!(translated, "正确的");
+                assert_eq!(engine_name, "Google 翻译");
+                assert_eq!(phonetic.as_deref(), Some("/kəˈrekt/"));
+                let d = dict.expect("merged dict");
+                let lines: Vec<&str> = d.lines().collect();
+                assert_eq!(lines.len(), 2);
+                assert!(lines[0].ends_with('…'));
+                assert_eq!(lines[0].chars().count(), 72);
+                assert_eq!(lines[1], "v. 改正，纠正");
             }
             other => panic!("expected Ready, got {other:?}"),
         }

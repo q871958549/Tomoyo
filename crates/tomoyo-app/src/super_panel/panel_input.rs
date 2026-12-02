@@ -37,6 +37,25 @@ impl PanelState {
         close_active_panel();
     }
 
+    fn start_inline_translation(&mut self) {
+        if self.translate_enabled
+            && let Some(spec) = self.translate_spec.clone()
+            && let Some(text) = self.ctx.selected_text().map(str::to_string)
+        {
+            self.trans = InlineTransState::Loading;
+            spawn_inline_translate(
+                text,
+                spec,
+                Arc::clone(&self.trans_slot),
+                self.hwnd,
+                WM_APP_SP_TRANS_READY,
+                self.seq,
+                self.lang,
+            );
+            self.relayout_and_repaint();
+        }
+    }
+
     pub(super) fn trigger_hit(&mut self, hit: SuperHit) {
         match hit {
             SuperHit::CopyTranslation => {
@@ -46,6 +65,7 @@ impl PanelState {
                     self.dispatch_and_close(SuperActionKind::CopyText { text: txt, toast });
                 }
             }
+            SuperHit::RetryTranslation => self.start_inline_translation(),
             SuperHit::OpenTranslator => {
                 let src = self.ctx.selected_text().unwrap_or_default().to_string();
                 self.dispatch_and_close(SuperActionKind::OpenTranslator(src));
@@ -60,21 +80,8 @@ impl PanelState {
                             let txt = translated.clone();
                             let toast = self.lang.pick("✓ 已复制译文", "✓ Copied translation").to_string();
                             self.dispatch_and_close(SuperActionKind::CopyText { text: txt, toast });
-                        } else if self.translate_enabled
-                            && let Some(spec) = self.translate_spec.clone()
-                            && let Some(text) = self.ctx.selected_text().map(str::to_string)
-                        {
-                            self.trans = InlineTransState::Loading;
-                            spawn_inline_translate(
-                                text,
-                                spec,
-                                Arc::clone(&self.trans_slot),
-                                self.hwnd,
-                                WM_APP_SP_TRANS_READY,
-                                self.seq,
-                                self.lang,
-                            );
-                            self.relayout_and_repaint();
+                        } else {
+                            self.start_inline_translation();
                         }
                     }
                     other => self.dispatch_and_close(other),

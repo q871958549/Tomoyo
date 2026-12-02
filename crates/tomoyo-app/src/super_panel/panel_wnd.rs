@@ -128,7 +128,7 @@ pub fn open_super_panel(cfg: SuperPanelLaunch) {
     let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
     let (w_px, h_px) = ((layout.w_dip * scale).round() as i32, (layout.h_dip * scale).round() as i32);
     let (px, py) = place_near_cursor(cfg.anchor, w_px, h_px);
-    apply_panel_dwm(hwnd, cfg.pal.is_dark);
+    apply_panel_dwm(hwnd, cfg.pal.is_dark, cfg.pal.border);
 
     let fonts = FontPack::create(scale, cfg.font_regular, cfg.font_medium, &cfg.typography);
     let trans_slot = Arc::new(Mutex::new(None));

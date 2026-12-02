@@ -1,21 +1,22 @@
 //! Minimalist single-column DIP geometry, hit-testing, DWM styling & monitor placement.
 
 use super::{InlineTransState, SuperContext};
+use crate::renderer::Rgb;
 use std::ffi::c_void;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
-    DWMWCP_ROUND,
+    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 
-pub const COMPACT_W_DIP: f32 = 204.0;
-pub const TRANS_W_DIP: f32 = 272.0;
-pub const PAD_X: f32 = 6.0;
-pub const PAD_Y: f32 = 6.0;
-const ROW_H: f32 = 31.0;
+pub const COMPACT_W_DIP: f32 = 212.0;
+pub const TRANS_W_DIP: f32 = 312.0;
+pub const PAD_X: f32 = 8.0;
+pub const PAD_Y: f32 = 8.0;
+const ROW_H: f32 = 32.0;
 const CAPTION_H: f32 = 22.0;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -38,8 +39,10 @@ pub struct SuperPanelLayout {
     pub h_dip: f32,
     pub caption_y: Option<f32>,
     pub trans_area: Option<DipRect>,
+    pub trans_dict_y: Option<f32>,
     pub copy_btn: Option<DipRect>,
     pub open_tr_btn: Option<DipRect>,
+    pub retry_btn: Option<DipRect>,
     pub divider_y: Option<f32>,
     pub row_rects: Vec<DipRect>,
 }
@@ -49,10 +52,16 @@ pub enum SuperHit {
     Row(usize),
     CopyTranslation,
     OpenTranslator,
+    RetryTranslation,
 }
 
 impl SuperPanelLayout {
     pub fn hit_test(&self, x_dip: f32, y_dip: f32) -> Option<SuperHit> {
+        if let Some(rc) = self.retry_btn
+            && rc.contains(x_dip, y_dip)
+        {
+            return Some(SuperHit::RetryTranslation);
+        }
         if let Some(rc) = self.open_tr_btn
             && rc.contains(x_dip, y_dip)
         {
@@ -78,7 +87,7 @@ impl SuperPanelLayout {
     }
 }
 
-/// Computes minimalist single-column popover geometry (272 DIP with translation, 204 DIP compact).
+/// Computes minimalist single-column popover geometry (312 DIP with translation, 212 DIP compact).
 pub fn compute_layout(
     ctx: &SuperContext,
     trans: &InlineTransState,
@@ -90,7 +99,7 @@ pub fn compute_layout(
     let mut caption_y = None;
     let mut divider_y = None;
 
-    let (trans_area, copy_btn, open_tr_btn) = match trans {
+    let (trans_area, trans_dict_y, copy_btn, open_tr_btn, retry_btn) = match trans {
         InlineTransState::Hidden => {
             if !matches!(ctx, SuperContext::Empty) {
                 caption_y = Some(y);
@@ -98,35 +107,42 @@ pub fn compute_layout(
                 divider_y = Some(y + 2.0);
                 y += 7.0;
             }
-            (None, None, None)
+            (None, None, None, None, None)
         }
         InlineTransState::Loading => {
-            let h = 38.0;
+            let h = 46.0;
             let area = DipRect { x0: PAD_X, y0: y, x1: w_dip - PAD_X, y1: y + h };
             y += h;
-            divider_y = Some(y + 3.0);
-            y += 8.0;
-            (Some(area), None, None)
+            divider_y = Some(y + 4.0);
+            y += 9.0;
+            (Some(area), None, None, None, None)
         }
         InlineTransState::Error { .. } => {
-            let h = 42.0;
+            let h = 50.0;
             let area = DipRect { x0: PAD_X, y0: y, x1: w_dip - PAD_X, y1: y + h };
-            let open_rc = DipRect { x0: w_dip - PAD_X - 58.0, y0: y + 2.0, x1: w_dip - PAD_X - 4.0, y1: y + 20.0 };
+            let open_rc = DipRect { x0: area.x1 - 54.0, y0: y + 4.0, x1: area.x1 - 6.0, y1: y + 22.0 };
+            let retry_rc = DipRect { x0: open_rc.x0 - 44.0, y0: y + 4.0, x1: open_rc.x0 - 4.0, y1: y + 22.0 };
             y += h;
-            divider_y = Some(y + 3.0);
-            y += 8.0;
-            (Some(area), None, Some(open_rc))
+            divider_y = Some(y + 4.0);
+            y += 9.0;
+            (Some(area), None, None, Some(open_rc), Some(retry_rc))
         }
-        InlineTransState::Ready { translated, .. } => {
-            let est_lines = estimate_wrap_lines(translated, 22).clamp(1, 4) as f32;
-            let h = 22.0 + est_lines * 18.0 + 6.0;
+        InlineTransState::Ready { translated, dict, .. } => {
+            let primary_lines = estimate_wrap_lines(translated, 22).clamp(1, 3) as f32;
+            let dict_lines = dict
+                .as_deref()
+                .map(|d| estimate_wrap_lines(d, 26).clamp(1, 2))
+                .unwrap_or(0) as f32;
+            let dict_y = (dict_lines > 0.0).then_some(y + 24.0 + primary_lines * 18.0 + 4.0);
+            let dict_h = if dict_lines > 0.0 { 4.0 + dict_lines * 16.0 } else { 0.0 };
+            let h = 24.0 + primary_lines * 18.0 + dict_h + 6.0;
             let area = DipRect { x0: PAD_X, y0: y, x1: w_dip - PAD_X, y1: y + h };
-            let open_rc = DipRect { x0: w_dip - PAD_X - 50.0, y0: y + 1.0, x1: w_dip - PAD_X - 4.0, y1: y + 19.0 };
-            let copy_rc = DipRect { x0: open_rc.x0 - 40.0, y0: y + 1.0, x1: open_rc.x0 - 4.0, y1: y + 19.0 };
+            let open_rc = DipRect { x0: area.x1 - 54.0, y0: y + 4.0, x1: area.x1 - 6.0, y1: y + 22.0 };
+            let copy_rc = DipRect { x0: open_rc.x0 - 44.0, y0: y + 4.0, x1: open_rc.x0 - 4.0, y1: y + 22.0 };
             y += h;
-            divider_y = Some(y + 3.0);
-            y += 8.0;
-            (Some(area), Some(copy_rc), Some(open_rc))
+            divider_y = Some(y + 4.0);
+            y += 9.0;
+            (Some(area), dict_y, Some(copy_rc), Some(open_rc), None)
         }
     };
 
@@ -142,8 +158,10 @@ pub fn compute_layout(
         h_dip,
         caption_y,
         trans_area,
+        trans_dict_y,
         copy_btn,
         open_tr_btn,
+        retry_btn,
         divider_y,
         row_rects,
     }
@@ -186,7 +204,7 @@ pub fn place_near_cursor(pt: POINT, w_px: i32, h_px: i32) -> (i32, i32) {
     }
 }
 
-pub fn apply_panel_dwm(hwnd: HWND, is_dark: bool) {
+pub fn apply_panel_dwm(hwnd: HWND, is_dark: bool, border: Rgb) {
     unsafe {
         let dark: i32 = if is_dark { 1 } else { 0 };
         let _ = DwmSetWindowAttribute(
@@ -197,6 +215,11 @@ pub fn apply_panel_dwm(hwnd: HWND, is_dark: bool) {
         let _ = DwmSetWindowAttribute(
             hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
             &round as *const _ as *const c_void, std::mem::size_of_val(&round) as u32,
+        );
+        let border_col = border.to_colorref().0;
+        let _ = DwmSetWindowAttribute(
+            hwnd, DWMWA_BORDER_COLOR,
+            &border_col as *const _ as *const c_void, std::mem::size_of::<u32>() as u32,
         );
     }
 }
@@ -218,10 +241,12 @@ mod tests {
                 translated: "意外发现珍奇事物的本领；机缘凑巧".into(),
                 engine_name: "Google".into(),
                 phonetic: Some("ˌserənˈdɪpəti".into()),
+                dict: Some("n. 意外发现珍奇事物的本领\nadv. 机缘巧合地".into()),
             },
             5,
         );
         assert_eq!(ready.w_dip, TRANS_W_DIP);
+        assert!(ready.h_dip > 100.0);
         let copy_rc = ready.copy_btn.expect("copy link");
         assert_eq!(
             ready.hit_test((copy_rc.x0 + copy_rc.x1) * 0.5, (copy_rc.y0 + copy_rc.y1) * 0.5),
@@ -231,6 +256,18 @@ mod tests {
         assert_eq!(
             ready.hit_test((r0.x0 + r0.x1) * 0.5, (r0.y0 + r0.y1) * 0.5),
             Some(SuperHit::Row(0))
+        );
+
+        let err = compute_layout(&ctx, &InlineTransState::Error { message: "timeout".into() }, 5);
+        let retry_rc = err.retry_btn.expect("retry btn");
+        assert_eq!(
+            err.hit_test((retry_rc.x0 + retry_rc.x1) * 0.5, (retry_rc.y0 + retry_rc.y1) * 0.5),
+            Some(SuperHit::RetryTranslation)
+        );
+        let open_rc = err.open_tr_btn.expect("open btn");
+        assert_eq!(
+            err.hit_test((open_rc.x0 + open_rc.x1) * 0.5, (open_rc.y0 + open_rc.y1) * 0.5),
+            Some(SuperHit::OpenTranslator)
         );
     }
 }

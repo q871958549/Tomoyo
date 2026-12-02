@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use windows::Win32::Foundation::{HANDLE, HGLOBAL};
+use windows::Win32::Foundation::{HANDLE, HGLOBAL, POINT};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
     IsClipboardFormatAvailable, SetClipboardData,
@@ -17,8 +17,9 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
-    VK_CONTROL, VK_MENU, VK_SHIFT,
+    GetAsyncKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+    KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
+    VK_RMENU, VK_RSHIFT, VK_RWIN,
 };
 
 pub use crate::context_card::{classify_text_kind, normalize_url, TextKind};
@@ -125,23 +126,26 @@ fn wait_clipboard_transaction_settle(mut last_seq: u32) {
 ///    returns `Empty` instead of injecting `Ctrl+C` (which would interrupt running jobs).
 /// 3. **Lossless clipboard fallback** — snapshots clipboard, sends clean `Ctrl+C`, waits for
 ///    multi-step writers (`OleSetClipboard`) to settle, reads files/text, and restores cleanly.
-pub fn probe_foreground_selection(suppress_flag: &Arc<AtomicBool>) -> SuperContext {
-    if let Some(raw) = super::uia_probe::try_read_focused_uia_selection(MAX_SELECTED_CHARS) {
+pub fn probe_foreground_selection(
+    anchor: Option<POINT>,
+    suppress_flag: &Arc<AtomicBool>,
+) -> SuperContext {
+    if let Some((raw, method)) = super::uia_probe::try_read_uia_selection_at(anchor, MAX_SELECTED_CHARS) {
         let kind = classify_text_kind(&raw);
-        tracing::debug!(
-            method = "uia",
+        tracing::info!(
+            method,
             chars = raw.chars().count(),
             kind = kind.as_str(),
-            "Super Panel captured foreground selection without touching clipboard"
+            "Super Panel probed selection"
         );
         suppress_flag.store(false, Ordering::Release);
         return SuperContext::Text { raw, kind };
     }
 
-    if super::uia_probe::is_terminal_foreground_window() {
-        tracing::debug!(
+    if super::uia_probe::is_terminal_target_window(anchor) {
+        tracing::info!(
             method = "terminal_skip",
-            "Super Panel skipped Ctrl+C fallback on terminal window to prevent SIGINT"
+            "Super Panel probed selection"
         );
         suppress_flag.store(false, Ordering::Release);
         return SuperContext::Empty;
@@ -155,7 +159,7 @@ pub fn probe_foreground_selection(suppress_flag: &Arc<AtomicBool>) -> SuperConte
 
     let mut changed = false;
     let mut ctx = SuperContext::Empty;
-    for _ in 0..12 {
+    for _ in 0..16 {
         std::thread::sleep(Duration::from_millis(15));
         let cur_seq = unsafe { GetClipboardSequenceNumber() };
         if cur_seq != seq_before {
@@ -180,7 +184,7 @@ pub fn probe_foreground_selection(suppress_flag: &Arc<AtomicBool>) -> SuperConte
         std::thread::sleep(Duration::from_millis(25));
         backup.restore();
     }
-    tracing::debug!(
+    tracing::info!(
         method = "ctrl_c",
         changed,
         captured = match &ctx {
@@ -188,7 +192,7 @@ pub fn probe_foreground_selection(suppress_flag: &Arc<AtomicBool>) -> SuperConte
             SuperContext::Files { .. } => "files",
             SuperContext::Empty => "empty",
         },
-        "Super Panel completed lossless clipboard selection probe"
+        "Super Panel probed selection"
     );
     // Keep suppress armed strictly longer than clipboard listener's 120 ms debounce window.
     std::thread::sleep(Duration::from_millis(160));
@@ -196,28 +200,45 @@ pub fn probe_foreground_selection(suppress_flag: &Arc<AtomicBool>) -> SuperConte
     ctx
 }
 
-fn send_ctrl_c_cleanly() {
+pub(crate) fn send_ctrl_c_cleanly() {
     let make = |vk: VIRTUAL_KEY, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
                 wVk: vk,
+                wScan: unsafe { MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC) as u16 },
                 dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
                 ..Default::default()
             },
         },
     };
-    let inputs = [
-        make(VK_MENU, true),
-        make(VK_SHIFT, true),
-        make(VK_CONTROL, false),
-        make(VIRTUAL_KEY(b'C' as u16), false),
-        make(VIRTUAL_KEY(b'C' as u16), true),
-        make(VK_CONTROL, true),
-    ];
-    unsafe {
-        let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    let send_one = |vk: VIRTUAL_KEY, up: bool| unsafe {
+        let inp = [make(vk, up)];
+        let _ = SendInput(&inp, std::mem::size_of::<INPUT>() as i32);
+    };
+
+    // Release ONLY modifier keys that are physically held (avoids phantom Alt menu activation).
+    let mods = [VK_LMENU, VK_RMENU, VK_LSHIFT, VK_RSHIFT, VK_LWIN, VK_RWIN];
+    let mut released_any = false;
+    for vk in mods {
+        let is_down = unsafe { (GetAsyncKeyState(vk.0 as i32) as u16 & 0x8000) != 0 };
+        if is_down {
+            send_one(vk, true);
+            released_any = true;
+        }
     }
+    if released_any {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let c_vk = VIRTUAL_KEY(b'C' as u16);
+    send_one(VK_LCONTROL, false);
+    std::thread::sleep(Duration::from_millis(12));
+    send_one(c_vk, false);
+    std::thread::sleep(Duration::from_millis(10));
+    send_one(c_vk, true);
+    std::thread::sleep(Duration::from_millis(8));
+    send_one(VK_LCONTROL, true);
 }
 
 pub fn is_image_path(path: &str) -> bool {

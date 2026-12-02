@@ -1,7 +1,7 @@
 //! Keyboard navigation, filter shortcuts, global hotkey registration, and EDIT subclassing.
 
 use super::hotkey_override::{sync_conflict_override_hook, uninstall_conflict_override_hook};
-use super::{AppShell, EM_GETSEL, HOTKEY_ID};
+use super::{AppShell, EM_GETSEL, HOTKEY_ID, HOTKEY_SUPER_PANEL_ID};
 use crate::actions::set_clipboard_text;
 use tomoyo_core::{
     parse_hotkey, save_hotkey_health, HotkeyHealthReport, HotkeySlotStatus, Lang, TomoyoConfig,
@@ -266,6 +266,7 @@ pub(super) fn unregister_all_hotkeys(hwnd: HWND) {
     super::plugin_hotkeys::unregister_plugin_hotkeys(hwnd);
     unsafe {
         let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ID);
+        let _ = UnregisterHotKey(Some(hwnd), HOTKEY_SUPER_PANEL_ID);
     }
 }
 
@@ -317,6 +318,14 @@ pub(super) fn register_all_hotkeys(
     );
     let plug_hks = super::plugin_hotkeys::register_plugin_hotkeys(hwnd, cfg, plugin_host, &mut override_entries);
     let flow_hks = super::plugin_hotkeys::register_flow_hotkeys(hwnd, cfg, &mut override_entries);
+    if cfg.super_panel.enabled
+        && !cfg.super_panel.hotkey.trim().is_empty()
+        && !register_optional_hotkey(hwnd, HOTKEY_SUPER_PANEL_ID, &cfg.super_panel.hotkey)
+        && allow_override
+        && let Some(p) = parse_hotkey(&cfg.super_panel.hotkey)
+    {
+        override_entries.push((HOTKEY_SUPER_PANEL_ID, p.modifiers, p.vk));
+    }
 
     if !sync_conflict_override_hook(hwnd, &override_entries) {
         tracing::warn!("Failed to install low-level conflict override hook; conflicted hotkeys inactive");

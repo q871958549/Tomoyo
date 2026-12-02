@@ -225,7 +225,7 @@ fn maybe_lookup_en_word(text: &str) -> (Option<String>, Option<String>) {
         return yd;
     }
     let url = format!("https://api.dictionaryapi.dev/api/v2/entries/en/{}", w.to_ascii_lowercase());
-    let Ok(resp) = http_get(&url, 3500, 64 * 1024) else { return (None, None) };
+    let Ok(resp) = http_get(&url, 2200, 64 * 1024) else { return (None, None) };
     if resp.status_code != 200 {
         return (None, None);
     }
@@ -257,7 +257,7 @@ fn lookup_youdao_ec(word: &str) -> Option<(Option<String>, Option<String>)> {
         "https://dict.youdao.com/jsonapi?q={}&dicts=%7B%22count%22%3A1%2C%22dicts%22%3A%5B%5B%22ec%22%5D%5D%7D",
         url_encode_component(&word.to_ascii_lowercase())
     );
-    let resp = http_get(&url, 3500, 64 * 1024).ok()?;
+    let resp = http_get(&url, 2200, 64 * 1024).ok()?;
     if resp.status_code != 200 {
         return None;
     }

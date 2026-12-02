@@ -148,7 +148,7 @@ impl AppShell {
         let _ = std::thread::Builder::new()
             .name("tomoyo-sp-probe".into())
             .spawn(move || {
-                let ctx = probe_foreground_selection(&suppress);
+                let ctx = probe_foreground_selection(Some(pt), &suppress);
                 if let Ok(mut g) = slot.lock() {
                     *g = Some((pt, ctx));
                 }
@@ -180,8 +180,10 @@ impl AppShell {
             .is_plugin_enabled(PLUGIN_TRANSLATE)
             .then(|| self.plugin_host.resolve_stdio_oneshot(PLUGIN_TRANSLATE))
             .flatten();
-        tracing::debug!(
+        tracing::info!(
             actions = actions.len(),
+            has_text = ctx.selected_text().is_some(),
+            auto_translate = cfg.super_panel.auto_translate_selection,
             has_translate_plugin = translate_spec.is_some(),
             "Opening Super Panel popover"
         );

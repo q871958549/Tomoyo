@@ -14,7 +14,8 @@ use super::wndproc_mouse::{
     handle_set_cursor, hit_test_window_chrome,
 };
 use super::{
-    AppShell, HOTKEY_ID, TIMER_CLEAR_TOAST, TIMER_FADE_HIDE, TIMER_FOCUS_GUARD, TIMER_HIBERNATE,
+    AppShell, HOTKEY_ID, HOTKEY_SUPER_PANEL_ID, TIMER_CLEAR_TOAST, TIMER_FADE_HIDE,
+    TIMER_FOCUS_GUARD, TIMER_HIBERNATE,
     TIMER_LAUNCH_HIDE, TIMER_LAUNCH_TICK, TIMER_SETTINGS_HIDE, WM_APP_CONFIG_SAVED,
     WM_APP_EDIT_KEY, WM_APP_FLOW_DONE, WM_APP_LAUNCH_DONE, WM_APP_PASTE_INTERCEPT,
     WM_APP_PLUGIN_EVENT_DONE, WM_APP_RESULTS_READY, WM_APP_SHOW_CONTEXT_MENU,
@@ -158,6 +159,7 @@ pub(super) unsafe extern "system" fn main_wndproc(
             }
             match wparam.0 as i32 {
                 HOTKEY_ID => app.toggle_launcher(),
+                HOTKEY_SUPER_PANEL_ID => app.on_super_panel_fire_click(),
                 id if id >= super::plugin_hotkeys::FLOW_HOTKEY_BASE => {
                     super::plugin_hotkeys::handle_flow_hotkey(app, id);
                 }
