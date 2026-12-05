@@ -97,6 +97,7 @@ export interface CaptureToolHotkeys {
 
 export interface SuperPanelConfig {
   enabled: boolean;
+  hotkey?: string;
   trigger_mode: 'right_hold' | 'middle_hold' | 'middle_click' | string;
   hold_ms: number;
   auto_translate_selection: boolean;

@@ -16,7 +16,7 @@ use std::cell::RefCell;
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tomoyo_core::{
     format_css_font_stack, Lang, TomoyoConfig, PLUGIN_CAPTURE, PLUGIN_CLIPBOARD, PLUGIN_NOTES,
     PLUGIN_OCR, PLUGIN_TRANSLATE,
@@ -220,6 +220,7 @@ pub(super) fn build_linux_super_actions(
 pub(super) fn pick_super_panel_source<'a>(
     sel: Option<&'a str>,
     files: Option<&'a [String]>,
+    recent_clip_text: Option<&'a str>,
     recent_rich_clip: bool,
 ) -> (Option<&'a str>, Option<&'a [String]>) {
     if recent_rich_clip && files.is_some_and(|f| !f.is_empty()) {
@@ -228,7 +229,10 @@ pub(super) fn pick_super_panel_source<'a>(
     if sel.is_some_and(|s| !s.trim().is_empty()) {
         return (sel, None);
     }
-    (None, files)
+    if files.is_some_and(|f| !f.is_empty()) {
+        return (None, files);
+    }
+    (recent_clip_text.filter(|s| !s.trim().is_empty()), None)
 }
 
 impl AppCore {
@@ -237,12 +241,12 @@ impl AppCore {
             .last_rich_clip_at
             .is_some_and(|t| t.elapsed() <= Duration::from_secs(20));
         let sel = read_primary_selection_text();
-        let files = if recent_rich_clip || sel.is_none() {
-            read_clipboard_files()
-        } else {
-            None
-        };
-        let (eff_sel, eff_files) = pick_super_panel_source(sel.as_deref(), files.as_deref(), recent_rich_clip);
+        let files = if recent_rich_clip || sel.is_none() { read_clipboard_files() } else { None };
+        let now_unix = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let recent_clip = self.last_clip_snapshot.as_ref()
+            .filter(|s| now_unix.saturating_sub(s.captured_at_unix) <= 30)
+            .map(|s| s.text.as_str());
+        let (eff_sel, eff_files) = pick_super_panel_source(sel.as_deref(), files.as_deref(), recent_clip, recent_rich_clip);
         let Ok(cfg) = self.config.read().map(|c| c.clone()) else { return; };
         let (header, actions) = build_linux_super_actions(eff_sel, eff_files, &cfg, &self.plugin_host, self.lang);
         if actions.is_empty() { return; }
@@ -280,6 +284,9 @@ impl AppCore {
         let c_copy = CString::new(self.lang.pick("复制译文", "Copy")).unwrap_or_default();
         let c_open = CString::new(self.lang.pick("多源对照", "Compare")).unwrap_or_default();
         PENDING_ACTIONS.with(|cell| *cell.borrow_mut() = actions);
+        let sel_len = eff_sel.map_or(0, |s| s.chars().count());
+        let files_cnt = eff_files.map_or(0, <[String]>::len);
+        tracing::info!(sel_len, files = files_cnt, inline = show_inline == 1, actions = ptrs.len(), "Opening Linux Super Panel");
         unsafe {
             tomoyo_linux_super_panel_show(
                 c_hdr.as_ptr(), ptrs.as_ptr(), ptrs.len(),
@@ -347,9 +354,10 @@ mod tests {
     #[test]
     fn recent_rich_clipboard_beats_stale_primary_selection() {
         let files = vec!["/tmp/shot.png".to_string()];
-        assert_eq!(pick_super_panel_source(Some("stale terminal text"), Some(&files), true), (None, Some(files.as_slice())));
-        assert_eq!(pick_super_panel_source(Some("fresh selection"), Some(&files), false), (Some("fresh selection"), None));
-        assert_eq!(pick_super_panel_source(Some("   "), Some(&files), false), (None, Some(files.as_slice())));
+        assert_eq!(pick_super_panel_source(Some("stale"), Some(&files), Some("clip"), true), (None, Some(files.as_slice())));
+        assert_eq!(pick_super_panel_source(Some("fresh"), Some(&files), Some("clip"), false), (Some("fresh"), None));
+        assert_eq!(pick_super_panel_source(Some("  "), Some(&files), Some("clip"), false), (None, Some(files.as_slice())));
+        assert_eq!(pick_super_panel_source(None, None, Some("copied"), false), (Some("copied"), None));
     }
 
     #[test]

@@ -90,6 +90,7 @@ export function makeDefaultConfig(): TomoyoConfig {
     },
     super_panel: {
       enabled: true,
+      hotkey: 'Alt+Q',
       trigger_mode: 'right_hold',
       hold_ms: 320,
       auto_translate_selection: true,

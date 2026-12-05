@@ -10,7 +10,7 @@ export interface SettingSearchEntry {
 
 const RAW_INDEX: readonly [string, string, string, string, SettingSearchEntry['tab'], string?, string?][] = [
   ['lang', '界面语言 · 启动 · 休眠与同步', 'Language, Startup, Hibernate & Sync', '语言 启动 休眠 同步 backup language autostart sync', 'core', 'general'],
-  ['super_panel', '超级面板（长按右键 / 鼠标中键快捷翻译）', 'Super Panel (Mouse Hold & Instant Translate)', '超级面板 super panel 鼠标 中键 右键 长按 划词 翻译 middle right hold', 'core', 'general'],
+  ['super_panel', '超级面板（快捷唤起 · 选中文本快捷翻译 Alt+Q）', 'Super Panel (Shortcut / Mouse & Instant Translate)', '超级面板 super panel 快捷键 alt+q 鼠标 中键 右键 长按 划词 翻译 middle right hold', 'core', 'general'],
   ['theme', '主题配色 · 字体排版 · 窗口尺寸', 'Theme, Typography & Window Size', '主题 浅色 深色 午夜 字体 字重 粗细 大小 排版 宽度 行数 预览 theme font weight size typography width', 'core', 'appearance'],
   ['apps', '应用目录扫描 · Everything 检索深度', 'App Folders, Depth & Everything Rules', '目录 扫描 深度 deskbox everything 排除 app', 'search', 'indexing'],
   ['filters', '自定义搜索分组筛选标签 (@pdf / @code)', 'Custom Search Filter Tabs (@pdf / @code)', '筛选 标签 分组 扩展 filter tab custom', 'search', 'indexing'],

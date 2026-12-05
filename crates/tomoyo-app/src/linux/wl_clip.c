@@ -15,62 +15,36 @@ static const struct wl_interface wlr_mgr_iface, wlr_dev_iface, wlr_src_iface, wl
 
 static const struct wl_interface *ext_mgr_create[] = { &ext_src_iface };
 static const struct wl_interface *ext_mgr_dev[] = { &ext_dev_iface, &wl_seat_interface };
-static const struct wl_message ext_mgr_reqs[] = {
-    { "create_data_source", "n", ext_mgr_create },
-    { "get_data_device", "no", ext_mgr_dev },
-    { "destroy", "", NULL },
-};
+static const struct wl_message ext_mgr_reqs[] = { { "create_data_source", "n", ext_mgr_create }, { "get_data_device", "no", ext_mgr_dev }, { "destroy", "", NULL } };
 static const struct wl_interface ext_mgr_iface = { "ext_data_control_manager_v1", 1, 3, ext_mgr_reqs, 0, NULL };
-
-static const struct wl_interface *ext_dev_sel[] = { &ext_src_iface };
-static const struct wl_interface *ext_dev_off[] = { &ext_off_iface };
-static const struct wl_message ext_dev_reqs[] = {
-    { "set_selection", "?o", ext_dev_sel },
-    { "destroy", "", NULL },
-    { "set_primary_selection", "?o", ext_dev_sel },
-};
-static const struct wl_message ext_dev_evts[] = {
-    { "data_offer", "n", ext_dev_off },
-    { "selection", "?o", ext_dev_off },
-    { "finished", "", NULL },
-    { "primary_selection", "?o", ext_dev_off },
-};
+static const struct wl_interface *ext_dev_sel[] = { &ext_src_iface }, *ext_dev_off[] = { &ext_off_iface };
+static const struct wl_message ext_dev_reqs[] = { { "set_selection", "?o", ext_dev_sel }, { "destroy", "", NULL }, { "set_primary_selection", "?o", ext_dev_sel } };
+static const struct wl_message ext_dev_evts[] = { { "data_offer", "n", ext_dev_off }, { "selection", "?o", ext_dev_off }, { "finished", "", NULL }, { "primary_selection", "?o", ext_dev_off } };
 static const struct wl_interface ext_dev_iface = { "ext_data_control_device_v1", 1, 3, ext_dev_reqs, 4, ext_dev_evts };
 
 static const struct wl_interface *null_types[] = { NULL, NULL };
 static const struct wl_message src_reqs[] = { { "offer", "s", null_types }, { "destroy", "", NULL } };
 static const struct wl_message src_evts[] = { { "send", "sh", null_types }, { "cancelled", "", NULL } };
 static const struct wl_interface ext_src_iface = { "ext_data_control_source_v1", 1, 2, src_reqs, 2, src_evts };
-
 static const struct wl_message off_reqs[] = { { "receive", "sh", null_types }, { "destroy", "", NULL } };
 static const struct wl_message off_evts[] = { { "offer", "s", null_types } };
 static const struct wl_interface ext_off_iface = { "ext_data_control_offer_v1", 1, 2, off_reqs, 1, off_evts };
 
-static const struct wl_interface *wlr_mgr_create[] = { &wlr_src_iface };
-static const struct wl_interface *wlr_mgr_dev[] = { &wlr_dev_iface, &wl_seat_interface };
-static const struct wl_message wlr_mgr_reqs[] = {
-    { "create_data_source", "n", wlr_mgr_create },
-    { "get_data_device", "no", wlr_mgr_dev },
-    { "destroy", "", NULL },
-};
+static const struct wl_interface *wlr_mgr_create[] = { &wlr_src_iface }, *wlr_mgr_dev[] = { &wlr_dev_iface, &wl_seat_interface };
+static const struct wl_message wlr_mgr_reqs[] = { { "create_data_source", "n", wlr_mgr_create }, { "get_data_device", "no", wlr_mgr_dev }, { "destroy", "", NULL } };
 static const struct wl_interface wlr_mgr_iface = { "zwlr_data_control_manager_v1", 2, 3, wlr_mgr_reqs, 0, NULL };
-
-static const struct wl_interface *wlr_dev_sel[] = { &wlr_src_iface };
-static const struct wl_interface *wlr_dev_off[] = { &wlr_off_iface };
-static const struct wl_message wlr_dev_reqs[] = {
-    { "set_selection", "?o", wlr_dev_sel },
-    { "destroy", "", NULL },
-    { "set_primary_selection", "?o", wlr_dev_sel },
-};
-static const struct wl_message wlr_dev_evts[] = {
-    { "data_offer", "n", wlr_dev_off },
-    { "selection", "?o", wlr_dev_off },
-    { "finished", "", NULL },
-    { "primary_selection", "?o", wlr_dev_off },
-};
+static const struct wl_interface *wlr_dev_sel[] = { &wlr_src_iface }, *wlr_dev_off[] = { &wlr_off_iface };
+static const struct wl_message wlr_dev_reqs[] = { { "set_selection", "?o", wlr_dev_sel }, { "destroy", "", NULL }, { "set_primary_selection", "?o", wlr_dev_sel } };
+static const struct wl_message wlr_dev_evts[] = { { "data_offer", "n", wlr_dev_off }, { "selection", "?o", wlr_dev_off }, { "finished", "", NULL }, { "primary_selection", "?o", wlr_dev_off } };
 static const struct wl_interface wlr_dev_iface = { "zwlr_data_control_device_v1", 2, 3, wlr_dev_reqs, 4, wlr_dev_evts };
 static const struct wl_interface wlr_src_iface = { "zwlr_data_control_source_v1", 1, 2, src_reqs, 2, src_evts };
 static const struct wl_interface wlr_off_iface = { "zwlr_data_control_offer_v1", 1, 2, off_reqs, 1, off_evts };
+
+typedef struct {
+    struct wl_proxy *off;
+    char mimes[8][96];
+    int cnt;
+} wl_pending_t;
 
 typedef struct {
     pthread_mutex_t mu;
@@ -89,12 +63,11 @@ typedef struct {
     int started;
     wl_clip_notify_cb on_change;
 
-    struct wl_proxy *pending_off;
-    char pending_mimes[16][96];
-    int pending_cnt;
+    wl_pending_t pend[4];
+    int pend_next;
 
     struct wl_proxy *cur_off;
-    char cur_mimes[16][96];
+    char cur_mimes[8][96];
     int cur_cnt;
 
     struct wl_proxy *prim_off;
@@ -127,10 +100,25 @@ static void wake_wl(void) {
     if (g_wl.pipe_wr >= 0) { ssize_t r = write(g_wl.pipe_wr, &b, 1); (void)r; }
 }
 
+static const char *WANTED_MIMES[] = {
+    "text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING",
+    "text/uri-list", "image/png", "x-kde-passwordManagerHint",
+};
+static int is_wanted_mime(const char *m) {
+    if (!m) return 0;
+    for (int i = 0; i < 7; i++) if (strcmp(m, WANTED_MIMES[i]) == 0) return 1;
+    return 0;
+}
+
 static void on_off_offer(void *ud, void *off, const char *mime) {
     (void)ud;
-    if (off != g_wl.pending_off || !mime || g_wl.pending_cnt >= 16) return;
-    snprintf(g_wl.pending_mimes[g_wl.pending_cnt++], 96, "%s", mime);
+    if (!is_wanted_mime(mime)) return;
+    for (int s = 0; s < 4; s++) {
+        if (g_wl.pend[s].off != off) continue;
+        for (int i = 0; i < g_wl.pend[s].cnt; i++) if (strcmp(g_wl.pend[s].mimes[i], mime) == 0) return;
+        if (g_wl.pend[s].cnt < 8) snprintf(g_wl.pend[s].mimes[g_wl.pend[s].cnt++], 96, "%s", mime);
+        return;
+    }
 }
 static void (*off_cbs[])(void) = { (void (*)(void))on_off_offer };
 
@@ -172,25 +160,40 @@ static void on_src_cancel(void *ud, void *src) {
 }
 static void (*src_cbs[])(void) = { (void (*)(void))on_src_send, (void (*)(void))on_src_cancel };
 
+static int take_pending_offer(void *id, char dst[8][96], int *dst_cnt, struct wl_proxy **dst_off) {
+    for (int i = 0; i < 4; i++) {
+        if (id && g_wl.pend[i].off == id) {
+            *dst_off = g_wl.pend[i].off;
+            *dst_cnt = g_wl.pend[i].cnt;
+            memcpy(dst, g_wl.pend[i].mimes, (size_t)g_wl.pend[i].cnt * 96);
+            g_wl.pend[i].off = NULL;
+            g_wl.pend[i].cnt = 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void on_dev_data_offer(void *ud, void *dev, void *id) {
     (void)ud; (void)dev;
-    if (g_wl.pending_off) wl_proxy_destroy(g_wl.pending_off);
-    g_wl.pending_off = (struct wl_proxy *)id;
-    g_wl.pending_cnt = 0;
-    if (g_wl.pending_off) wl_proxy_add_listener(g_wl.pending_off, off_cbs, NULL);
+    int slot = -1;
+    for (int i = 0; i < 4; i++) {
+        if (!g_wl.pend[i].off) { slot = i; break; }
+    }
+    if (slot < 0) {
+        slot = g_wl.pend_next++ & 3;
+        if (g_wl.pend[slot].off) wl_proxy_destroy(g_wl.pend[slot].off);
+    }
+    g_wl.pend[slot].off = (struct wl_proxy *)id;
+    g_wl.pend[slot].cnt = 0;
+    if (g_wl.pend[slot].off) wl_proxy_add_listener(g_wl.pend[slot].off, off_cbs, NULL);
 }
 static void on_dev_selection(void *ud, void *dev, void *id) {
     (void)ud; (void)dev;
     pthread_mutex_lock(&g_wl.mu);
     if (g_wl.cur_off) { wl_proxy_destroy(g_wl.cur_off); g_wl.cur_off = NULL; }
     g_wl.cur_cnt = 0;
-    if (id && id == g_wl.pending_off) {
-        g_wl.cur_off = g_wl.pending_off;
-        g_wl.cur_cnt = g_wl.pending_cnt;
-        memcpy(g_wl.cur_mimes, g_wl.pending_mimes, sizeof(g_wl.cur_mimes));
-        g_wl.pending_off = NULL;
-        g_wl.pending_cnt = 0;
-    }
+    take_pending_offer(id, g_wl.cur_mimes, &g_wl.cur_cnt, &g_wl.cur_off);
     int sup = g_wl.suppress_next;
     g_wl.suppress_next = 0;
     int has_sel = (g_wl.cur_off != NULL);
@@ -204,13 +207,7 @@ static void on_dev_primary(void *ud, void *dev, void *id) {
     pthread_mutex_lock(&g_wl.mu);
     if (g_wl.prim_off) { wl_proxy_destroy(g_wl.prim_off); g_wl.prim_off = NULL; }
     g_wl.prim_cnt = 0;
-    if (id && id == g_wl.pending_off) {
-        g_wl.prim_off = g_wl.pending_off;
-        g_wl.prim_cnt = g_wl.pending_cnt < 8 ? g_wl.pending_cnt : 8;
-        memcpy(g_wl.prim_mimes, g_wl.pending_mimes, (size_t)g_wl.prim_cnt * 96);
-        g_wl.pending_off = NULL;
-        g_wl.pending_cnt = 0;
-    }
+    take_pending_offer(id, g_wl.prim_mimes, &g_wl.prim_cnt, &g_wl.prim_off);
     pthread_mutex_unlock(&g_wl.mu);
 }
 static void (*dev_cbs[])(void) = {
@@ -339,7 +336,10 @@ void tomoyo_wl_clip_stop(void) {
     if (g_wl.our_src) { wl_proxy_destroy(g_wl.our_src); g_wl.our_src = NULL; }
     if (g_wl.cur_off) { wl_proxy_destroy(g_wl.cur_off); g_wl.cur_off = NULL; }
     if (g_wl.prim_off) { wl_proxy_destroy(g_wl.prim_off); g_wl.prim_off = NULL; }
-    if (g_wl.pending_off) { wl_proxy_destroy(g_wl.pending_off); g_wl.pending_off = NULL; }
+    for (int i = 0; i < 4; i++) {
+        if (g_wl.pend[i].off) { wl_proxy_destroy(g_wl.pend[i].off); g_wl.pend[i].off = NULL; }
+        g_wl.pend[i].cnt = 0;
+    }
     if (g_wl.dev) { wl_proxy_marshal(g_wl.dev, 1); wl_proxy_destroy(g_wl.dev); g_wl.dev = NULL; }
     if (g_wl.mgr) { wl_proxy_marshal(g_wl.mgr, 2); wl_proxy_destroy(g_wl.mgr); g_wl.mgr = NULL; }
     if (g_wl.seat) { wl_proxy_destroy(g_wl.seat); g_wl.seat = NULL; }
@@ -429,10 +429,10 @@ uint8_t *tomoyo_wl_clip_read(const char *mime, size_t *out_len) {
 uint8_t *tomoyo_wl_clip_read_primary(size_t *out_len) {
     if (out_len) *out_len = 0;
     if (!g_wl.ready) return NULL;
-    static const char *mimes[] = { "text/plain;charset=utf-8", "UTF8_STRING", "text/plain" };
+    static const char *mimes[] = { "text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING" };
     pthread_mutex_lock(&g_wl.mu);
     const char *picked = NULL;
-    for (int m = 0; m < 3 && !picked; m++) {
+    for (int m = 0; m < 4 && !picked; m++) {
         for (int i = 0; i < g_wl.prim_cnt; i++) {
             if (strcmp(g_wl.prim_mimes[i], mimes[m]) == 0) { picked = mimes[m]; break; }
         }

@@ -263,7 +263,7 @@
             <Segmented value={subCore} options={[{ value: 'general', label: tr(lang, 'nav_general') }, { value: 'appearance', label: tr(lang, 'nav_appearance') }]} onchange={(v) => (subCore = v)} />
           </div>
           {#if subCore === 'general'}
-            <GeneralTab {cfg} {lang} {autostart} {syncDir} hotkeyStatus={hotkeyHealth.main} {onLanguageChange} {onAutostartChange} onJumpDoctor={() => switchTab('hotkeys')} onSave={scheduleSave} />
+            <GeneralTab {cfg} {lang} platform={init.platform} {autostart} {syncDir} hotkeyStatus={hotkeyHealth.main} {onLanguageChange} {onAutostartChange} onJumpDoctor={() => switchTab('hotkeys')} onSave={scheduleSave} />
           {:else}
             <AppearanceTab bind:cfg {lang} {systemFonts} onFontsUpdated={(list) => (systemFonts = list)} {onThemePick} onSave={scheduleSave} />
           {/if}

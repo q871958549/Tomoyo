@@ -13,7 +13,7 @@ static GtkCssProvider *g_sp_css = NULL;
 static tomoyo_sp_pick_cb g_sp_cb = NULL;
 static void *g_sp_ctx = NULL;
 static size_t g_sp_count = 0;
-static gint64 g_sp_open_us = 0;
+static gint64 g_sp_guard_until_us = 0;
 static uint64_t g_sp_seq = 0;
 
 static GtkWidget *g_sp_trans_box = NULL;
@@ -31,6 +31,7 @@ void tomoyo_linux_super_panel_close(void) {
         g_sp_ctx = NULL;
         g_sp_count = 0;
         g_sp_seq = 0;
+        g_sp_guard_until_us = 0;
         g_sp_trans_box = NULL;
         g_sp_trans_main = NULL;
         g_sp_trans_meta = NULL;
@@ -71,7 +72,7 @@ static gboolean on_sp_key(GtkWidget *w, GdkEventKey *ev, gpointer ud) {
 
 static gboolean on_sp_focus_out(GtkWidget *w, GdkEventFocus *ev, gpointer ud) {
     (void)w; (void)ev; (void)ud;
-    if (g_get_monotonic_time() - g_sp_open_us > 120000) {
+    if (g_get_monotonic_time() >= g_sp_guard_until_us) {
         tomoyo_linux_super_panel_close();
     }
     return FALSE;
@@ -163,6 +164,13 @@ void tomoyo_linux_super_panel_show(
     GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_widget_set_name(win, "tomoyo-sp");
     gtk_window_set_title(GTK_WINDOW(win), "Tomoyo Super Panel");
+    GdkScreen *scr = gdk_screen_get_default();
+    GdkVisual *vis = scr ? gdk_screen_get_rgba_visual(scr) : NULL;
+    if (vis) gtk_widget_set_visual(win, vis);
+    GtkWidget *zero_hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_size_request(zero_hb, 0, 0);
+    gtk_widget_set_no_show_all(zero_hb, TRUE);
+    gtk_window_set_titlebar(GTK_WINDOW(win), zero_hb);
     gtk_window_set_decorated(GTK_WINDOW(win), FALSE);
     gtk_window_set_resizable(GTK_WINDOW(win), FALSE);
     gtk_window_set_skip_taskbar_hint(GTK_WINDOW(win), TRUE);
@@ -230,7 +238,7 @@ void tomoyo_linux_super_panel_show(
     g_signal_connect(win, "focus-out-event", G_CALLBACK(on_sp_focus_out), NULL);
 
     g_sp_win = win; g_sp_cb = on_pick; g_sp_ctx = ctx; g_sp_count = n;
-    g_sp_open_us = g_get_monotonic_time();
+    g_sp_guard_until_us = g_get_monotonic_time() + 300000;
     position_near_pointer(GTK_WINDOW(win), width_px, (show_inline_trans ? 110 : 44) + (int)n * 34);
     gtk_widget_show_all(win);
     gtk_window_present(GTK_WINDOW(win));
@@ -264,5 +272,7 @@ void tomoyo_linux_super_panel_set_trans(
     }
     if (g_sp_trans_btns) gtk_widget_show(g_sp_trans_btns);
     gtk_widget_show(g_sp_trans_box);
+    g_sp_guard_until_us = g_get_monotonic_time() + 220000;
+    gtk_widget_queue_resize(g_sp_win);
     gtk_window_resize(GTK_WINDOW(g_sp_win), 316, 1);
 }

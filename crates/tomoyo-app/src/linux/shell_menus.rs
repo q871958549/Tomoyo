@@ -310,9 +310,10 @@ impl AppCore {
             },
             None => l.pick("检查更新 (:update)", "Check for Updates").into(),
         };
+        let sp_label = self.config.read().ok().filter(|c| c.super_panel.enabled && !c.super_panel.hotkey.trim().is_empty()).map(|c| format!("{} ({})", l.pick("打开超级面板", "Open Super Panel"), c.super_panel.hotkey.trim())).unwrap_or_else(|| l.pick("打开超级面板", "Open Super Panel").into());
         let mut raw: Vec<(String, u32, bool)> = vec![
             (l.pick("显示 Tomoyo", "Show Tomoyo").into(), 1, false),
-            (l.pick("打开超级面板", "Open Super Panel").into(), 5, false),
+            (sp_label, 5, false),
             (l.pick("设置中心...", "Settings...").into(), 2, false),
             (hk_label.into(), 3, paused),
         ];

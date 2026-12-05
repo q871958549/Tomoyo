@@ -12,6 +12,7 @@
   interface Props {
     cfg: TomoyoConfig;
     lang: Lang;
+    platform?: string;
     autostart: boolean;
     syncDir: string;
     hotkeyStatus?: HotkeySlotStatus;
@@ -21,18 +22,27 @@
     onSave: (delayMs?: number) => void;
   }
 
-  let { cfg, lang, autostart, syncDir, hotkeyStatus, onLanguageChange, onAutostartChange, onJumpDoctor, onSave }: Props = $props();
+  let { cfg, lang, platform = '', autostart, syncDir, hotkeyStatus, onLanguageChange, onAutostartChange, onJumpDoctor, onSave }: Props = $props();
   let fileInput: HTMLInputElement | undefined = $state();
   let isEn = $derived(lang === 'en');
+  let isLinux = $derived(platform === 'linux');
   let sp = $derived(
     cfg.super_panel ?? {
       enabled: true,
+      hotkey: 'Alt+Q',
       trigger_mode: 'right_hold',
       hold_ms: 320,
       auto_translate_selection: true,
       excluded_apps: [],
     }
   );
+
+  const spPresets = [
+    { value: 'Alt+Q', label: 'Alt+Q' },
+    { value: 'Alt+E', label: 'Alt+E' },
+    { value: 'Ctrl+Alt+Q', label: 'Ctrl+Alt+Q' },
+    { value: 'F2', label: 'F2' },
+  ];
 
   function patchSp(patch: Partial<NonNullable<TomoyoConfig['super_panel']>>, delayMs = 0) {
     cfg.super_panel = { ...sp, ...patch };
@@ -139,48 +149,75 @@
 <div class="t-card" style="margin-top:14px">
   <div class="t-row">
     <div>
-      <div class="t-label">{isEn ? 'Native Super Panel (Mouse Trigger & Inline Translate)' : '原生超级面板（鼠标长按唤起 · 选中文本即刻翻译）'}</div>
+      <div class="t-label">
+        {isLinux
+          ? (isEn ? 'Native Super Panel (Global Shortcut & Inline Translate)' : '原生超级面板（全局快捷键唤起 · 选中文本即刻翻译）')
+          : (isEn ? 'Native Super Panel (Mouse Trigger & Inline Translate)' : '原生超级面板（鼠标长按唤起 · 选中文本即刻翻译）')}
+      </div>
       <div class="t-desc">
-        {isEn
-          ? 'Zero-WebView cursor popup that losslessly detects selected text/files and streams instant translations; auto-yields in fullscreen & remote desktop.'
-          : '零 WebView 原生光标浮层面板：无痕读取选中文本/文件并直出内联译文，自动遵循全屏与远程桌面避让名单。'}
+        {isLinux
+          ? (isEn
+              ? 'Zero-WebView cursor popup summoned via global shortcut or system tray; reads highlighted selection (PRIMARY) or recently copied text (Ctrl+C) for instant inline translation.'
+              : '零 WebView 原生光标浮层面板：在 Linux Wayland/X11 下通过全局快捷键或托盘菜单唤起，自动读取鼠标选中内容或近期复制文本（Ctrl+C）并直出内联译文。')
+          : (isEn
+              ? 'Zero-WebView cursor popup that losslessly detects selected text/files and streams instant translations; auto-yields in fullscreen & remote desktop.'
+              : '零 WebView 原生光标浮层面板：无痕读取选中文本/文件并直出内联译文，自动遵循全屏与远程桌面避让名单。')}
       </div>
     </div>
     <Switch checked={sp.enabled} onchange={(v) => patchSp({ enabled: v })} />
   </div>
 
   {#if sp.enabled}
-    <div class="t-row">
-      <div>
-        <div class="t-label">{isEn ? 'Trigger Gesture' : '唤起手势（右键 / 中键任选其一）'}</div>
-        <div class="t-desc">{isEn ? 'Hold modes keep quick right-click & browser middle-click intact; moving >8px cancels.' : '长按模式不干扰短按右键菜单与浏览器中键标签页；移动超 8px 自动取消。'}</div>
-      </div>
-      <Segmented
-        value={sp.trigger_mode || 'right_hold'}
-        options={[
-          { value: 'right_hold', label: isEn ? 'Right Hold' : '长按右键' },
-          { value: 'middle_hold', label: isEn ? 'Middle Hold' : '长按中键' },
-          { value: 'middle_click', label: isEn ? 'Middle Click' : '单击中键' },
-        ]}
-        onchange={(v) => patchSp({ trigger_mode: v })}
-      />
-    </div>
-
-    {#if (sp.trigger_mode || 'right_hold') !== 'middle_click'}
+    {#if isLinux}
       <div class="t-row">
         <div>
-          <div class="t-label">{isEn ? 'Long-Press Duration' : '长按触发时长'}</div>
-          <div class="t-desc">{isEn ? 'Stationary hold time before Super Panel pops up (180–800 ms).' : '鼠标静止按住达到该时长后自动呼出（推荐 280–360 ms）。'}</div>
+          <div class="t-label">{isEn ? 'Super Panel Summon Shortcut' : '超级面板全局快捷键'}</div>
+          <div class="t-desc">{isEn ? 'Triggers the native popup near your cursor via KDE KGlobalAccel / Portal (also available from the system tray).' : '通过 KDE 全局快捷键在光标附近即时呼出（也可从系统托盘菜单打开）。'}</div>
         </div>
-        <Slider
-          value={sp.hold_ms}
-          min={180}
-          max={800}
-          step={20}
-          format={(v) => `${v} ms`}
-          oninput={(v) => patchSp({ hold_ms: v }, 160)}
+        <HotkeyRecorder
+          value={sp.hotkey || 'Alt+Q'}
+          presets={spPresets}
+          presetPlaceholder={tr(lang, 'preset_opt')}
+          okLabel={tr(lang, 'hk_ok')}
+          conflictLabel={tr(lang, 'hk_conflict')}
+          recordPrompt={tr(lang, 'rec_prompt')}
+          needModPrompt={tr(lang, 'rec_need_mod')}
+          onchange={(v) => patchSp({ hotkey: v })}
         />
       </div>
+    {:else}
+      <div class="t-row">
+        <div>
+          <div class="t-label">{isEn ? 'Trigger Gesture' : '唤起手势（右键 / 中键任选其一）'}</div>
+          <div class="t-desc">{isEn ? 'Hold modes keep quick right-click & browser middle-click intact; moving >8px cancels.' : '长按模式不干扰短按右键菜单与浏览器中键标签页；移动超 8px 自动取消。'}</div>
+        </div>
+        <Segmented
+          value={sp.trigger_mode || 'right_hold'}
+          options={[
+            { value: 'right_hold', label: isEn ? 'Right Hold' : '长按右键' },
+            { value: 'middle_hold', label: isEn ? 'Middle Hold' : '长按中键' },
+            { value: 'middle_click', label: isEn ? 'Middle Click' : '单击中键' },
+          ]}
+          onchange={(v) => patchSp({ trigger_mode: v })}
+        />
+      </div>
+
+      {#if (sp.trigger_mode || 'right_hold') !== 'middle_click'}
+        <div class="t-row">
+          <div>
+            <div class="t-label">{isEn ? 'Long-Press Duration' : '长按触发时长'}</div>
+            <div class="t-desc">{isEn ? 'Stationary hold time before Super Panel pops up (180–800 ms).' : '鼠标静止按住达到该时长后自动呼出（推荐 280–360 ms）。'}</div>
+          </div>
+          <Slider
+            value={sp.hold_ms}
+            min={180}
+            max={800}
+            step={20}
+            format={(v) => `${v} ms`}
+            oninput={(v) => patchSp({ hold_ms: v }, 160)}
+          />
+        </div>
+      {/if}
     {/if}
 
     <div class="t-row">
