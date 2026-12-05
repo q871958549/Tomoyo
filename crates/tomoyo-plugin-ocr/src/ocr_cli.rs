@@ -11,8 +11,18 @@ pub(crate) fn hint_item() -> ResultItem {
     ResultItem {
         id: "ocr:hint".into(),
         provider_id: "dev.tomoyo.ocr".into(),
-        title: "离线 WinRT / PP-OCRv4 双引擎文字识别（免贴图直识最近截图）".into(),
-        subtitle: "用法：截图后输入 ocr / ocr en / ocr zh / ocr ppocr / ocr winrt / ocr setup".into(),
+        title: if cfg!(windows) {
+            "离线 WinRT / PP-OCRv4 双引擎文字识别（免贴图直识最近截图）"
+        } else {
+            "离线 Tesseract / PP-OCRv4 双引擎文字识别（免贴图直识最近截图）"
+        }
+        .into(),
+        subtitle: if cfg!(windows) {
+            "用法：截图后输入 ocr / ocr en / ocr zh / ocr ppocr / ocr winrt / ocr setup"
+        } else {
+            "用法：截图后输入 ocr / ocr en / ocr zh / ocr ppocr / ocr tesseract / ocr setup"
+        }
+        .into(),
         category: ResultCategory::Plugin,
         score: 9_100,
         icon: IconSpec::Monogram("OCR".into()),
@@ -71,9 +81,9 @@ pub(crate) fn setup_item() -> ResultItem {
         preview: Some(PreviewSpec::KeyValue {
             title: "PP-OCRv4 Mobile ONNX 离线包".into(),
             entries: vec![
-                ("状态".into(), if installed { "已安装" } else { "未安装（当前由 WinRT 兜底）" }.into()),
+                ("状态".into(), if installed { "已安装".into() } else if cfg!(windows) { "未安装（当前由 WinRT 兜底）".into() } else { "未安装（当前由 Tesseract 兜底）".into() }),
                 ("安装目录".into(), dir.to_string()),
-                ("组件".into(), "onnxruntime.dll + PP-OCRv4_det + PP-OCRv4_rec + 6623 字词典".into()),
+                ("组件".into(), if cfg!(windows) { "onnxruntime.dll + PP-OCRv4_det + PP-OCRv4_rec + 6623 字词典" } else { "libonnxruntime.so + PP-OCRv4_det + PP-OCRv4_rec + 6623 字词典" }.into()),
             ],
         }),
     }

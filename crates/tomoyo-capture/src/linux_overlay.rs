@@ -41,13 +41,13 @@ unsafe extern "C" {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum CaptureMode { Region, QuickOcr, QuickTranslate, Record, ScrollLong }
 
 pub enum CaptureOutcome {
     Done,
     SaveAs { width: u32, height: u32, bgra: Vec<u8>, save_dir: String },
     Pin { width: u32, height: u32, bgra: Vec<u8>, screen_x: i32, screen_y: i32 },
+    ScrollLong(crate::linux_scroll::ScrollRequest),
     Record(RecordRequest),
 }
 
@@ -267,7 +267,15 @@ impl OverlayState {
             ToolbarCmd::OcrCopy => { if let Some((w, h, buf, _)) = self.export_sel() { let _ = handoff_ocr_copy_direct(w, h, &buf); } self.outcome = CaptureOutcome::Done; return true; }
             ToolbarCmd::Translate => { if let Some((w, h, buf, _)) = self.export_sel() { let _ = handoff_to_ocr_or_translate(w, h, &buf, true); } self.outcome = CaptureOutcome::Done; return true; }
             ToolbarCmd::ScrollLong => {
-                self.show_wheel_hud("Linux 长截图即将接入 PipeWire 拼接".into());
+                if let Some(r) = self.sel.filter(|s| s.is_valid()) {
+                    let cl = r.clamp_to(self.snap.width, self.snap.height);
+                    crate::region_prefs::save_last_region(self.snap.origin_x, self.snap.origin_y, cl);
+                    self.outcome = CaptureOutcome::ScrollLong(crate::linux_scroll::ScrollRequest {
+                        rect: cl, snap_w: self.snap.width, snap_h: self.snap.height,
+                        monitors: self.snap_ctx.monitors.clone(), save_dir: self.save_dir.clone(),
+                    });
+                    return true;
+                }
             }
         }
         unsafe { tomoyo_cap_win_redraw(); }

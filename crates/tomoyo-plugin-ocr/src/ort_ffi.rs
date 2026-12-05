@@ -1,17 +1,22 @@
-//! Zero-dependency dynamic Windows loader & C ABI wrapper for `onnxruntime.dll` (ORT API v17).
-//!
-//! Loads `%LOCALAPPDATA%\Tomoyo\models\ocr\onnxruntime.dll` strictly via full path and
-//! `LOAD_WITH_ALTERED_SEARCH_PATH` so the 2 KB `C:\Windows\System32\onnxruntime.dll` stub is never touched.
+//! Zero-dependency dynamic loader & C ABI wrapper for `onnxruntime.dll` / `libonnxruntime.so` (ORT API v17).
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
 use std::ptr::{null, null_mut};
 use std::sync::{Mutex, OnceLock};
+#[cfg(windows)]
 use windows::core::{PCSTR, PCWSTR};
+#[cfg(windows)]
 use windows::Win32::Foundation::FreeLibrary;
+#[cfg(windows)]
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LoadLibraryExW, LOAD_WITH_ALTERED_SEARCH_PATH,
 };
+
+#[cfg(windows)]
+type OrtChar = u16;
+#[cfg(not(windows))]
+type OrtChar = c_char;
 
 #[repr(C)]
 struct OrtApiBase {
@@ -24,7 +29,7 @@ type FnGetErrorMessage = unsafe extern "system" fn(*const c_void) -> *const c_ch
 type FnReleaseThing = unsafe extern "system" fn(*mut c_void);
 type FnCreateEnv = unsafe extern "system" fn(i32, *const c_char, *mut *mut c_void) -> *mut c_void;
 type FnCreateSession =
-    unsafe extern "system" fn(*const c_void, *const u16, *const c_void, *mut *mut c_void) -> *mut c_void;
+    unsafe extern "system" fn(*const c_void, *const OrtChar, *const c_void, *mut *mut c_void) -> *mut c_void;
 type FnRun = unsafe extern "system" fn(
     *mut c_void,
     *const c_void,
@@ -104,32 +109,62 @@ unsafe fn check_status(vt: *const *const c_void, status: *mut c_void) -> Result<
     Err(msg)
 }
 
+#[cfg(windows)]
 fn to_wide_null(p: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     p.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
 }
 
-fn init_ort_env(dll_path: &Path) -> Result<OrtEnvHolder, String> {
-    if !dll_path.is_file() {
-        return Err(format!("未找到 onnxruntime.dll: {}", dll_path.display()));
-    }
+#[cfg(windows)]
+fn load_ort_api_base(dll_path: &Path) -> Result<(usize, *const OrtApiBase), String> {
     let wide = to_wide_null(dll_path);
     let hmod = unsafe { LoadLibraryExW(PCWSTR(wide.as_ptr()), None, LOAD_WITH_ALTERED_SEARCH_PATH) }
         .map_err(|e| format!("加载 onnxruntime.dll 失败: {e}"))?;
-
     let sym = unsafe { GetProcAddress(hmod, PCSTR(c"OrtGetApiBase".as_ptr().cast())) };
     let Some(raw_fn) = sym else {
         unsafe { let _ = FreeLibrary(hmod); }
         return Err("onnxruntime.dll 缺少导出函数 OrtGetApiBase".into());
     };
     let get_base: FnGetApiBase = unsafe { std::mem::transmute(raw_fn) };
-    let base = unsafe { get_base() };
+    Ok((hmod.0 as usize, unsafe { get_base() }))
+}
+
+#[cfg(not(windows))]
+fn load_ort_api_base(lib_path: &Path) -> Result<(usize, *const OrtApiBase), String> {
+    unsafe extern "C" {
+        fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        fn dlclose(handle: *mut c_void) -> c_int;
+        fn dlerror() -> *const c_char;
+    }
+    let cpath = CString::new(lib_path.to_string_lossy().as_ref())
+        .map_err(|e| format!("libonnxruntime.so 路径无效: {e}"))?;
+    let handle = unsafe { dlopen(cpath.as_ptr(), 1 /* RTLD_LAZY */) };
+    if handle.is_null() {
+        let err = unsafe { dlerror() };
+        let msg = if err.is_null() { "dlopen failed".to_string() } else { unsafe { CStr::from_ptr(err) }.to_string_lossy().into_owned() };
+        return Err(format!("加载 libonnxruntime.so 失败: {msg}"));
+    }
+    let sym = unsafe { dlsym(handle, c"OrtGetApiBase".as_ptr()) };
+    if sym.is_null() {
+        unsafe { dlclose(handle); }
+        return Err("libonnxruntime.so 缺少导出函数 OrtGetApiBase".into());
+    }
+    let get_base: FnGetApiBase = unsafe { std::mem::transmute(sym) };
+    Ok((handle as usize, unsafe { get_base() }))
+}
+
+fn init_ort_env(dll_path: &Path) -> Result<OrtEnvHolder, String> {
+    if !dll_path.is_file() {
+        return Err(format!("未找到 ONNX Runtime 库: {}", dll_path.display()));
+    }
+    let (hmod, base) = load_ort_api_base(dll_path)?;
     if base.is_null() {
         return Err("OrtGetApiBase 返回空指针".into());
     }
     let vt = unsafe { ((*base).get_api)(17) };
     if vt.is_null() {
-        return Err("onnxruntime.dll 不支持 ORT API v17".into());
+        return Err("ONNX Runtime 不支持 ORT API v17".into());
     }
 
     let create_env: FnCreateEnv = unsafe { slot(vt, 3) };
@@ -144,7 +179,7 @@ fn init_ort_env(dll_path: &Path) -> Result<OrtEnvHolder, String> {
     let mut allocator = null_mut();
     unsafe { check_status(vt, get_alloc(&mut allocator)) }?;
 
-    Ok(OrtEnvHolder { _hmod: hmod.0 as usize, vtable: vt, env, mem_info, allocator })
+    Ok(OrtEnvHolder { _hmod: hmod, vtable: vt, env, mem_info, allocator })
 }
 
 fn env_holder(dll_path: &Path) -> Result<&'static OrtEnvHolder, String> {
@@ -184,9 +219,13 @@ impl OrtSessionHandle {
         }
 
         let create_sess: FnCreateSession = unsafe { slot(vt, 7) };
-        let mwide = to_wide_null(model_path);
+        #[cfg(windows)]
+        let mpath_buf = to_wide_null(model_path);
+        #[cfg(not(windows))]
+        let mpath_buf = CString::new(model_path.to_string_lossy().as_ref())
+            .map_err(|e| format!("模型路径无效: {e}"))?;
         let mut session = null_mut();
-        let sres = unsafe { check_status(vt, create_sess(h.env, mwide.as_ptr(), opts, &mut session)) };
+        let sres = unsafe { check_status(vt, create_sess(h.env, mpath_buf.as_ptr(), opts, &mut session)) };
         unsafe { rel_opts(opts) };
         sres?;
 

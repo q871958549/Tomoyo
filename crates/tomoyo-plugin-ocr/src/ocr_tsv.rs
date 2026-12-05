@@ -1,15 +1,6 @@
 //! Table-aware TSV generator for recognized OCR spans (ready for direct Excel / spreadsheet paste).
 
-#[cfg(windows)]
-pub use crate::ppocr_det::TextBox;
-#[cfg(not(windows))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TextBox {
-    pub x0: u32,
-    pub y0: u32,
-    pub x1: u32,
-    pub y1: u32,
-}
+use crate::ppocr_det::TextBox;
 
 #[derive(Debug, Clone)]
 pub struct DecodedSpan {

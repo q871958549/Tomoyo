@@ -1,13 +1,16 @@
-//! On-demand WinHTTP model/runtime downloader, SHA-256 verifier, and `.whl` ZIP DLL extractor
-//! for optional offline PP-OCRv4 ONNX inference (~15-18 MB stored outside the main Tomoyo bundle).
+//! On-demand model/runtime downloader, SHA-256 verifier, and `.whl` ZIP library extractor
+//! for optional offline PP-OCRv4 ONNX inference (~15-22 MB stored outside the main Tomoyo bundle).
 
 use crate::ocr_engine::tomoyo_data_dir;
 use flate2::read::DeflateDecoder;
 use sha2::{Digest, Sha256};
+#[cfg(windows)]
 use std::ffi::c_void;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use windows::core::PCWSTR;
+#[cfg(windows)]
 use windows::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
     WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
@@ -16,14 +19,34 @@ use windows::Win32::Networking::WinHttp::{
     WINHTTP_QUERY_STATUS_CODE,
 };
 
+#[cfg(windows)]
 const ORT_WHL_SHA: &str = "19c2d843eb074f385e8bbb753a40df780511061a63f9def1b216bf53860223fb";
+#[cfg(all(not(windows), target_arch = "x86_64"))]
+const ORT_WHL_SHA: &str = "bb71a814f66517a65628c9e4a2bb530a6edd2cd5d87ffa0af0f6f773a027d99e";
+#[cfg(all(not(windows), target_arch = "aarch64"))]
+const ORT_WHL_SHA: &str = "f1f56e898815963d6dc4ee1c35fc6c36506466eff6d16f3cb9848cea4e8c8172";
+
 const DET_MOBILE_SHA: &str = "d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9";
 const REC_MOBILE_SHA: &str = "48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b";
 
+#[cfg(windows)]
 const ORT_URLS: &[(&str, Option<&str>)] = &[
     ("https://pypi.tuna.tsinghua.edu.cn/packages/dd/80/76979e0b744307d488c79e41051117634b956612cc731f1028eb17ee7294/onnxruntime-1.20.1-cp312-cp312-win_amd64.whl", Some(ORT_WHL_SHA)),
     ("https://files.pythonhosted.org/packages/dd/80/76979e0b744307d488c79e41051117634b956612cc731f1028eb17ee7294/onnxruntime-1.20.1-cp312-cp312-win_amd64.whl", Some(ORT_WHL_SHA)),
 ];
+#[cfg(all(not(windows), target_arch = "x86_64"))]
+const ORT_URLS: &[(&str, Option<&str>)] = &[
+    ("https://pypi.tuna.tsinghua.edu.cn/packages/47/42/2f71f5680834688a9c81becbe5c5bb996fd33eaed5c66ae0606c3b1d6a02/onnxruntime-1.20.1-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", Some(ORT_WHL_SHA)),
+    ("https://files.pythonhosted.org/packages/47/42/2f71f5680834688a9c81becbe5c5bb996fd33eaed5c66ae0606c3b1d6a02/onnxruntime-1.20.1-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", Some(ORT_WHL_SHA)),
+];
+#[cfg(all(not(windows), target_arch = "aarch64"))]
+const ORT_URLS: &[(&str, Option<&str>)] = &[
+    ("https://pypi.tuna.tsinghua.edu.cn/packages/c5/9d/a42a84e10f1744dd27c6f2f9280cc3fb98f869dd19b7cd042e391ee2ab61/onnxruntime-1.20.1-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", Some(ORT_WHL_SHA)),
+    ("https://files.pythonhosted.org/packages/c5/9d/a42a84e10f1744dd27c6f2f9280cc3fb98f869dd19b7cd042e391ee2ab61/onnxruntime-1.20.1-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", Some(ORT_WHL_SHA)),
+];
+#[cfg(all(not(windows), not(any(target_arch = "x86_64", target_arch = "aarch64"))))]
+const ORT_URLS: &[(&str, Option<&str>)] = &[];
+
 const DET_URLS: &[(&str, Option<&str>)] = &[
     ("https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/det/ch_PP-OCRv4_det_mobile.onnx", Some(DET_MOBILE_SHA)),
     ("https://hf-mirror.com/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_det_infer.onnx", None),
@@ -57,8 +80,23 @@ pub struct PpocrStatus {
 
 pub fn model_paths() -> ModelPaths {
     let dir = tomoyo_data_dir().join("models").join("ocr");
+    #[cfg(windows)]
+    let ort_dll = dir.join("onnxruntime.dll");
+    #[cfg(not(windows))]
+    let ort_dll = [
+        "/usr/lib/libonnxruntime.so",
+        "/usr/lib64/libonnxruntime.so",
+        "/usr/lib/x86_64-linux-gnu/libonnxruntime.so",
+        "/usr/lib/aarch64-linux-gnu/libonnxruntime.so",
+        "/usr/local/lib/libonnxruntime.so",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .find(|p| p.is_file())
+    .unwrap_or_else(|| dir.join("libonnxruntime.so"));
+
     ModelPaths {
-        ort_dll: dir.join("onnxruntime.dll"),
+        ort_dll,
         det_onnx: dir.join("ch_PP-OCRv4_det_mobile.onnx"),
         rec_onnx: dir.join("ch_PP-OCRv4_rec_mobile.onnx"),
         dict_txt: dir.join("ppocr_keys_v1.txt"),
@@ -68,8 +106,9 @@ pub fn model_paths() -> ModelPaths {
 
 pub fn ppocr_status() -> PpocrStatus {
     let p = model_paths();
+    let rt_name = if cfg!(windows) { "onnxruntime.dll" } else { "libonnxruntime.so" };
     let checks = [
-        ("onnxruntime.dll", &p.ort_dll, 500_000u64),
+        (rt_name, &p.ort_dll, 500_000u64),
         ("ch_PP-OCRv4_det_mobile.onnx", &p.det_onnx, 1_000_000),
         ("ch_PP-OCRv4_rec_mobile.onnx", &p.rec_onnx, 2_000_000),
         ("ppocr_keys_v1.txt", &p.dict_txt, 10_000),
@@ -77,14 +116,8 @@ pub fn ppocr_status() -> PpocrStatus {
     let mut missing = Vec::new();
     let mut total_bytes = 0u64;
     for (name, path, min_sz) in checks {
-        if let Ok(meta) = std::fs::metadata(path)
-            && meta.is_file()
-            && meta.len() >= min_sz
-        {
-            total_bytes += meta.len();
-        } else {
-            missing.push(name);
-        }
+        if let Ok(m) = std::fs::metadata(path) && m.is_file() && m.len() >= min_sz { total_bytes += m.len(); }
+        else { missing.push(name); }
     }
     PpocrStatus { installed: missing.is_empty(), dir: p.dir, total_bytes, missing }
 }
@@ -94,6 +127,9 @@ pub fn install_ppocr_models() -> Result<PpocrStatus, String> {
     std::fs::create_dir_all(&p.dir).map_err(|e| format!("创建模型目录失败: {e}"))?;
 
     if !p.ort_dll.is_file() || p.ort_dll.metadata().map(|m| m.len()).unwrap_or(0) < 500_000 {
+        if ORT_URLS.is_empty() {
+            return Err("当前架构暂未提供内置 ONNX Runtime 下载源，请通过系统包管理器安装 onnxruntime".into());
+        }
         let whl = fetch_mirrors(ORT_URLS, 1_000_000)?;
         extract_ort_dlls_from_whl(&whl, &p.dir)?;
     }
@@ -124,12 +160,9 @@ fn fetch_mirrors(mirrors: &[(&str, Option<&str>)], min_bytes: usize) -> Result<V
                     errs.push(format!("{url}: 体积异常 {} B", bytes.len()));
                     continue;
                 }
-                if let Some(exp) = expected_sha {
-                    let got = sha256_hex(&bytes);
-                    if !got.eq_ignore_ascii_case(exp) {
-                        errs.push(format!("{url}: SHA-256 不匹配"));
-                        continue;
-                    }
+                if let Some(exp) = expected_sha && !sha256_hex(&bytes).eq_ignore_ascii_case(exp) {
+                    errs.push(format!("{url}: SHA-256 不匹配"));
+                    continue;
                 }
                 return Ok(bytes);
             }
@@ -145,10 +178,24 @@ pub fn sha256_hex(data: &[u8]) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+#[cfg(not(windows))]
+fn http_get_bytes(url: &str) -> Result<Vec<u8>, String> {
+    if !url.starts_with("https://") { return Err("仅支持 HTTPS 下载".into()); }
+    let out = std::process::Command::new("curl")
+        .args(["-fsSL", "--connect-timeout", "15", "--max-time", "60", "--max-filesize", "67108864", "-A", "Tomoyo-OCR/2.0", url])
+        .output()
+        .map_err(|e| format!("调用 curl 失败: {e}"))?;
+    if !out.status.success() { return Err(format!("curl 下载失败: {}", String::from_utf8_lossy(&out.stderr).trim())); }
+    if out.stdout.len() > 64 * 1024 * 1024 { return Err("响应超过 64 MB 安全上限".into()); }
+    Ok(out.stdout)
+}
+
+#[cfg(windows)]
 fn to_w(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+#[cfg(windows)]
 fn http_get_bytes(url: &str) -> Result<Vec<u8>, String> {
     let rest = url.strip_prefix("https://").ok_or("仅支持 HTTPS 下载")?;
     let (host_port, path) = rest.split_once('/').unwrap_or((rest, ""));
@@ -210,7 +257,16 @@ fn http_get_bytes(url: &str) -> Result<Vec<u8>, String> {
 fn le16(b: &[u8]) -> u16 { u16::from_le_bytes([b[0], b[1]]) }
 fn le32(b: &[u8]) -> u32 { u32::from_le_bytes([b[0], b[1], b[2], b[3]]) }
 
-/// Extracts `onnxruntime.dll` (and `onnxruntime_providers_shared.dll` if present) using Central Directory.
+fn ort_lib_dest(base: &str) -> Option<&str> {
+    #[cfg(windows)]
+    { matches!(base, "onnxruntime.dll" | "onnxruntime_providers_shared.dll").then_some(base) }
+    #[cfg(not(windows))]
+    if base == "libonnxruntime.so" || base.starts_with("libonnxruntime.so.") { Some("libonnxruntime.so") }
+    else if base == "libonnxruntime_providers_shared.so" { Some("libonnxruntime_providers_shared.so") }
+    else { None }
+}
+
+/// Extracts ONNX Runtime shared libraries from an official `.whl` archive via ZIP Central Directory.
 pub fn extract_ort_dlls_from_whl(zip: &[u8], out_dir: &Path) -> Result<(), String> {
     if zip.len() < 22 { return Err("无效的 whl ZIP 文件".into()); }
     let min_off = zip.len().saturating_sub(65_557);
@@ -235,9 +291,7 @@ pub fn extract_ort_dlls_from_whl(zip: &[u8], out_dir: &Path) -> Result<(), Strin
         pos += 46 + name_len + extra_len + cmt_len;
 
         let base = name.rsplit('/').next().unwrap_or("");
-        if !matches!(base, "onnxruntime.dll" | "onnxruntime_providers_shared.dll") {
-            continue;
-        }
+        let Some(dest_name) = ort_lib_dest(base) else { continue; };
         if lfh_off + 30 > zip.len() || &zip[lfh_off..lfh_off + 4] != b"PK\x03\x04" {
             return Err("无效的 ZIP 本地头".into());
         }
@@ -254,12 +308,58 @@ pub fn extract_ort_dlls_from_whl(zip: &[u8], out_dir: &Path) -> Result<(), Strin
             }
             m => return Err(format!("不支持的 ZIP 压缩方式 {m}")),
         };
-        let target = out_dir.join(base);
+        let target = out_dir.join(dest_name);
         let tmp = target.with_extension("tmp");
-        std::fs::write(&tmp, decoded).map_err(|e| format!("写出 DLL 失败: {e}"))?;
+        std::fs::write(&tmp, decoded).map_err(|e| format!("写出运行库失败: {e}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+        }
         let _ = std::fs::remove_file(&target);
-        std::fs::rename(&tmp, target).map_err(|e| format!("替换 DLL 失败: {e}"))?;
-        if base == "onnxruntime.dll" { found_main = true; }
+        std::fs::rename(&tmp, target).map_err(|e| format!("替换运行库失败: {e}"))?;
+        if matches!(dest_name, "onnxruntime.dll" | "libonnxruntime.so") { found_main = true; }
     }
-    if found_main { Ok(()) } else { Err("whl 包内未找到 onnxruntime.dll".into()) }
+    if found_main { Ok(()) } else { Err("whl 包内未找到 ONNX Runtime 主库".into()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_main_ort_library_from_stored_wheel_zip() {
+        let entry = if cfg!(windows) { b"onnxruntime/capi/onnxruntime.dll".as_slice() } else { b"onnxruntime/capi/libonnxruntime.so.1.20.1".as_slice() };
+        let pay = b"ELF-TEST-ORT";
+        let (nl, pl) = (entry.len() as u16, pay.len() as u32);
+        let mut zip = Vec::new();
+        zip.extend_from_slice(b"PK\x03\x04");
+        for v in [20u16, 0, 0, 0, 0, 0, 0] { zip.extend_from_slice(&v.to_le_bytes()); }
+        for v in [pl, pl] { zip.extend_from_slice(&v.to_le_bytes()); }
+        for v in [nl, 0u16] { zip.extend_from_slice(&v.to_le_bytes()); }
+        zip.extend_from_slice(entry);
+        zip.extend_from_slice(pay);
+        let cd_off = zip.len() as u32;
+        zip.extend_from_slice(b"PK\x01\x02");
+        zip.extend_from_slice(&[0u8; 16]);
+        for v in [pl, pl] { zip.extend_from_slice(&v.to_le_bytes()); }
+        zip.extend_from_slice(&nl.to_le_bytes());
+        zip.extend_from_slice(&[0u8; 16]);
+        zip.extend_from_slice(entry);
+        let cd_len = (zip.len() as u32) - cd_off;
+        zip.extend_from_slice(b"PK\x05\x06");
+        zip.extend_from_slice(&[0u8; 4]);
+        for v in [1u16, 1u16] { zip.extend_from_slice(&v.to_le_bytes()); }
+        zip.extend_from_slice(&cd_len.to_le_bytes());
+        zip.extend_from_slice(&cd_off.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+
+        let out = std::env::temp_dir().join(format!("tomoyo_ort_whl_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::create_dir_all(&out).unwrap();
+        extract_ort_dlls_from_whl(&zip, &out).unwrap();
+        let expected = out.join(if cfg!(windows) { "onnxruntime.dll" } else { "libonnxruntime.so" });
+        assert_eq!(std::fs::read(expected).unwrap(), pay);
+        let _ = std::fs::remove_dir_all(&out);
+    }
 }

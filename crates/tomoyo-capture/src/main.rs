@@ -29,6 +29,10 @@ mod linux_rec_hud;
 mod linux_record;
 #[cfg(target_os = "linux")]
 mod linux_record_export;
+#[cfg(target_os = "linux")]
+mod linux_scroll;
+#[cfg(target_os = "linux")]
+mod linux_scroll_session;
 #[cfg(windows)]
 mod overlay;
 #[cfg(windows)]
@@ -323,13 +327,7 @@ fn run_windows_main() {
         if linux_record::try_stop_active_recording() { return; }
         CaptureMode::Record
     } else if args.iter().any(|a| a == "--scroll") {
-        let _ = std::process::Command::new("notify-send")
-            .args([
-                "Tomoyo 滚动长截图",
-                "Linux Wayland 滚动长截图正在接入 PipeWire 实时拼接，当前请使用区域截图或桌面贴图",
-            ])
-            .spawn();
-        return;
+        CaptureMode::ScrollLong
     } else {
         CaptureMode::Region
     };
@@ -344,6 +342,17 @@ fn run_windows_main() {
         Ok(CaptureOutcome::Pin { width, height, bgra, screen_x, screen_y }) => {
             run_pin_window(width, height, bgra, screen_x, screen_y);
         }
+        Ok(CaptureOutcome::ScrollLong(req)) => match linux_scroll::run_scroll_capture(req) {
+            Ok(linux_scroll::ScrollOutcome::Pin { width, height, bgra, screen_x, screen_y }) => run_pin_window(width, height, bgra, screen_x, screen_y),
+            Ok(linux_scroll::ScrollOutcome::SaveAs { width, height, bgra, save_dir }) => {
+                if let Some(dest) = save_dialog::prompt_save_image_path(&save_dir) {
+                    let _ = export::save_bgra_by_path(&dest, width, height, &bgra);
+                    let _ = export::copy_bgra_to_clipboard(width, height, &bgra);
+                }
+            }
+            Ok(linux_scroll::ScrollOutcome::Done) => {}
+            Err(e) => { let _ = std::process::Command::new("notify-send").args(["Tomoyo 长截图提示", &e]).spawn(); }
+        },
         Ok(CaptureOutcome::Record(req)) => {
             if let Err(e) = linux_record::run_screen_recording(req) {
                 let _ = std::process::Command::new("notify-send").args(["Tomoyo 录屏提示", &e]).spawn();

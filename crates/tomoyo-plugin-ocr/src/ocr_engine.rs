@@ -33,7 +33,7 @@ impl EnginePref {
     pub fn from_setting(s: Option<&str>) -> Self {
         match s.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
             Some("ppocr" | "v4" | "onnx") => Self::Ppocr,
-            Some("winrt") => Self::Winrt,
+            Some("winrt" | "tesseract" | "tess") => Self::Winrt,
             _ => Self::Auto,
         }
     }
@@ -342,9 +342,9 @@ pub fn recognize_image_with_engine(
     path: &Path,
     pref: LangPref,
     raw_mode: bool,
-    _engine_pref: EnginePref,
+    engine_pref: EnginePref,
 ) -> Result<OcrOutput, String> {
-    crate::ocr_linux::recognize_image_linux(path, pref, raw_mode)
+    crate::ocr_linux::recognize_image_linux(path, pref, raw_mode, engine_pref)
 }
 
 #[cfg(test)]

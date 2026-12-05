@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 use std::path::Path;
 use tomoyo_sdk::{ExecuteRequest, ExecuteResponse, OpenWebViewRequest, PluginCallRequest};
 
-#[cfg(windows)]
 pub fn engine_status_json() -> Value {
     let st = crate::ppocr_models::ppocr_status();
     json!({
@@ -18,28 +17,19 @@ pub fn engine_status_json() -> Value {
     })
 }
 
-#[cfg(not(windows))]
-pub fn engine_status_json() -> Value {
-    json!({ "installed": false, "dir": "", "total_bytes": 0, "total_mb": 0.0, "missing": ["windows-only"] })
-}
-
 pub fn engine_summary_label() -> String {
-    #[cfg(not(windows))]
-    {
-        "Tesseract 离线引擎（支持原位框选与表格 TSV）".into()
-    }
-    #[cfg(windows)]
-    {
-        let st = engine_status_json();
-        if st.get("installed").and_then(Value::as_bool).unwrap_or(false) {
-            format!("PP-OCRv4 ONNX（主引擎 · {:.1} MB）+ WinRT（兜底）", st.get("total_mb").and_then(Value::as_f64).unwrap_or(0.0))
-        } else {
-            "Windows.Media.Ocr（当前）· 输入 `ocr setup` 可加装 PP-OCRv4".into()
-        }
+    let st = engine_status_json();
+    let fallback = if cfg!(windows) { "WinRT" } else { "Tesseract" };
+    if st.get("installed").and_then(Value::as_bool).unwrap_or(false) {
+        let mb = st.get("total_mb").and_then(Value::as_f64).unwrap_or(0.0);
+        format!("PP-OCRv4 ONNX（主引擎 · {mb:.1} MB）+ {fallback}（兜底）")
+    } else if cfg!(windows) {
+        "Windows.Media.Ocr（当前）· 输入 `ocr setup` 可加装 PP-OCRv4".into()
+    } else {
+        "Tesseract（当前 · 支持框选与 TSV）· 输入 `ocr setup` 可加装 PP-OCRv4".into()
     }
 }
 
-#[cfg(windows)]
 pub fn run_install_models_json() -> Result<Value, String> {
     let st = crate::ppocr_models::install_ppocr_models()?;
     Ok(json!({
@@ -49,11 +39,6 @@ pub fn run_install_models_json() -> Result<Value, String> {
         "total_mb": (st.total_bytes as f64 / (1024.0 * 1024.0) * 10.0).round() / 10.0,
         "missing": st.missing,
     }))
-}
-
-#[cfg(not(windows))]
-pub fn run_install_models_json() -> Result<Value, String> {
-    Err("Linux 端使用系统 Tesseract，无需下载 PP-OCRv4 Windows 模型包".into())
 }
 
 pub fn execute_re_recognize(req: &PluginCallRequest) -> Result<Value, String> {

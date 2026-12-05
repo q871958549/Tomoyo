@@ -5,7 +5,6 @@
 //! Symmetrical full-overlap row/column signature search, frozen chrome locking,
 //! light/dark luminance sensing, and 5-step frame undo (`Ctrl+Z`).
 
-#[cfg(windows)]
 pub use crate::stitch_match::frame_changed_ratio;
 use crate::stitch_match::{
     avg_luma_bgra, band_has_chrome, build_clean_sidebar_row, detect_active_rect,

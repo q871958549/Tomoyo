@@ -60,7 +60,7 @@ pub(crate) struct SharedRecState {
     pub copied_flash: AtomicBool,
 }
 
-fn take_cstr(p: *mut c_char) -> Option<String> {
+pub(crate) fn take_cstr(p: *mut c_char) -> Option<String> {
     if p.is_null() { return None; }
     let s = unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
     unsafe { tomoyo_cap_free(p.cast()); }
@@ -91,7 +91,7 @@ pub fn has_valid_monitor_token() -> bool {
         .unwrap_or(false)
 }
 
-fn load_matching_token(snap_w: i32, snap_h: i32, monitors: &[ScreenRect]) -> String {
+pub(crate) fn load_matching_token(snap_w: i32, snap_h: i32, monitors: &[ScreenRect]) -> String {
     let tok_path = logs_dir().join("screencast_token");
     let raw = std::fs::read_to_string(&tok_path).unwrap_or_default();
     let trimmed = raw.trim();

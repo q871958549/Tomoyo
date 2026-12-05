@@ -10,15 +10,10 @@ mod ocr_postprocess;
 mod ocr_preprocess;
 mod ocr_rpc;
 mod ocr_tsv;
-#[cfg(windows)]
 mod ort_ffi;
-#[cfg(windows)]
 mod ppocr_det;
-#[cfg(windows)]
 mod ppocr_layout;
-#[cfg(windows)]
 mod ppocr_models;
-#[cfg(windows)]
 mod ppocr_rec;
 
 use ocr_cli::{error_item, hint_item, run_cli_action, run_recognize_cli, setup_item};

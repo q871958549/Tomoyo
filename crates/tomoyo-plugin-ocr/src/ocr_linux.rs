@@ -1,7 +1,8 @@
-//! Native Linux offline OCR adapter powered by system `tesseract` CLI (TSV word boxes + table TSV).
+//! Native Linux dual-engine offline OCR: PP-OCRv4 Mobile (via dynamic `libonnxruntime.so`) + `tesseract` TSV fallback.
 
-use crate::ocr_engine::{clean_cjk_spaces, LangPref, OcrBox, OcrOutput};
-use crate::ocr_tsv::{build_tsv_text, DecodedSpan, TextBox};
+use crate::ocr_engine::{clean_cjk_spaces, EnginePref, LangPref, OcrBox, OcrOutput};
+use crate::ocr_tsv::{build_tsv_text, DecodedSpan};
+use crate::ppocr_det::TextBox;
 use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
@@ -22,6 +23,62 @@ pub fn available_ocr_languages_linux() -> Vec<String> {
         .collect()
 }
 
+fn decode_png_bgra(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
+    let file = std::fs::File::open(path).map_err(|e| format!("open png: {e}"))?;
+    let mut dec = png::Decoder::new(std::io::BufReader::new(file));
+    dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = dec.read_info().map_err(|e| format!("decode png info: {e}"))?;
+    let mut buf = vec![0u8; reader.output_buffer_size().unwrap_or(0)];
+    let info = reader.next_frame(&mut buf).map_err(|e| format!("decode png frame: {e}"))?;
+    let (w, h) = (info.width, info.height);
+    let mut bgra = Vec::with_capacity((w as usize) * (h as usize) * 4);
+    match info.color_type {
+        png::ColorType::Rgba => {
+            for px in buf[..info.buffer_size()].as_chunks::<4>().0 {
+                bgra.extend_from_slice(&[px[2], px[1], px[0], 255]);
+            }
+        }
+        png::ColorType::Rgb => {
+            for px in buf[..info.buffer_size()].as_chunks::<3>().0 {
+                bgra.extend_from_slice(&[px[2], px[1], px[0], 255]);
+            }
+        }
+        png::ColorType::GrayscaleAlpha => {
+            for px in buf[..info.buffer_size()].as_chunks::<2>().0 {
+                bgra.extend_from_slice(&[px[0], px[0], px[0], 255]);
+            }
+        }
+        png::ColorType::Grayscale => {
+            for &g in &buf[..info.buffer_size()] {
+                bgra.extend_from_slice(&[g, g, g, 255]);
+            }
+        }
+        _ => return Err("不支持的 PNG 像素格式".into()),
+    }
+    Ok((w, h, bgra))
+}
+
+fn decode_image_bgra_linux(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
+    let is_png = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+    if is_png && let Ok(res) = decode_png_bgra(path) {
+        return Ok(res);
+    }
+    let tmp = std::env::temp_dir().join(format!("tomoyo_ocr_dec_{}.png", std::process::id()));
+    let st = Command::new("ffmpeg")
+        .args(["-y", "-loglevel", "error", "-i"])
+        .arg(path)
+        .args(["-frames:v", "1"])
+        .arg(&tmp)
+        .status()
+        .map_err(|e| format!("调用 ffmpeg 转码失败: {e}"))?;
+    let res = if st.success() { decode_png_bgra(&tmp) } else { Err("ffmpeg 转码失败".into()) };
+    let _ = std::fs::remove_file(&tmp);
+    res
+}
+
 /// Parses `tesseract <img > stdout tsv` output into `(raw_lines, cleaned_lines, boxes, tsv_text)`.
 pub(crate) fn parse_tesseract_tsv(
     tsv: &str,
@@ -32,41 +89,24 @@ pub(crate) fn parse_tesseract_tsv(
     let mut heights: Vec<u32> = Vec::new();
 
     for (idx, row) in tsv.lines().enumerate() {
-        if idx == 0 && row.starts_with("level\t") {
-            continue;
-        }
+        if idx == 0 && row.starts_with("level\t") { continue; }
         let cols: Vec<&str> = row.split('\t').collect();
-        if cols.len() < 12 {
-            continue;
-        }
-        let level: u32 = cols[0].trim().parse().unwrap_or(0);
-        if level != 5 {
-            continue;
-        }
+        if cols.len() < 12 || cols[0].trim().parse::<u32>().unwrap_or(0) != 5 { continue; }
         let text = cols[11..].join("\t");
         let trimmed = text.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let page: u32 = cols[1].trim().parse().unwrap_or(0);
-        let block: u32 = cols[2].trim().parse().unwrap_or(0);
-        let par: u32 = cols[3].trim().parse().unwrap_or(0);
-        let line: u32 = cols[4].trim().parse().unwrap_or(0);
-        let left: u32 = cols[6].trim().parse().unwrap_or(0);
-        let top: u32 = cols[7].trim().parse().unwrap_or(0);
-        let width: u32 = cols[8].trim().parse().unwrap_or(0);
-        let height: u32 = cols[9].trim().parse().unwrap_or(0);
-        if width == 0 || height == 0 {
-            continue;
-        }
+        if trimmed.is_empty() { continue; }
+        let (page, block, par, line) = (
+            cols[1].trim().parse().unwrap_or(0), cols[2].trim().parse().unwrap_or(0),
+            cols[3].trim().parse().unwrap_or(0), cols[4].trim().parse().unwrap_or(0),
+        );
+        let (left, top, width, height): (u32, u32, u32, u32) = (
+            cols[6].trim().parse().unwrap_or(0), cols[7].trim().parse().unwrap_or(0),
+            cols[8].trim().parse().unwrap_or(0), cols[9].trim().parse().unwrap_or(0),
+        );
+        if width == 0 || height == 0 { continue; }
         let conf_pct: f32 = cols[10].trim().parse().unwrap_or(0.0);
         let conf = if conf_pct < 0.0 { 0.0 } else { (conf_pct / 100.0).clamp(0.0, 1.0) };
-        let bx = TextBox {
-            x0: left,
-            y0: top,
-            x1: left.saturating_add(width),
-            y1: top.saturating_add(height),
-        };
+        let bx = TextBox { x0: left, y0: top, x1: left.saturating_add(width), y1: top.saturating_add(height) };
         heights.push(height);
         let span = DecodedSpan { bx, text: trimmed.to_string(), conf };
         let key: LineKey = (page, block, par, line);
@@ -77,32 +117,22 @@ pub(crate) fn parse_tesseract_tsv(
         }
     }
 
-    if grouped.is_empty() {
-        return (Vec::new(), Vec::new(), Vec::new(), String::new());
-    }
-
+    if grouped.is_empty() { return (Vec::new(), Vec::new(), Vec::new(), String::new()); }
     heights.sort_unstable();
     let median_h = heights.get(heights.len() / 2).copied().unwrap_or(20).max(8);
 
-    let mut raw_lines = Vec::with_capacity(grouped.len());
-    let mut lines = Vec::with_capacity(grouped.len());
-    let mut boxes = Vec::new();
+    let (mut raw_lines, mut lines, mut boxes) = (Vec::with_capacity(grouped.len()), Vec::with_capacity(grouped.len()), Vec::new());
     let mut tsv_input: Vec<(bool, Vec<DecodedSpan>)> = Vec::with_capacity(grouped.len());
     let mut prev_block: Option<(u32, u32)> = None;
 
-    for (line_idx, ((page, block, _par, _line), mut spans)) in grouped.into_iter().enumerate() {
+    for (line_idx, ((page, block, _, _), mut spans)) in grouped.into_iter().enumerate() {
         spans.sort_by_key(|s| s.bx.x0);
         let raw_line = spans.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
         let clean_line = if raw_mode { raw_line.clone() } else { clean_cjk_spaces(&raw_line) };
         for sp in &spans {
             boxes.push(OcrBox {
-                x0: sp.bx.x0,
-                y0: sp.bx.y0,
-                x1: sp.bx.x1,
-                y1: sp.bx.y1,
-                text: sp.text.clone(),
-                line_idx,
-                conf: sp.conf,
+                x0: sp.bx.x0, y0: sp.bx.y0, x1: sp.bx.x1, y1: sp.bx.y1,
+                text: sp.text.clone(), line_idx, conf: sp.conf,
             });
         }
         let col_break = prev_block.is_some_and(|pb| pb != (page, block));
@@ -111,20 +141,45 @@ pub(crate) fn parse_tesseract_tsv(
         lines.push(clean_line);
         tsv_input.push((col_break, spans));
     }
-
-    let tsv_text = build_tsv_text(&tsv_input, median_h);
-    (raw_lines, lines, boxes, tsv_text)
+    (raw_lines, lines, boxes, build_tsv_text(&tsv_input, median_h))
 }
 
 pub fn recognize_image_linux(
     path: &Path,
     pref: LangPref,
     raw_mode: bool,
+    engine_pref: EnginePref,
 ) -> Result<OcrOutput, String> {
     let started = Instant::now();
     if !path.is_file() {
         return Err(format!("图片文件不存在: {}", path.display()));
     }
+
+    let mut ppocr_note: Option<String> = None;
+    let ppocr_ok = crate::ppocr_models::ppocr_status().installed;
+    if !raw_mode && engine_pref != EnginePref::Winrt {
+        if ppocr_ok {
+            if let Ok((src_w, src_h, bgra)) = decode_image_bgra_linux(path) {
+                match crate::ppocr_rec::recognize_bgra_with_ppocr(&bgra, src_w, src_h) {
+                    Ok(res) if !res.lines.is_empty() => {
+                        let text = res.lines.join("\n");
+                        return Ok(OcrOutput {
+                            raw_text: text.clone(), text, tsv_text: res.tsv_text, lines: res.lines, boxes: res.boxes,
+                            lang_tag: "PP-OCRv4".into(), src_dims: (src_w, src_h), proc_dims: (src_w, src_h),
+                            elapsed_ms: started.elapsed().as_millis() as u64, lang_note: None,
+                        });
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        ppocr_note = Some(format!("PP-OCRv4 推理异常，已自动回退 Tesseract：{e}"));
+                    }
+                }
+            }
+        } else if engine_pref == EnginePref::Ppocr {
+            ppocr_note = Some("尚未安装离线 PP-OCRv4 模型包，已回退 Tesseract（可输入 `ocr setup` 一键安装）。".into());
+        }
+    }
+
     let installed = available_ocr_languages_linux();
     if installed.is_empty() {
         return Err(
@@ -132,53 +187,29 @@ pub fn recognize_image_linux(
                 .into(),
         );
     }
-
     let has = |name: &str| installed.iter().any(|l| l.eq_ignore_ascii_case(name));
-    let has_zh = has("chi_sim");
-    let has_en = has("eng");
-    let (tess_lang, lang_note) = match pref {
-        LangPref::En => {
-            if has_en {
-                ("eng".to_string(), None)
-            } else {
-                (installed[0].clone(), Some(format!("未安装英文 eng 语言包（当前仅 {:?}），已回退使用默认语言。", installed)))
-            }
-        }
-        LangPref::Zh => {
-            if has_zh && has_en {
-                ("chi_sim+eng".to_string(), None)
-            } else if has_zh {
-                ("chi_sim".to_string(), None)
-            } else {
-                let fb = if has_en { "eng".to_string() } else { installed[0].clone() };
-                (fb, Some("未检测到中文 tessdata (chi_sim)，已回退英文识别。Arch/CachyOS 可执行: sudo pacman -S tesseract-data-chi_sim".into()))
-            }
-        }
-        LangPref::Auto => {
-            if has_zh && has_en {
-                ("chi_sim+eng".to_string(), None)
-            } else if has_zh {
-                ("chi_sim".to_string(), None)
-            } else if has_en {
-                (
-                    "eng".to_string(),
-                    Some("当前仅检测到英文 Tesseract 语言包 (eng)；若需中英混排识字请安装 tesseract-data-chi_sim".into()),
-                )
-            } else {
-                (installed[0].clone(), None)
-            }
-        }
+    let (has_zh, has_en) = (has("chi_sim"), has("eng"));
+    let (tess_lang, mut lang_note) = match pref {
+        LangPref::En if has_en => ("eng".to_string(), None),
+        LangPref::En => (installed[0].clone(), Some(format!("未安装英文 eng 语言包（当前仅 {:?}），已回退默认语言。", installed))),
+        LangPref::Zh if has_zh && has_en => ("chi_sim+eng".to_string(), None),
+        LangPref::Zh if has_zh => ("chi_sim".to_string(), None),
+        LangPref::Zh => (
+            if has_en { "eng".into() } else { installed[0].clone() },
+            Some("未检测到中文 tessdata (chi_sim)，已回退英文识别。Arch/CachyOS 可执行: sudo pacman -S tesseract-data-chi_sim".into()),
+        ),
+        LangPref::Auto if has_zh && has_en => ("chi_sim+eng".to_string(), None),
+        LangPref::Auto if has_zh => ("chi_sim".to_string(), None),
+        LangPref::Auto if has_en => ("eng".into(), Some("当前仅检测到英文 Tesseract 语言包 (eng)；若需中英混排请安装 tesseract-data-chi_sim".into())),
+        LangPref::Auto => (installed[0].clone(), None),
     };
+    if lang_note.is_none() { lang_note = ppocr_note; }
 
     let run = |psm: Option<&str>, tsv_mode: bool| {
         let mut cmd = Command::new("tesseract");
         cmd.arg(path).arg("stdout").args(["-l", &tess_lang]);
-        if let Some(p) = psm {
-            cmd.args(["--psm", p]);
-        }
-        if tsv_mode {
-            cmd.arg("tsv");
-        }
+        if let Some(p) = psm { cmd.args(["--psm", p]); }
+        if tsv_mode { cmd.arg("tsv"); }
         cmd.output()
     };
 
@@ -186,7 +217,6 @@ pub fn recognize_image_linux(
         Ok(o) if o.status.success() => Some(o),
         _ => run(None, true).ok().filter(|o| o.status.success()),
     };
-
     let src_dims = read_png_dims(path).unwrap_or((0, 0));
 
     if let Some(out) = tsv_out {
@@ -197,13 +227,9 @@ pub fn recognize_image_linux(
             let text = lines.join("\n");
             return Ok(OcrOutput {
                 tsv_text: if tsv_text.is_empty() { text.clone() } else { tsv_text },
-                text,
-                raw_text,
-                lines,
-                boxes,
+                text, raw_text, lines, boxes,
                 lang_tag: format!("tesseract:{tess_lang}"),
-                src_dims,
-                proc_dims: src_dims,
+                src_dims, proc_dims: src_dims,
                 elapsed_ms: started.elapsed().as_millis() as u64,
                 lang_note,
             });
@@ -215,36 +241,18 @@ pub fn recognize_image_linux(
         _ => run(None, false).map_err(|e| format!("调用 tesseract 失败: {e}"))?,
     };
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("Tesseract 识别失败: {}", stderr.trim()));
+        return Err(format!("Tesseract 识别失败: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
-
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let raw_lines: Vec<String> = stdout
-        .lines()
-        .map(str::trim_end)
-        .filter(|l| !l.trim().is_empty())
-        .map(ToString::to_string)
-        .collect();
+    let raw_lines: Vec<String> = stdout.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).map(ToString::to_string).collect();
     let raw_text = raw_lines.join("\n");
-    let lines: Vec<String> = if raw_mode {
-        raw_lines
-    } else {
-        raw_lines.iter().map(|l| clean_cjk_spaces(l)).collect()
-    };
+    let lines: Vec<String> = if raw_mode { raw_lines } else { raw_lines.iter().map(|l| clean_cjk_spaces(l)).collect() };
     let text = lines.join("\n");
-
     Ok(OcrOutput {
-        tsv_text: text.clone(),
-        text,
-        raw_text,
-        lines,
-        boxes: Vec::new(),
+        tsv_text: text.clone(), text, raw_text, lines, boxes: Vec::new(),
         lang_tag: format!("tesseract:{tess_lang}"),
-        src_dims,
-        proc_dims: src_dims,
-        elapsed_ms: started.elapsed().as_millis() as u64,
-        lang_note,
+        src_dims, proc_dims: src_dims,
+        elapsed_ms: started.elapsed().as_millis() as u64, lang_note,
     })
 }
 
@@ -252,12 +260,11 @@ fn read_png_dims(path: &Path) -> Option<(u32, u32)> {
     use std::io::Read;
     let mut f = std::fs::File::open(path).ok()?;
     let mut hdr = [0u8; 24];
-    if f.read_exact(&mut hdr).is_err() || &hdr[0..8] != b"\x89PNG\r\n\x1a\n" {
-        return None;
-    }
-    let w = u32::from_be_bytes([hdr[16], hdr[17], hdr[18], hdr[19]]);
-    let h = u32::from_be_bytes([hdr[20], hdr[21], hdr[22], hdr[23]]);
-    Some((w, h))
+    if f.read_exact(&mut hdr).is_err() || &hdr[0..8] != b"\x89PNG\r\n\x1a\n" { return None; }
+    Some((
+        u32::from_be_bytes([hdr[16], hdr[17], hdr[18], hdr[19]]),
+        u32::from_be_bytes([hdr[20], hdr[21], hdr[22], hdr[23]]),
+    ))
 }
 
 #[cfg(test)]
