@@ -3,8 +3,7 @@
 use crate::annotate::{Annotation, AnnotationStack, ToolKind};
 use crate::annotate_render::render_annotations;
 use crate::export::{
-    copy_bgra_to_clipboard, default_save_path, handoff_ocr_copy_direct,
-    handoff_to_ocr_or_translate, save_bgra_as_png,
+    copy_bgra_to_clipboard, handoff_ocr_copy_direct, handoff_to_ocr_or_translate,
 };
 use crate::linux_overlay_input::{on_key_cb, on_mouse_cb};
 use crate::linux_record::{has_valid_monitor_token, RecAudio, RecFormat, RecordRequest};
@@ -42,10 +41,12 @@ unsafe extern "C" {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum CaptureMode { Region, QuickOcr, QuickTranslate, Record, ScrollLong }
 
 pub enum CaptureOutcome {
     Done,
+    SaveAs { width: u32, height: u32, bgra: Vec<u8>, save_dir: String },
     Pin { width: u32, height: u32, bgra: Vec<u8>, screen_x: i32, screen_y: i32 },
     Record(RecordRequest),
 }
@@ -181,6 +182,7 @@ impl OverlayState {
 
     fn export_sel(&self) -> Option<(u32, u32, Vec<u8>, ScreenRect)> {
         let r = self.sel?.clamp_to(self.snap.width, self.snap.height);
+        crate::region_prefs::save_last_region(self.snap.origin_x, self.snap.origin_y, r);
         let (w, h, mut buf) = self.snap.crop_bgra(r)?;
         if !self.ann_stack.items().is_empty() {
             render_annotations(&mut buf, w as i32, h as i32, r.x, r.y, self.ann_stack.items());
@@ -251,10 +253,9 @@ impl OverlayState {
             }
             ToolbarCmd::Save => {
                 if let Some((w, h, buf, _)) = self.export_sel() {
-                    let _ = save_bgra_as_png(&default_save_path(&self.save_dir), w, h, &buf);
-                    let _ = copy_bgra_to_clipboard(w, h, &buf);
+                    self.outcome = CaptureOutcome::SaveAs { width: w, height: h, bgra: buf, save_dir: self.save_dir.clone() };
+                    return true;
                 }
-                self.outcome = CaptureOutcome::Done; return true;
             }
             ToolbarCmd::Pin => {
                 if let Some((w, h, buf, r)) = self.export_sel() {
@@ -265,7 +266,9 @@ impl OverlayState {
             ToolbarCmd::Ocr => { if let Some((w, h, buf, _)) = self.export_sel() { let _ = handoff_to_ocr_or_translate(w, h, &buf, false); } self.outcome = CaptureOutcome::Done; return true; }
             ToolbarCmd::OcrCopy => { if let Some((w, h, buf, _)) = self.export_sel() { let _ = handoff_ocr_copy_direct(w, h, &buf); } self.outcome = CaptureOutcome::Done; return true; }
             ToolbarCmd::Translate => { if let Some((w, h, buf, _)) = self.export_sel() { let _ = handoff_to_ocr_or_translate(w, h, &buf, true); } self.outcome = CaptureOutcome::Done; return true; }
-            ToolbarCmd::ScrollLong => { if let Some((w, h, buf, _)) = self.export_sel() { let _ = save_bgra_as_png(&default_save_path(&self.save_dir), w, h, &buf); } self.outcome = CaptureOutcome::Done; return true; }
+            ToolbarCmd::ScrollLong => {
+                self.show_wheel_hud("Linux 长截图即将接入 PipeWire 拼接".into());
+            }
         }
         unsafe { tomoyo_cap_win_redraw(); }
         false

@@ -79,8 +79,20 @@ unsafe extern "C" {
         border_rgb: u32,
         accent_rgb: u32,
         font_css: *const c_char,
+        show_inline_trans: c_int,
+        seq: u64,
+        loading_label: *const c_char,
+        copy_label: *const c_char,
+        open_label: *const c_char,
         on_pick: unsafe extern "C" fn(*mut c_void, c_int),
         ctx: *mut c_void,
+    );
+    pub fn tomoyo_linux_super_panel_set_trans(
+        seq: u64,
+        ok: c_int,
+        translated: *const c_char,
+        meta: *const c_char,
+        dict: *const c_char,
     );
     pub fn tomoyo_linux_super_panel_close();
     pub fn tomoyo_linux_ui_set_entry_bounds(a: *mut c_void, x: c_int, y: c_int, w: c_int, h: c_int);

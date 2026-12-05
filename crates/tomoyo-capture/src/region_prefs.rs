@@ -69,6 +69,52 @@ pub fn broadcast_toggle_all_pins() {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub struct PinPidGuard(PathBuf);
+
+#[cfg(target_os = "linux")]
+impl Drop for PinPidGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn register_pin_pid_in(dir: &Path, pid: u32) -> PinPidGuard {
+    let _ = std::fs::create_dir_all(dir);
+    let file = dir.join(format!("{pid}.pid"));
+    let _ = std::fs::write(&file, pid.to_string());
+    PinPidGuard(file)
+}
+
+#[cfg(target_os = "linux")]
+pub fn register_pin_pid() -> PinPidGuard {
+    register_pin_pid_in(&tomoyo_core::data_dir().join("pins"), std::process::id())
+}
+
+#[cfg(target_os = "linux")]
+pub fn broadcast_toggle_all_pins() {
+    use std::ffi::c_int;
+    unsafe extern "C" {
+        fn tomoyo_cap_send_sigusr1(pid: c_int) -> c_int;
+    }
+    let dir = tomoyo_core::data_dir().join("pins");
+    let Ok(rd) = std::fs::read_dir(dir) else { return; };
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if p.extension().and_then(|e| e.to_str()) != Some("pid") {
+            continue;
+        }
+        let pid = std::fs::read_to_string(&p)
+            .ok()
+            .and_then(|s| s.trim().parse::<i32>().ok())
+            .unwrap_or(0);
+        if pid <= 0 || unsafe { tomoyo_cap_send_sigusr1(pid) } < 0 {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -83,5 +129,18 @@ mod tests {
         assert_eq!(load_last_region_from(&tmp), Some((-1920, 0, r)));
 
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pin_pid_guard_registers_and_cleans_up() {
+        let dir = std::env::temp_dir().join(format!("tomoyo_pin_pids_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        {
+            let guard = register_pin_pid_in(&dir, 424242);
+            assert!(guard.0.is_file());
+        }
+        assert!(!dir.join("424242.pid").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

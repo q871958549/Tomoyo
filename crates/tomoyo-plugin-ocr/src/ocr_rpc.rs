@@ -24,11 +24,18 @@ pub fn engine_status_json() -> Value {
 }
 
 pub fn engine_summary_label() -> String {
-    let st = engine_status_json();
-    if st.get("installed").and_then(Value::as_bool).unwrap_or(false) {
-        format!("PP-OCRv4 ONNX（主引擎 · {:.1} MB）+ WinRT（兜底）", st.get("total_mb").and_then(Value::as_f64).unwrap_or(0.0))
-    } else {
-        "Windows.Media.Ocr（当前）· 输入 `ocr setup` 可加装 PP-OCRv4".into()
+    #[cfg(not(windows))]
+    {
+        "Tesseract 离线引擎（支持原位框选与表格 TSV）".into()
+    }
+    #[cfg(windows)]
+    {
+        let st = engine_status_json();
+        if st.get("installed").and_then(Value::as_bool).unwrap_or(false) {
+            format!("PP-OCRv4 ONNX（主引擎 · {:.1} MB）+ WinRT（兜底）", st.get("total_mb").and_then(Value::as_f64).unwrap_or(0.0))
+        } else {
+            "Windows.Media.Ocr（当前）· 输入 `ocr setup` 可加装 PP-OCRv4".into()
+        }
     }
 }
 

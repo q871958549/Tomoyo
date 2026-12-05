@@ -289,7 +289,7 @@ static gboolean on_cap_mot(GtkWidget *w, GdkEventMotion *ev, gpointer ud) {
 static gboolean on_cap_scr(GtkWidget *w, GdkEventScroll *ev, gpointer ud) {
     (void)w; cap_win_t *c = (cap_win_t *)ud;
     int d = (ev->direction == GDK_SCROLL_UP || ev->delta_y < 0) ? 1 : -1;
-    if (c && c->on_mouse) c->on_mouse(c->ctx, 6, (int)ev->x, (int)ev->y, d, 0);
+    if (c && c->on_mouse) c->on_mouse(c->ctx, 6, (int)ev->x, (int)ev->y, d, (int)ev->state);
     return TRUE;
 }
 void *tomoyo_cap_win_run(

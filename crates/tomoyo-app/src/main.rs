@@ -19,6 +19,7 @@ mod icon_resample;
 mod icons;
 #[cfg(windows)]
 mod image_icons;
+mod inline_trans_shared;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(windows)]

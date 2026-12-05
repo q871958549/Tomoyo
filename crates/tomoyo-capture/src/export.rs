@@ -111,7 +111,11 @@ pub fn save_bgra_by_path(path: &Path, width: u32, height: u32, bgra: &[u8]) -> R
             {
                 tomoyo_core::wic_encode::save_bgra_as_jpeg(path, width, height, bgra)
             }
-            #[cfg(not(windows))]
+            #[cfg(target_os = "linux")]
+            {
+                save_bgra_as_jpeg_linux(path, width, height, bgra)
+            }
+            #[cfg(not(any(windows, target_os = "linux")))]
             {
                 save_bgra_as_png(path, width, height, bgra)
             }
@@ -121,6 +125,33 @@ pub fn save_bgra_by_path(path: &Path, width: u32, height: u32, bgra: &[u8]) -> R
     }
 }
 
+#[cfg(target_os = "linux")]
+fn save_bgra_as_jpeg_linux(path: &Path, width: u32, height: u32, bgra: &[u8]) -> Result<(), String> {
+    use std::ffi::{c_char, c_int, CString};
+    unsafe extern "C" {
+        fn tomoyo_cap_save_jpeg(
+            path: *const c_char,
+            bgra: *const u8,
+            w: c_int,
+            h: c_int,
+            quality: c_int,
+        ) -> c_int;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let cpath = CString::new(path.to_string_lossy().as_ref()).map_err(|e| format!("invalid path: {e}"))?;
+    let ok = unsafe {
+        tomoyo_cap_save_jpeg(cpath.as_ptr(), bgra.as_ptr(), width as c_int, height as c_int, 92)
+    };
+    if ok != 0 {
+        Ok(())
+    } else {
+        Err(format!("Failed to save JPEG via GdkPixbuf: {}", path.display()))
+    }
+}
+
+/// Decodes PNG bytes into BGRA pixels.
 pub fn load_png_as_bgra(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
     let file = std::fs::File::open(path).map_err(|e| format!("open png: {e}"))?;
     let mut dec = png::Decoder::new(std::io::BufReader::new(file));
@@ -368,7 +399,7 @@ mod tests {
         assert_eq!(&bmp_raw[..2], b"BM");
         assert_eq!(bmp_raw.len(), 54 + (((w as usize * 3 + 3) & !3) * h as usize));
 
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             let jpg_p = dir.join("out.jpg");
             save_bgra_by_path(&jpg_p, w, h, &bgra).unwrap();

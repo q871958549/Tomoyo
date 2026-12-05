@@ -44,18 +44,7 @@ pub struct SuperAction {
     pub kind: SuperActionKind,
 }
 
-#[derive(Debug, Clone)]
-pub enum InlineTransState {
-    Hidden,
-    Loading,
-    Ready {
-        translated: String,
-        engine_name: String,
-        phonetic: Option<String>,
-        dict: Option<String>,
-    },
-    Error { message: String },
-}
+pub use crate::inline_trans_shared::InlineTransState;
 
 /// Builds a concise, minimalist list of up to 6 contextual actions for the Super Panel.
 pub fn build_actions_for_context(

@@ -1,17 +1,21 @@
-//! Lightweight native zero-WebView Linux Super Panel (`Alt+Q` / tray / IPC) reusing `PRIMARY` selection & shared classifier.
+//! Lightweight native zero-WebView Linux Super Panel (`Alt+Q` / tray / IPC) with async inline translation.
 
 use crate::actions::{
     execute_action, read_clipboard_files, read_primary_selection_text, set_clipboard_text,
     shell_open,
 };
 use crate::context_card::{classify_text_kind, normalize_url, TextKind};
+use crate::inline_trans_shared::{
+    run_plugin_quick_translate, should_auto_inline_translate, InlineTransState,
+};
 use crate::linux::ipc::schedule_on_ui;
 use crate::linux::shell_state::{with_current_core, AppCore};
-use crate::linux::tomoyo_linux_super_panel_show;
+use crate::linux::{tomoyo_linux_super_panel_set_trans, tomoyo_linux_super_panel_show};
 use crate::renderer::Rgb;
 use std::cell::RefCell;
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tomoyo_core::{
     format_css_font_stack, Lang, TomoyoConfig, PLUGIN_CAPTURE, PLUGIN_CLIPBOARD, PLUGIN_NOTES,
@@ -37,15 +41,47 @@ pub(super) struct LinuxSuperAction {
     pub kind: LinuxSuperKind,
 }
 
+static SP_TRANS_SEQ: AtomicU64 = AtomicU64::new(1);
+
 thread_local! {
     static PENDING_ACTIONS: RefCell<Vec<LinuxSuperAction>> = const { RefCell::new(Vec::new()) };
+    static LAST_INLINE_STATE: RefCell<(u64, Option<String>, Option<String>)> = const { RefCell::new((0, None, None)) };
 }
 
 fn rgb_u32(c: Rgb) -> u32 {
     ((c.0 as u32) << 16) | ((c.1 as u32) << 8) | (c.2 as u32)
 }
 
+pub(super) fn format_inline_meta(engine_name: &str, phonetic: Option<&str>) -> String {
+    match phonetic.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(ph) => format!("/{ph}/ · {engine_name}"),
+        None => engine_name.to_string(),
+    }
+}
+
 unsafe extern "C" fn on_super_panel_pick(_ctx: *mut c_void, idx: c_int) {
+    if idx == -10 || idx == -11 {
+        let act = LAST_INLINE_STATE.with(|cell| {
+            let (_seq, src, tr) = &*cell.borrow();
+            if idx == -10 {
+                tr.clone().map(|text| LinuxSuperAction {
+                    label: String::new(),
+                    kind: LinuxSuperKind::CopyText { text, toast: "✓ 已复制译文".into() },
+                })
+            } else {
+                src.clone().map(|text| LinuxSuperAction {
+                    label: String::new(),
+                    kind: LinuxSuperKind::OpenTranslator(text),
+                })
+            }
+        });
+        PENDING_ACTIONS.with(|cell| cell.borrow_mut().clear());
+        if let Some(a) = act {
+            schedule_on_ui(move || with_current_core(|st| st.exec_linux_super_action(a)));
+        }
+        return;
+    }
+
     let picked = PENDING_ACTIONS.with(|cell| {
         let mut list = cell.borrow_mut();
         let out = (idx >= 0).then(|| list.get(idx as usize).cloned()).flatten();
@@ -54,6 +90,34 @@ unsafe extern "C" fn on_super_panel_pick(_ctx: *mut c_void, idx: c_int) {
     });
     if let Some(act) = picked {
         schedule_on_ui(move || with_current_core(|st| st.exec_linux_super_action(act)));
+    }
+}
+
+fn apply_inline_trans_ui(seq: u64, state: InlineTransState) {
+    match state {
+        InlineTransState::Ready { translated, engine_name, phonetic, dict } => {
+            LAST_INLINE_STATE.with(|cell| {
+                let mut g = cell.borrow_mut();
+                if g.0 == seq {
+                    g.2 = Some(translated.clone());
+                }
+            });
+            let meta = format_inline_meta(&engine_name, phonetic.as_deref());
+            let c_tr = CString::new(translated).unwrap_or_default();
+            let c_meta = CString::new(meta).unwrap_or_default();
+            let c_dict = CString::new(dict.unwrap_or_default()).unwrap_or_default();
+            unsafe {
+                tomoyo_linux_super_panel_set_trans(seq, 1, c_tr.as_ptr(), c_meta.as_ptr(), c_dict.as_ptr());
+            }
+        }
+        InlineTransState::Error { message } => {
+            let c_msg = CString::new(message).unwrap_or_default();
+            let empty = c"";
+            unsafe {
+                tomoyo_linux_super_panel_set_trans(seq, 0, c_msg.as_ptr(), empty.as_ptr(), empty.as_ptr());
+            }
+        }
+        InlineTransState::Hidden | InlineTransState::Loading => {}
     }
 }
 
@@ -182,18 +246,58 @@ impl AppCore {
         let Ok(cfg) = self.config.read().map(|c| c.clone()) else { return; };
         let (header, actions) = build_linux_super_actions(eff_sel, eff_files, &cfg, &self.plugin_host, self.lang);
         if actions.is_empty() { return; }
+
+        let inline_spec = eff_sel
+            .map(str::trim)
+            .filter(|raw| {
+                cfg.is_plugin_enabled(PLUGIN_TRANSLATE)
+                    && should_auto_inline_translate(
+                        raw,
+                        classify_text_kind(raw).as_str(),
+                        cfg.super_panel.auto_translate_selection,
+                    )
+            })
+            .and_then(|raw| {
+                self.plugin_host
+                    .resolve_stdio_oneshot(PLUGIN_TRANSLATE)
+                    .map(|spec| (raw.to_string(), spec))
+            });
+
+        let (show_inline, seq) = if let Some((ref src, _)) = inline_spec {
+            let s = SP_TRANS_SEQ.fetch_add(1, Ordering::Relaxed);
+            LAST_INLINE_STATE.with(|cell| *cell.borrow_mut() = (s, Some(src.clone()), None));
+            (1, s)
+        } else {
+            LAST_INLINE_STATE.with(|cell| *cell.borrow_mut() = (0, None, None));
+            (0, 0)
+        };
+
         let c_hdr = CString::new(header).unwrap_or_default();
         let c_labels: Vec<CString> = actions.iter().map(|a| CString::new(a.label.as_str()).unwrap_or_default()).collect();
         let ptrs: Vec<*const c_char> = c_labels.iter().map(|c| c.as_ptr()).collect();
         let font_css = CString::new(format_css_font_stack(&self.typography.font_family, "sans-serif")).unwrap_or_default();
+        let c_loading = CString::new(self.lang.pick("正在极速翻译…", "Translating…")).unwrap_or_default();
+        let c_copy = CString::new(self.lang.pick("复制译文", "Copy")).unwrap_or_default();
+        let c_open = CString::new(self.lang.pick("多源对照", "Compare")).unwrap_or_default();
         PENDING_ACTIONS.with(|cell| *cell.borrow_mut() = actions);
         unsafe {
             tomoyo_linux_super_panel_show(
                 c_hdr.as_ptr(), ptrs.as_ptr(), ptrs.len(),
                 rgb_u32(self.theme.pop_bg), rgb_u32(self.theme.text_primary), rgb_u32(self.theme.text_muted),
                 rgb_u32(self.theme.border), rgb_u32(self.theme.accent), font_css.as_ptr(),
+                show_inline, seq, c_loading.as_ptr(), c_copy.as_ptr(), c_open.as_ptr(),
                 on_super_panel_pick, std::ptr::null_mut(),
             );
+        }
+
+        if let Some((text, spec)) = inline_spec {
+            let lang = self.lang;
+            let _ = std::thread::Builder::new()
+                .name("tomoyo-sp-trans".into())
+                .spawn(move || {
+                    let outcome = run_plugin_quick_translate(&spec, &text, lang);
+                    schedule_on_ui(move || apply_inline_trans_ui(seq, outcome));
+                });
         }
     }
 
@@ -246,5 +350,13 @@ mod tests {
         assert_eq!(pick_super_panel_source(Some("stale terminal text"), Some(&files), true), (None, Some(files.as_slice())));
         assert_eq!(pick_super_panel_source(Some("fresh selection"), Some(&files), false), (Some("fresh selection"), None));
         assert_eq!(pick_super_panel_source(Some("   "), Some(&files), false), (None, Some(files.as_slice())));
+    }
+
+    #[test]
+    fn formats_inline_meta_and_checks_auto_translate_eligibility() {
+        assert_eq!(format_inline_meta("Google 翻译", Some("həˈloʊ")), "/həˈloʊ/ · Google 翻译");
+        assert_eq!(format_inline_meta("DeepL", None), "DeepL");
+        assert!(should_auto_inline_translate("hello world", "plain", true));
+        assert!(!should_auto_inline_translate("https://tomoyo.dev", "url", true));
     }
 }

@@ -263,6 +263,30 @@ fn run_windows_main() {
         return;
     }
 
+    if args.iter().any(|a| a == "--toggle-pins") {
+        region_prefs::broadcast_toggle_all_pins();
+        return;
+    }
+
+    if args.iter().any(|a| a == "--repeat-region")
+        && let Some((ox, oy, saved)) = region_prefs::load_last_region()
+        && let Ok(snap) = screen::capture_virtual_desktop()
+    {
+        let rel = ScreenRect {
+            x: ox + saved.x - snap.origin_x,
+            y: oy + saved.y - snap.origin_y,
+            w: saved.w,
+            h: saved.h,
+        }
+        .clamp_to(snap.width, snap.height);
+        if rel.is_valid()
+            && let Some((cw, ch, buf)) = snap.crop_bgra(rel)
+        {
+            let _ = export::copy_bgra_to_clipboard(cw, ch, &buf);
+            return;
+        }
+    }
+
     if args.iter().any(|a| a == "--pin-clipboard") {
         let cfg = tomoyo_core::TomoyoConfig::load_or_create();
         if let Some(p) = read_latest_clipboard_for_pin(&cfg.theme) {
@@ -299,12 +323,24 @@ fn run_windows_main() {
         if linux_record::try_stop_active_recording() { return; }
         CaptureMode::Record
     } else if args.iter().any(|a| a == "--scroll") {
-        CaptureMode::ScrollLong
+        let _ = std::process::Command::new("notify-send")
+            .args([
+                "Tomoyo 滚动长截图",
+                "Linux Wayland 滚动长截图正在接入 PipeWire 实时拼接，当前请使用区域截图或桌面贴图",
+            ])
+            .spawn();
+        return;
     } else {
         CaptureMode::Region
     };
 
     match run_capture_overlay(mode) {
+        Ok(CaptureOutcome::SaveAs { width, height, bgra, save_dir }) => {
+            if let Some(dest) = save_dialog::prompt_save_image_path(&save_dir) {
+                let _ = export::save_bgra_by_path(&dest, width, height, &bgra);
+                let _ = export::copy_bgra_to_clipboard(width, height, &bgra);
+            }
+        }
         Ok(CaptureOutcome::Pin { width, height, bgra, screen_x, screen_y }) => {
             run_pin_window(width, height, bgra, screen_x, screen_y);
         }

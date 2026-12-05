@@ -54,6 +54,21 @@ pub(super) unsafe extern "C" fn on_key_cb(ctx: *mut c_void, kv: u32, state: u32)
         unsafe { tomoyo_cap_win_redraw(); }
         return 0;
     }
+    if !ctrl && !alt && st.drag == Drag::None
+        && let Some(idx) = st.ann_stack.selected.filter(|&i| i < st.ann_stack.items().len())
+        && let Some((dx, dy)) = match kv {
+            0xFF51 => Some((if shift { -8 } else { -1 }, 0)),
+            0xFF53 => Some((if shift { 8 } else { 1 }, 0)),
+            0xFF52 => Some((0, if shift { -8 } else { -1 })),
+            0xFF54 => Some((0, if shift { 8 } else { 1 })),
+            _ => None,
+        }
+    {
+        st.ann_stack.save_undo_snapshot();
+        st.ann_stack.items_mut()[idx].translate(dx, dy);
+        unsafe { tomoyo_cap_win_redraw(); }
+        return 0;
+    }
     if matches!(kv, 0xFFFF | 0xFF08) && st.ann_stack.selected.is_some() {
         st.ann_stack.delete_selected();
         unsafe { tomoyo_cap_win_redraw(); }
@@ -70,10 +85,16 @@ pub(super) unsafe extern "C" fn on_key_cb(ctx: *mut c_void, kv: u32, state: u32)
         return c_int::from(st.exec_cmd(ToolbarCmd::Copy));
     }
     if ctrl && !shift && !alt && matches!(kv, 0x007A | 0x005A) {
-        return c_int::from(st.exec_cmd(ToolbarCmd::Undo));
+        if st.ann_stack.undo() {
+            st.show_wheel_hud("已撤销".into());
+        }
+        unsafe { tomoyo_cap_win_redraw(); }
+        return 0;
     }
     if ctrl && !shift && !alt && matches!(kv, 0x0079 | 0x0059) {
-        st.ann_stack.redo();
+        if st.ann_stack.redo() {
+            st.show_wheel_hud("已重做".into());
+        }
         unsafe { tomoyo_cap_win_redraw(); }
         return 0;
     }

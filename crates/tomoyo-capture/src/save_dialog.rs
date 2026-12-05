@@ -118,7 +118,38 @@ pub fn prompt_save_image_path(
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub fn prompt_save_image_path(configured_dir: &str) -> Option<PathBuf> {
+    use std::ffi::{c_char, c_int, c_void, CStr, CString};
+    unsafe extern "C" {
+        fn tomoyo_cap_save_dialog(
+            init_dir: *const c_char,
+            default_name: *const c_char,
+            out_filter_idx: *mut c_int,
+        ) -> *mut c_char;
+        fn tomoyo_cap_free(p: *mut c_void);
+    }
+
+    let init_dir = preferred_save_dir(configured_dir);
+    let _ = std::fs::create_dir_all(&init_dir);
+    let default_name = format!("Tomoyo_{}.png", chrono::Local::now().format("%Y%m%d_%H%M%S"));
+    let c_dir = CString::new(init_dir.to_string_lossy().as_ref()).ok()?;
+    let c_name = CString::new(default_name).ok()?;
+    let mut filter_idx: c_int = 1;
+    let raw = unsafe { tomoyo_cap_save_dialog(c_dir.as_ptr(), c_name.as_ptr(), &mut filter_idx) };
+    if raw.is_null() {
+        return None;
+    }
+    let picked = unsafe { CStr::from_ptr(raw) }.to_string_lossy().into_owned();
+    unsafe { tomoyo_cap_free(raw.cast()); }
+    let final_path = ensure_image_extension(PathBuf::from(picked), filter_idx.max(1) as u32);
+    if let Some(parent) = final_path.parent() {
+        save_last_save_dir_to(&last_save_dir_file(), parent);
+    }
+    Some(final_path)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 #[allow(dead_code)]
 pub fn prompt_save_image_path(configured_dir: &str) -> Option<PathBuf> {
     Some(crate::export::default_save_path(configured_dir))
