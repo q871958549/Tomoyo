@@ -298,6 +298,7 @@ impl AppCore {
                 on_super_panel_pick, std::ptr::null_mut(),
             );
         }
+        crate::linux::compositor::present_wayland_window("Tomoyo Super Panel", None, true);
 
         if let Some((text, spec)) = inline_spec {
             let lang = self.lang;

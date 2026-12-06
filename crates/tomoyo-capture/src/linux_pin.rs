@@ -33,6 +33,7 @@ unsafe extern "C" {
     fn tomoyo_cap_pin_set_opacity(opacity: f64);
     fn tomoyo_cap_pin_set_click_through(enabled: c_int);
     fn tomoyo_cap_pin_register_sigusr1();
+    fn tomoyo_cap_pin_set_title(title: *const c_char);
     fn tomoyo_cap_pin_popup_menu(
         has_text: c_int, opacity: f64, click_through: c_int,
         cb: unsafe extern "C" fn(*mut c_void, c_int), ctx: *mut c_void,
@@ -322,6 +323,8 @@ pub fn run_pin_window_with_text(width: u32, height: u32, bgra: Vec<u8>, sx: i32,
     let ptr = &mut *state as *mut PinState as *mut c_void;
     unsafe {
         tomoyo_cap_pin_register_sigusr1();
+        tomoyo_cap_pin_set_title(c"Tomoyo Pin".as_ptr());
+        crate::linux_pin_wm::apply_pin_compositor_rules();
         tomoyo_cap_win_run(lw, lh, 0, cx, cy, ptr, on_pin_draw, on_pin_key, on_pin_mouse);
     }
 }

@@ -84,6 +84,11 @@ impl MacNativePanel {
             unsafe { tomoyo_macos_panel_hide(self.raw) };
         }
     }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn raw_ptr(&self) -> *mut std::ffi::c_void {
+        self.raw
+    }
 }
 
 #[cfg(target_os = "macos")]

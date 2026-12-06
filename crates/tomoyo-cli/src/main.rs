@@ -11,6 +11,7 @@
 mod assets_cli;
 mod dev;
 mod doctor;
+mod doctor_assets;
 mod hash;
 mod mcp_cli;
 mod pack;

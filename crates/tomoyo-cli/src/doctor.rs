@@ -75,8 +75,12 @@ pub(crate) fn cmd_doctor(_args: &[String]) -> i32 {
     }
 
     #[cfg(target_os = "linux")]
-    probe_wayland_portal();
+    {
+        probe_wayland_portal();
+        crate::doctor_assets::probe_linux_compositor_stack();
+    }
 
+    crate::doctor_assets::probe_plaintext_asset_schemas(&mut warnings);
     probe_local_governance(&mut warnings);
 
     println!("\nSummary: {} plugin(s), {} warning(s), {} failure(s).", plugins.len(), warnings, failures);

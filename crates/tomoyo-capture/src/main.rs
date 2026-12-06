@@ -24,6 +24,8 @@ mod linux_overlay_input;
 #[cfg(target_os = "linux")]
 mod linux_pin;
 #[cfg(target_os = "linux")]
+mod linux_pin_wm;
+#[cfg(target_os = "linux")]
 mod linux_rec_hud;
 #[cfg(target_os = "linux")]
 mod linux_record;

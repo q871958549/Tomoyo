@@ -217,3 +217,20 @@ void tomoyo_cap_pin_popup_menu(
     gtk_widget_show_all(menu);
     gtk_menu_popup_at_pointer(GTK_MENU(menu), NULL);
 }
+
+static gboolean apply_pin_title_idle(gpointer ud) {
+    char *title = (char *)ud;
+    GList *tops = gtk_window_list_toplevels();
+    for (GList *l = tops; l; l = l->next) {
+        if (GTK_IS_WINDOW(l->data)) {
+            gtk_window_set_title(GTK_WINDOW(l->data), title ? title : "Tomoyo Pin");
+        }
+    }
+    g_list_free(tops);
+    free(title);
+    return G_SOURCE_REMOVE;
+}
+
+void tomoyo_cap_pin_set_title(const char *title) {
+    g_idle_add(apply_pin_title_idle, strdup(title ? title : "Tomoyo Pin"));
+}

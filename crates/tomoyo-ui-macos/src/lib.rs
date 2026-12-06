@@ -1,10 +1,14 @@
 //! macOS native backend adapter (`.app` bundle discovery, Spotlight `mdfind`,
-//! `pbcopy`/`pbpaste`, Finder reveal & LaunchAgent `.plist` autostart generator).
+//! CoreGraphics/CoreText panel rendering, ephemeral `WKWebView`, TCC permissions & LaunchAgent `.plist`).
 
 pub mod bridge;
 pub mod panel;
+pub mod permissions;
+pub mod render;
 pub use bridge::*;
 pub use panel::*;
+pub use permissions::*;
+pub use render::*;
 
 use std::path::Path;
 use tomoyo_ui_shared::{DiscoveredDesktopApp, PlatformBackend};
@@ -18,11 +22,31 @@ impl MacOsBackend {
         let mut roots = vec![
             "/Applications".to_string(),
             "/System/Applications".to_string(),
+            "/System/Applications/Utilities".to_string(),
         ];
         if let Ok(home) = std::env::var("HOME") {
             roots.push(format!("{home}/Applications"));
         }
         Self { app_roots: roots }
+    }
+
+    /// Extracts localized display name (`CFBundleDisplayName` / `CFBundleName`) from XML `Info.plist`.
+    pub fn extract_plist_bundle_name(plist_xml: &str) -> Option<String> {
+        for key in ["CFBundleDisplayName", "CFBundleName"] {
+            let marker = format!("<key>{key}</key>");
+            if let Some(idx) = plist_xml.find(&marker) {
+                let rest = &plist_xml[idx + marker.len()..];
+                if let (Some(s), Some(e)) = (rest.find("<string>"), rest.find("</string>"))
+                    && e > s + 8
+                {
+                    let name = rest[s + 8..e].trim();
+                    if !name.is_empty() {
+                        return Some(name.to_string());
+                    }
+                }
+            }
+        }
+        None
     }
 
     pub fn scan_app_bundles_in(dir: &Path) -> Vec<DiscoveredDesktopApp> {
@@ -36,11 +60,15 @@ impl MacOsBackend {
                 continue;
             };
             if name.ends_with(".app") {
-                let stem = name.trim_end_matches(".app").to_string();
+                let stem = name.trim_end_matches(".app");
+                let plist_title = std::fs::read_to_string(p.join("Contents/Info.plist"))
+                    .ok()
+                    .and_then(|xml| Self::extract_plist_bundle_name(&xml));
+                let title = plist_title.unwrap_or_else(|| stem.to_string());
                 let exec = p.to_string_lossy().into_owned();
                 apps.push(DiscoveredDesktopApp {
                     id: format!("macos:app:{}", stem.to_ascii_lowercase()),
-                    title: stem,
+                    title,
                     subtitle: exec.clone(),
                     exec,
                 });
@@ -48,6 +76,23 @@ impl MacOsBackend {
         }
         apps.sort_by(|a, b| a.title.cmp(&b.title));
         apps
+    }
+
+    /// Builds a sanitized Spotlight `mdfind` query scoped to macOS application bundles.
+    pub fn build_spotlight_app_query(query: &str) -> Option<Vec<String>> {
+        let clean: String = query
+            .trim()
+            .chars()
+            .filter(|c| !matches!(c, '\'' | '"' | '\\' | '\0'))
+            .take(128)
+            .collect();
+        let trimmed = clean.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        Some(vec![format!(
+            "kMDItemContentTypeTree == 'com.apple.application-bundle' && kMDItemFSName == '*{trimmed}*'cd"
+        )])
     }
 
     /// Builds sanitized `mdfind` arguments preventing flag injection from leading `-`.
@@ -247,5 +292,15 @@ mod tests {
         assert!(plist.contains("<string>/Applications/Tomoyo &amp; Tools/tomoyo</string>"));
         assert!(plist.contains("<string>--silent</string>"));
         assert!(plist.contains("<key>RunAtLoad</key>"));
+    }
+
+    #[test]
+    fn reads_info_plist_display_name_and_sanitizes_spotlight_app_query() {
+        let xml = r#"<plist><dict><key>CFBundleName</key><string>AppRaw</string><key>CFBundleDisplayName</key><string>Visual Studio Code</string></dict></plist>"#;
+        assert_eq!(MacOsBackend::extract_plist_bundle_name(xml).as_deref(), Some("Visual Studio Code"));
+        let args = MacOsBackend::build_spotlight_app_query("Code'\"\\").unwrap();
+        assert_eq!(args.len(), 1);
+        assert!(args[0].contains("*Code*"));
+        assert!(MacOsBackend::build_spotlight_app_query("''").is_none());
     }
 }

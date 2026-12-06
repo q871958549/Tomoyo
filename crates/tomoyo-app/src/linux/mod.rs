@@ -1,5 +1,6 @@
 //! Native Linux GTK3 + Cairo + Pango + KGlobalAccel shell backend for `tomoyo-app`.
 
+mod compositor;
 mod hotkey_avoid;
 mod hotkeys;
 mod ipc;
@@ -60,6 +61,9 @@ unsafe extern "C" {
     ) -> *mut c_void;
     pub fn tomoyo_linux_ui_set_cursor(a: *mut c_void, kind: c_int);
     pub fn tomoyo_linux_ui_is_wayland() -> c_int;
+    pub fn tomoyo_linux_wl_has_activation() -> c_int;
+    pub fn tomoyo_linux_wl_has_layer_shell() -> c_int;
+    pub fn tomoyo_linux_wl_activate_title(title: *const c_char) -> c_int;
     pub fn tomoyo_kwin_pos_start(
         has_pos: c_int,
         init_x: c_int,

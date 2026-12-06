@@ -29,6 +29,7 @@ fn compile_linux_shell(out_dir: &Path) {
     println!("cargo:rerun-if-changed=src/linux/portal_hotkeys.c");
     println!("cargo:rerun-if-changed=src/linux/kwin_pos.c");
     println!("cargo:rerun-if-changed=src/linux/wl_clip.c");
+    println!("cargo:rerun-if-changed=src/linux/wl_activate.c");
     println!("cargo:rerun-if-changed=src/linux/super_panel.c");
     let pkgs = [
         "gtk+-3.0",
@@ -76,6 +77,7 @@ fn compile_linux_shell(out_dir: &Path) {
         ("src/linux/portal_hotkeys.c", "linux_app_portal_hk.o"),
         ("src/linux/kwin_pos.c", "linux_app_kwinpos.o"),
         ("src/linux/wl_clip.c", "linux_app_wlclip.o"),
+        ("src/linux/wl_activate.c", "linux_app_wlactivate.o"),
         ("src/linux/super_panel.c", "linux_app_superpanel.o"),
     ] {
         let obj = out_dir.join(name);

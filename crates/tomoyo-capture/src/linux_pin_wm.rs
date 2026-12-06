@@ -1,0 +1,52 @@
+//! Multi-compositor floating & sticky rules for Linux Pin-to-Desktop windows (Hyprland / Sway).
+
+use std::process::Command;
+
+pub fn build_pin_wm_command(hypr_sig: Option<&str>, sway_sock: Option<&str>) -> Option<(&'static str, Vec<String>)> {
+    if hypr_sig.is_some_and(|s| !s.trim().is_empty()) {
+        return Some((
+            "hyprctl",
+            vec![
+                "--batch".into(),
+                "dispatch setfloating title:^Tomoyo Pin$; dispatch pin title:^Tomoyo Pin$".into(),
+            ],
+        ));
+    }
+    if sway_sock.is_some_and(|s| !s.trim().is_empty()) {
+        return Some((
+            "swaymsg",
+            vec!["[title=\"^Tomoyo Pin$\"] floating enable, sticky enable, border none".into()],
+        ));
+    }
+    None
+}
+
+pub fn apply_pin_compositor_rules() {
+    let hypr = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok();
+    let sway = std::env::var("SWAYSOCK").ok();
+    let Some((bin, args)) = build_pin_wm_command(hypr.as_deref(), sway.as_deref()) else {
+        return;
+    };
+    let _ = std::thread::Builder::new().name("tomoyo-pin-wm".into()).spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let _ = Command::new(bin).args(&args).output();
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_hyprland_and_sway_pin_rules() {
+        let (hbin, hargs) = build_pin_wm_command(Some("sig"), None).unwrap();
+        assert_eq!(hbin, "hyprctl");
+        assert!(hargs[1].contains("setfloating") && hargs[1].contains("pin"));
+
+        let (sbin, sargs) = build_pin_wm_command(None, Some("/tmp/sway.sock")).unwrap();
+        assert_eq!(sbin, "swaymsg");
+        assert!(sargs[0].contains("floating enable") && sargs[0].contains("sticky enable"));
+
+        assert!(build_pin_wm_command(None, None).is_none());
+    }
+}

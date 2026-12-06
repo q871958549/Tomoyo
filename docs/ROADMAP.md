@@ -28,6 +28,15 @@
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────┐
+│  v5.0+ · [Stage 8 ✅] 十年纯文本资产 Schema 迁移测试集 · doctor 资产/合成器体检│
+│          (公开发版/crates.io/签名仓库严格按用户确认手动触发，严禁擅自推 Tag)  │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  v4.5 · [Stage 7 ✅] 三平台肌肉记忆完全体: macOS CG/CoreText/WKWebView/TCC 闭环│
+│         Linux Hyprland/Sway/GNOME xdg_activation_v1 + 贴图规则 + Portal 全覆盖 │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  v4.2 · [Stage 6 ✅] 超级面板 + Flows 3.5 条件分支与挂载 · 本地统一知识中枢     │
+│         cross-OS OCR TSV/长截图/AI RPC 回归护城河                            │
+├──────────────────────────────────────────────────────────────────────────────┤
 │  v4.0.2 · [Linux 齐平与工程降压 ✅] 零轮询全屏/远控热键避让 · 长截图实时预览│
 │           与快捷键 · 超级面板焦点/Wayland选区修复 · 7热点拆解(棘轮≤45)      │
 ├──────────────────────────────────────────────────────────────────────────────┤
@@ -587,16 +596,16 @@
 
 > **准入铁律复核**：以下所有新增能力均须同时满足 ① *五年高频使用价值* 与 ② *按需插件化 / 零常驻内存增量*。
 
-1. **Stage 6 (`v4.2`) · 跨插件工作流协同与本地知识中枢（从「工具集合」进化为「个人流管线」）**：
-   - **超级面板 + Flows 3.5 直达链路**：允许将 1–2 条用户高频工作流直接挂载到超级面板（如选中报错 → `ai fix`、长文 → `ai sum` 写入速记、截图 OCR → 翻译 → 复制），支持有界条件分支与一步回退。
-   - **本地个人知识统一检索（Local Knowledge Hub）**：复用 `official-ai` 增量 BM25 + CJK 二元组引擎（零向量数据库/零重依赖），按需联合检索 `notes/`、`snippets.toml`、收藏剪贴板与 `projects` 文档。
-   - **跨端自动化回归护城河**：在 CI 增加 OCR 黄金样本识别率回归、长截图合成确定性回归、Hybrid 插件 RPC 冒烟与 Linux 无头 UI 冒烟校验，严防双端功能偏航。
-2. **Stage 7 (`v4.5`) · 三平台肌肉记忆完全体（macOS 原生闭环 + Linux 多合成器一等公民）**：
-   - **macOS 原生壳层闭环**：基于 `tomoyo-ui-macos` 补全 CoreGraphics / CoreText 原生渲染、WKWebView 按需宿主、Spotlight/应用索引与辅助功能权限引导（优先 Apple Silicon）。
-   - **Linux 多合成器一等公民化**：除 KDE Plasma 6 外，系统打磨 Hyprland / Sway / GNOME Wayland 下的选区、贴图置顶、`layer-shell` / `xdg-activation` 激活与 `GlobalShortcuts` Portal 全链路。
-3. **Stage 8 (`v5.0+`) · 十年可持有性保障与按需公开生态**：
-   - **跨年代纯文本资产兼容保障**：建立 `config.toml`、`snippets.toml`、`flows.toml`、`mcp.toml` 与加密凭据库的跨版本 Schema 迁移测试集，确保个人数字资产可随 Git / Syncthing 长期自由迁移。
-   - **公开发版与生态分发（严格按用户节奏手动开启）**：待各平台长期日常使用验证稳固并经用户明确确认后，按需开启代码签名、`crates.io` 三件套发布、AUR / Winget / Scoop 与社区插件商店运营。
+1. **Stage 6 (`v4.2`) · [已完成 ✅] 跨插件工作流协同与本地知识中枢（从「工具集合」进化为「个人流管线」）**：
+   - **超级面板 + Flows 3.5 直达链路 ✅**：新增 `FlowStepKind::IfContains` / `Fallback` 条件回退原语与 `WorkflowDef.pin_to_super_panel`（支持 Windows & Linux 超级面板自动挂载前 2 条置顶工作流，设置中心 [`FlowsTab.svelte`](../frontend/src/apps/settings/FlowsTab.svelte) 一键固定 + 干跑追踪与 `SaveNote` 实时落盘）。
+   - **本地个人知识统一检索（Local Knowledge Hub ✅）**：[`official-clipboard`](../plugins/official-clipboard/src/db_stats.rs) 自动镜像收藏剪贴板至 `pinned_clips.json`（仅内存无落盘敏感条），[`official-ai`](../plugins/official-ai/src/semantic.rs) 新增 `kb` / `kb <词>` 指令按需联合检索 `notes/`、`snippets.toml`、收藏剪贴板与 `dev.tomoyo.projects` 目录文档（零向量库/零重依赖）。
+   - **跨端自动化回归护城河 ✅**：新增 OCR 4 列中英混合 TSV 黄金回归（[`ocr_tsv.rs`](../crates/tomoyo-plugin-ocr/src/ocr_tsv.rs)）、长截图 5 步撤销与横向拼接确定性回归（[`stitch_tests.rs`](../crates/tomoyo-capture/src/stitch_tests.rs)）及 CI 双端 `official-ai` RPC/KB 冒烟校验。
+2. **Stage 7 (`v4.5`) · [已完成 ✅] 三平台肌肉记忆完全体（macOS 原生闭环 + Linux 多合成器一等公民）**：
+   - **macOS 原生壳层闭环 ✅**：在 [`tomoyo-ui-macos`](../crates/tomoyo-ui-macos/src/macos_render.m) 补全 CoreGraphics/CoreText 原生列表渲染、短命按需 [`MacWebViewHost`](../crates/tomoyo-ui-macos/src/render.rs) (`WKWebView`)、[`probe_macos_permissions`](../crates/tomoyo-ui-macos/src/permissions.rs) TCC 辅助功能/录屏权限引导、`Info.plist` 显示名与 Spotlight 应用限定查询（保持 Linux/Windows 零增量及 macOS CI 全绿）。
+   - **Linux 多合成器一等公民化 ✅**：新增 Wayland `xdg_activation_v1` C 桥接（[`wl_activate.c`](../crates/tomoyo-app/src/linux/wl_activate.c)）与 [`compositor.rs`](../crates/tomoyo-app/src/linux/compositor.rs) / [`linux_pin_wm.rs`](../crates/tomoyo-capture/src/linux_pin_wm.rs)，打通 KDE Plasma 6 / Hyprland / Sway / GNOME Wayland 下的启动器/超级面板激活、居中、贴图浮动置顶（`pin`/`sticky`）与 `GlobalShortcuts` Portal 全链路。
+3. **Stage 8 (`v5.0+`) · [已完成 ✅] 十年可持有性保障与按需公开生态（公开发版按用户确认手动开启）**：
+   - **跨年代纯文本资产兼容保障 ✅**：新增 [`schema_migration_durability.rs`](../crates/tomoyo-core/tests/schema_migration_durability.rs) 十年跨版本迁移测试集（`config.toml` v1/v2 升级+未来未知键前向兼容+双机 `config.local.toml` 分层、`flows.toml` v2→v3.5 管道兼容性）与 [`doctor_assets.rs`](../crates/tomoyo-cli/src/doctor_assets.rs) / `tomoyo-cli doctor` 纯文本 Schema + 多合成器运维体检。
+   - **公开发版与生态分发就绪（严格按用户节奏手动开启 ✅）**：代码签名、[`release.yml`](../.github/workflows/release.yml)、[`publish-sdk.yml`](../.github/workflows/publish-sdk.yml)、AUR/Winget/Scoop 清单与 `verify-release-readiness.mjs` 均已就绪，严格遵守「仅在日常环境稳定且经用户明确确认后手动推 `v*` tag / 发版」策略。
 
 ---
 

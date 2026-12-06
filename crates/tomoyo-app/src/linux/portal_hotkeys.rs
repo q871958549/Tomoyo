@@ -291,4 +291,17 @@ mod tests {
         assert!(!h.bind(&slots));
         assert!(!h.request_list());
     }
+
+    #[test]
+    fn builds_full_portal_slots_and_preserves_multicompositor_shortcuts() {
+        let mut cfg = TomoyoConfig::load_or_create();
+        cfg.hotkey = "Super+Space".into();
+        cfg.super_panel.enabled = true;
+        cfg.super_panel.hotkey = "Alt+Q".into();
+        let host = PluginHost::new(Vec::new());
+        let (slots, actions) = build_portal_slots(&cfg, &host);
+        assert!(slots.iter().any(|s| s.id == "main" && s.trigger == "LOGO+space"));
+        assert!(slots.iter().any(|s| s.id == "super_panel" && s.trigger == "ALT+q"));
+        assert_eq!(slots.len(), actions.len());
+    }
 }

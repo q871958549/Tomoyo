@@ -212,6 +212,7 @@ impl AppCore {
                 let mut c = core.borrow_mut();
                 c.ui = ui;
                 c.init_kwin_pos_bridge(core_ptr);
+                crate::linux::compositor::log_compositor_capabilities();
                 crate::linux::hotkey_avoid::sync_hotkey_avoidance(
                     cfg.suspend_hotkeys_in_fullscreen,
                     &cfg.hotkey_excluded_apps,
@@ -289,6 +290,7 @@ impl AppCore {
         if !self.ui.is_null() {
             let (x, y, w, h) = self.compute_show_geometry();
             unsafe { tomoyo_linux_ui_show(self.ui, x, y, w, h); }
+            crate::linux::compositor::present_wayland_window("Tomoyo", Some((x, y)), false);
             self.layout_entry(w);
             self.invalidate();
         }
