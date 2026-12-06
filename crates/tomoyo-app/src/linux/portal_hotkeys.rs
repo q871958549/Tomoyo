@@ -63,6 +63,35 @@ impl PortalHotkeyHandle {
     pub fn request_list(&self) -> bool {
         !self.raw.is_null() && unsafe { tomoyo_portal_hk_list(self.raw) == 1 }
     }
+
+    pub(super) fn sync_portal_slots(
+        &self,
+        cfg: &TomoyoConfig,
+        plugin_host: &PluginHost,
+        health: &mut HotkeyHealthReport,
+        registered_ids: &mut Vec<String>,
+        slots_lock: &std::sync::Mutex<Vec<(String, HotkeyAction)>>,
+    ) -> (String, Option<String>) {
+        let main_spec = cfg.hotkey.trim().to_string();
+        let (portal_slots, action_pairs) = build_portal_slots(cfg, plugin_host);
+        let bound = self.bind(&portal_slots);
+        if bound {
+            if let Ok(mut list) = slots_lock.lock() {
+                for (id, act) in action_pairs {
+                    registered_ids.push(id.clone());
+                    list.push((id, act));
+                }
+            }
+            let _ = self.request_list();
+        }
+        let summary: Vec<String> = portal_slots
+            .iter()
+            .map(|slot| format!("{}={}({})", slot.id, slot.trigger, if bound { "ok" } else { "fail" }))
+            .collect();
+        health.main = crate::linux::hotkeys::make_portal_main_status(&main_spec, bound);
+        tracing::info!("Linux XDG GlobalShortcuts Portal synced: {}", summary.join(", "));
+        (main_spec, (!bound).then(|| health.main.reason.clone()))
+    }
 }
 
 impl Drop for PortalHotkeyHandle {

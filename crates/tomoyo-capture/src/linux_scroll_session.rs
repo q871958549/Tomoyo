@@ -99,6 +99,59 @@ impl ScrollSession {
     }
 }
 
+pub(crate) fn render_scroll_preview_bgra(canvas: &StitchCanvas, dst_w: u32, dst_h: u32) -> Vec<u8> {
+    let (dw, dh) = (dst_w.max(16) as usize, dst_h.max(16) as usize);
+    let mut out = vec![0u8; dw * dh * 4];
+    for y in 0..dh {
+        for x in 0..dw {
+            let border = x == 0 || y == 0 || x + 1 == dw || y + 1 == dh;
+            let px = if border { [0x4F, 0x3D, 0x38, 0xFF] } else { [0x1C, 0x19, 0x16, 0xEC] };
+            out[(y * dw + x) * 4..(y * dw + x + 1) * 4].copy_from_slice(&px);
+        }
+    }
+    let (cw, ch) = (canvas.width.max(1) as f32, canvas.height.max(1) as f32);
+    let (aw, ah) = ((dw - 4) as f32, (dh - 4) as f32);
+    let (sx0, sy0, sw, sh, out_w, out_h) = if canvas.axis == ScrollAxis::Vertical {
+        let scale = (aw / cw).min(1.0);
+        let vw = (cw * scale).round().max(1.0) as usize;
+        let vis_h = (ah / scale).min(ch);
+        let vh = (vis_h * scale).round().max(1.0) as usize;
+        (0.0, (ch - vis_h).max(0.0), cw, vis_h, vw.min(dw - 4), vh.min(dh - 4))
+    } else {
+        let scale = (ah / ch).min(1.0);
+        let vh = (ch * scale).round().max(1.0) as usize;
+        let vis_w = (aw / scale).min(cw);
+        let vw = (vis_w * scale).round().max(1.0) as usize;
+        ((cw - vis_w).max(0.0), 0.0, vis_w, ch, vw.min(dw - 4), vh.min(dh - 4))
+    };
+    let ox = 2 + ((dw - 4).saturating_sub(out_w)) / 2;
+    let oy = 2 + ((dh - 4).saturating_sub(out_h)) / 2;
+    let stride = (canvas.width as usize) * 4;
+    for dy in 0..out_h {
+        let sy_a = (sy0 + (dy as f32 / out_h as f32) * sh) as usize;
+        let sy_b = (sy_a + ((sh / out_h as f32) * 0.5) as usize).min(canvas.height.saturating_sub(1) as usize);
+        for dx in 0..out_w {
+            let sx_a = (sx0 + (dx as f32 / out_w as f32) * sw) as usize;
+            let sx_b = (sx_a + ((sw / out_w as f32) * 0.5) as usize).min(canvas.width.saturating_sub(1) as usize);
+            let mut sum = [0u32; 3];
+            for &(sx, sy) in &[(sx_a, sy_a), (sx_b, sy_a), (sx_a, sy_b), (sx_b, sy_b)] {
+                let off = sy * stride + sx * 4;
+                if off + 3 < canvas.bgra.len() {
+                    sum[0] += canvas.bgra[off] as u32;
+                    sum[1] += canvas.bgra[off + 1] as u32;
+                    sum[2] += canvas.bgra[off + 2] as u32;
+                }
+            }
+            let di = ((oy + dy) * dw + (ox + dx)) * 4;
+            out[di] = (sum[0] / 4) as u8;
+            out[di + 1] = (sum[1] / 4) as u8;
+            out[di + 2] = (sum[2] / 4) as u8;
+            out[di + 3] = 255;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,5 +200,7 @@ mod tests {
         assert!(sess.undo());
         assert_eq!(sess.canvas.height, vh);
         assert!(sess.toggle_axis());
+        let pv = render_scroll_preview_bgra(&sess.canvas, 120, 64);
+        assert_eq!(pv.len(), 120 * 64 * 4);
     }
 }

@@ -32,6 +32,8 @@ mod linux_host;
 #[cfg(target_os = "linux")]
 mod linux_hotkeys;
 #[cfg(target_os = "linux")]
+mod linux_ipc;
+#[cfg(target_os = "linux")]
 mod linux_workers;
 mod mcp_ops;
 mod plugin_rpc;

@@ -1,6 +1,7 @@
 #include <gdk/gdkwayland.h>
 #include <gio/gio.h>
 #include <gtk/gtk.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,6 +30,11 @@ static const char *INTROSPECT_XML =
     "  </interface>"
     "</node>";
 
+static pthread_mutex_t g_fg_mu = PTHREAD_MUTEX_INITIALIZER;
+static int g_fg_known = 0;
+static int g_fg_fullscreen = 0;
+static char g_fg_app[128] = {0};
+
 static void on_dbus_call(
     GDBusConnection *c, const gchar *sender, const gchar *path, const gchar *iface,
     const gchar *method, GVariant *params, GDBusMethodInvocation *inv, gpointer ud
@@ -38,7 +44,14 @@ static void on_dbus_call(
     if (kp && strcmp(method, "Report") == 0) {
         const gchar *payload = NULL;
         g_variant_get(params, "(&s)", &payload);
-        if (payload && kp->cb) {
+        if (payload && strncmp(payload, "fg:", 3) == 0) {
+            pthread_mutex_lock(&g_fg_mu);
+            g_fg_known = 1;
+            g_fg_fullscreen = (payload[3] == '1') ? 1 : 0;
+            const char *app = (payload[4] == ':') ? payload + 5 : "";
+            snprintf(g_fg_app, sizeof(g_fg_app), "%s", app);
+            pthread_mutex_unlock(&g_fg_mu);
+        } else if (payload && kp->cb) {
             int x = 0, y = 0, w = 0, h = 0;
             if (sscanf(payload, "%d,%d,%d,%d", &x, &y, &w, &h) == 4) {
                 kp->cb(kp->ctx, x, y, w, h);
@@ -78,6 +91,7 @@ static int load_and_run_kwin_script(kwin_pos_t *kp, int has_pos, int init_x, int
     int epoch = ++g_script_epoch;
     fprintf(f,
         "var BUS = \"%s\";\n"
+        "var OBJ_PATH = \"%s\", IFACE = \"%s\";\n"
         "var EPOCH = %d;\n"
         "var targetX = %s, targetY = %s;\n"
         "function isTomoyoApp(w) {\n"
@@ -194,12 +208,28 @@ static int load_and_run_kwin_script(kwin_pos_t *kp, int has_pos, int init_x, int
         "    born = 0;\n"
         "    var g = w.frameGeometry; if (!g) return;\n"
         "    targetX = Math.round(g.x); targetY = Math.round(g.y);\n"
-        "    callDBus(BUS, \"%s\", \"%s\", \"Report\", \"\" + targetX + \",\" + targetY + \",\" + Math.round(g.width) + \",\" + Math.round(g.height));\n"
+        "    callDBus(BUS, OBJ_PATH, IFACE, \"Report\", \"\" + targetX + \",\" + targetY + \",\" + Math.round(g.width) + \",\" + Math.round(g.height));\n"
         "  });\n"
         "}\n"
+        "function reportFg(w) {\n"
+        "  if (!w || w.desktopWindow || w.dock || isTomoyoApp(w)) {\n"
+        "    callDBus(BUS, OBJ_PATH, IFACE, \"Report\", \"fg:0:\");\n"
+        "    return;\n"
+        "  }\n"
+        "  var app = String(w.resourceClass || w.resourceName || w.desktopFileName || \"\").toLowerCase();\n"
+        "  var fs = w.fullScreen ? \"1\" : \"0\";\n"
+        "  callDBus(BUS, OBJ_PATH, IFACE, \"Report\", \"fg:\" + fs + \":\" + app);\n"
+        "}\n"
+        "function watchFg(w) {\n"
+        "  if (!w || w._tomoyoFgHooked) return;\n"
+        "  w._tomoyoFgHooked = true;\n"
+        "  if (w.fullScreenChanged) w.fullScreenChanged.connect(function() { if (workspace.activeWindow === w) reportFg(w); });\n"
+        "}\n"
+        "workspace.windowActivated.connect(function(w) { watchFg(w); reportFg(w); });\n"
+        "if (workspace.activeWindow) { watchFg(workspace.activeWindow); reportFg(workspace.activeWindow); }\n"
         "workspace.windowAdded.connect(track);\n"
         "workspace.windowList().forEach(track);\n",
-        uname, epoch, xs, ys, KWIN_OBJ_PATH, KWIN_IFACE);
+        uname, KWIN_OBJ_PATH, KWIN_IFACE, epoch, xs, ys);
     fclose(f);
     chmod(kp->script_path, 0600);
 
@@ -271,4 +301,13 @@ void tomoyo_kwin_pos_stop(void *handle) {
     }
     if (kp->script_path[0]) unlink(kp->script_path);
     free(kp);
+}
+
+int tomoyo_kwin_get_fg_state(int *out_fs, char *app_out, size_t app_len) {
+    pthread_mutex_lock(&g_fg_mu);
+    int known = g_fg_known;
+    if (out_fs) *out_fs = g_fg_fullscreen;
+    if (app_out && app_len > 0) snprintf(app_out, app_len, "%s", g_fg_app);
+    pthread_mutex_unlock(&g_fg_mu);
+    return known;
 }

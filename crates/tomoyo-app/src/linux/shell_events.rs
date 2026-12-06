@@ -236,12 +236,8 @@ pub unsafe extern "C" fn on_mouse_cb(ctx: *mut c_void, kind: c_int, x: c_int, y:
 
     match kind {
         4 => {
-            if st.handle_scrollbar_release(xd, yd) {
-                return;
-            }
-            if std::mem::replace(&mut st.dragging_divider, false) {
-                st.persist_window_geometry();
-            }
+            if st.handle_scrollbar_release(xd, yd) { return; }
+            if std::mem::replace(&mut st.dragging_divider, false) { st.persist_window_geometry(); }
             let _ = st.finish_sidebar_tab_drag();
         }
         6 => {
@@ -249,49 +245,29 @@ pub unsafe extern "C" fn on_mouse_cb(ctx: *mut c_void, kind: c_int, x: c_int, y:
                 st.scroll_sidebar(delta);
             } else if !st.results.is_empty() {
                 if let Some(sb) = st.current_scrollbar_metrics() {
-                    let step = 2usize;
-                    let next = if delta > 0 {
-                        st.scroll_offset.saturating_sub(step)
-                    } else {
-                        (st.scroll_offset + step).min(sb.max_scroll)
-                    };
+                    let next = if delta > 0 { st.scroll_offset.saturating_sub(2) } else { (st.scroll_offset + 2).min(sb.max_scroll) };
                     if next != st.scroll_offset {
                         st.scroll_offset = next;
                         st.hovered = ((lx0..lx1).contains(&xd) && yd >= list_top && yd < fy0)
-                            .then(|| ((yd - list_top) / row_h) as usize)
-                            .filter(|&slot| slot < vis_cap)
-                            .map(|slot| st.scroll_offset + slot)
-                            .filter(|&i| i < st.results.len());
+                            .then(|| ((yd - list_top) / row_h) as usize).filter(|&s| s < vis_cap)
+                            .map(|s| st.scroll_offset + s).filter(|&i| i < st.results.len());
                         st.invalidate();
                     }
                 } else {
-                    if delta < 0 && st.selected + 1 < st.results.len() {
-                        st.selected += 1;
-                    } else if delta > 0 && st.selected > 0 {
-                        st.selected -= 1;
-                    }
-                    st.ensure_selected_visible();
-                    st.refresh_selected_preview();
-                    st.invalidate();
+                    if delta < 0 && st.selected + 1 < st.results.len() { st.selected += 1; }
+                    else if delta > 0 && st.selected > 0 { st.selected -= 1; }
+                    st.ensure_selected_visible(); st.refresh_selected_preview(); st.invalidate();
                 }
             }
         }
         5 => {
-            if st.handle_scrollbar_motion(xd, yd) {
-                return;
-            }
+            if st.handle_scrollbar_motion(xd, yd) || st.update_sidebar_tab_drag(yd) { return; }
             if st.dragging_divider {
                 let w_dip = st.desired_width_dip() as f32;
                 let (dx0, _) = st.list_bounds_dip(w_dip);
                 let max_pw = ((w_dip - dx0) - 320.0).clamp(220.0, 620.0);
                 let clamped = (w_dip - xd).round().clamp(220.0, max_pw) as i32;
-                if clamped != st.preview_width_dip {
-                    st.preview_width_dip = clamped;
-                    st.invalidate();
-                }
-                return;
-            }
-            if st.update_sidebar_tab_drag(yd) {
+                if clamped != st.preview_width_dip { st.preview_width_dip = clamped; st.invalidate(); }
                 return;
             }
             let sb_hover = st.current_scrollbar_metrics().and_then(|sb| sb.hit_test(xd, yd));
@@ -303,18 +279,13 @@ pub unsafe extern "C" fn on_mouse_cb(ctx: *mut c_void, kind: c_int, x: c_int, y:
             let new_hovered = if sb_hover.is_some() { None } else { row_from_y };
             let new_filter_hover = match sidebar_hit { Some(SidebarHit::Tab(f)) => Some(f), _ => None };
             let new_add_hover = matches!(sidebar_hit, Some(SidebarHit::AddTag));
-            if new_logo_hover != st.hovered_logo
-                || new_hovered != st.hovered
-                || new_filter_hover != st.hovered_filter
-                || new_add_hover != st.sidebar.hovered_add_tag
+            if new_logo_hover != st.hovered_logo || new_hovered != st.hovered
+                || new_filter_hover != st.hovered_filter || new_add_hover != st.sidebar.hovered_add_tag
                 || sb_hover != st.scrollbar.hover
             {
-                st.hovered_logo = new_logo_hover;
-                st.hovered = new_hovered;
-                st.hovered_filter = new_filter_hover;
-                st.sidebar.hovered_add_tag = new_add_hover;
-                st.scrollbar.hover = sb_hover;
-                st.invalidate();
+                st.hovered_logo = new_logo_hover; st.hovered = new_hovered;
+                st.hovered_filter = new_filter_hover; st.sidebar.hovered_add_tag = new_add_hover;
+                st.scrollbar.hover = sb_hover; st.invalidate();
             }
         }
         1 | 2 => {

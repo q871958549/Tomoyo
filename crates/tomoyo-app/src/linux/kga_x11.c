@@ -241,6 +241,23 @@ char *tomoyo_linux_active_app_name(void) {
     return res;
 }
 
+int tomoyo_linux_x11_fg_fullscreen(void) {
+    Display *dpy = XOpenDisplay(NULL);
+    if (!dpy) return 0;
+    Atom a_act = XInternAtom(dpy, "_NET_ACTIVE_WINDOW", True), a_st = XInternAtom(dpy, "_NET_WM_STATE", True), a_fs = XInternAtom(dpy, "_NET_WM_STATE_FULLSCREEN", True);
+    int fs = 0; Atom rt; int rf; unsigned long n, ba; unsigned char *prop = NULL;
+    if (a_act != None && a_st != None && a_fs != None
+        && XGetWindowProperty(dpy, DefaultRootWindow(dpy), a_act, 0, 1, False, XA_WINDOW, &rt, &rf, &n, &ba, &prop) == Success && prop && n >= 1) {
+        Window aw = *(Window *)prop; XFree(prop); prop = NULL;
+        if (aw && XGetWindowProperty(dpy, aw, a_st, 0, 16, False, XA_ATOM, &rt, &rf, &n, &ba, &prop) == Success && prop) {
+            for (unsigned long i = 0; i < n; i++) if (((Atom *)prop)[i] == a_fs) { fs = 1; break; }
+        }
+    }
+    if (prop) XFree(prop);
+    XCloseDisplay(dpy);
+    return fs;
+}
+
 void tomoyo_linux_send_ctrl_chord(char key) {
     Display *dpy = XOpenDisplay(NULL);
     if (!dpy) return;

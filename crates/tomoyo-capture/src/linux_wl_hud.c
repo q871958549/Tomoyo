@@ -337,12 +337,13 @@ static gboolean hud_btn(GtkWidget *w, GdkEventButton *ev, gpointer ud) {
     (void)w; hud_win_t *hw = (hud_win_t *)ud;
     if (!hw || !hw->on_mouse) return FALSE;
     int k = (ev->type == GDK_BUTTON_RELEASE) ? 4 : 1;
-    if (k == 4) { hw->dragging = 0; }
+    if (k == 4) hw->dragging = 0;
     int rc = hw->on_mouse(hw->ctx, k, (int)ev->x, (int)ev->y, (int)ev->button);
     if (rc == 2 && k == 1 && ev->button == 1) {
         if (hw->is_wl && hw->wl.ls) { hw->dragging = 1; hw->drag_sx = ev->x; hw->drag_sy = ev->y; }
         else gtk_window_begin_move_drag(GTK_WINDOW(hw->win), 1, (gint)ev->x_root, (gint)ev->y_root, ev->time);
-    } else if (rc == 1) { gtk_main_quit(); }
+    } else if (rc == 1) gtk_main_quit();
+    else if (k == 1 && hw->da) gtk_widget_queue_draw(hw->da);
     return TRUE;
 }
 static gboolean hud_mot(GtkWidget *w, GdkEventMotion *ev, gpointer ud) {
@@ -360,16 +361,21 @@ static gboolean hud_mot(GtkWidget *w, GdkEventMotion *ev, gpointer ud) {
 }
 static gboolean hud_tick(gpointer ud) {
     hud_win_t *hw = (hud_win_t *)ud;
-    if (hw && hw->on_tick && hw->on_tick(hw->ctx)) {
-        if (hw->da) gtk_widget_queue_draw(hw->da);
-        return G_SOURCE_CONTINUE;
-    }
+    if (hw && hw->on_tick && hw->on_tick(hw->ctx)) { if (hw->da) gtk_widget_queue_draw(hw->da); return G_SOURCE_CONTINUE; }
     if (hw) hw->tid = 0;
     return G_SOURCE_REMOVE;
 }
 static gboolean hud_del(GtkWidget *w, GdkEvent *e, gpointer ud) { (void)w; (void)e; (void)ud; gtk_main_quit(); return TRUE; }
 static gboolean hud_key(GtkWidget *w, GdkEventKey *ev, gpointer ud) {
-    (void)w; (void)ud; if (ev->keyval == 0xFF1B) { gtk_main_quit(); return TRUE; } return FALSE;
+    (void)w; hud_win_t *hw = (hud_win_t *)ud;
+    if (ev->keyval == 0xFF1B) { gtk_main_quit(); return TRUE; }
+    if (hw && hw->on_mouse) {
+        int rc = hw->on_mouse(hw->ctx, 9, (int)ev->keyval, (int)ev->state, 0);
+        if (rc == 1) gtk_main_quit();
+        else if (rc == 3 && hw->da) gtk_widget_queue_draw(hw->da);
+        if (rc) return TRUE;
+    }
+    return FALSE;
 }
 
 void tomoyo_cap_rec_hud_redraw(void) { if (g_hud && g_hud->da) gtk_widget_queue_draw(g_hud->da); }
@@ -378,8 +384,7 @@ void tomoyo_cap_rec_hud_resize(int w, int h) {
     g_hud->lw = w; g_hud->lh = h;
     if (g_hud->max_w > w + 8 && g_hud->lx > g_hud->max_w - w - 6) g_hud->lx = g_hud->max_w - w - 6;
     if (g_hud->max_h > h + 8 && g_hud->ly > g_hud->max_h - h - 6) g_hud->ly = g_hud->max_h - h - 6;
-    gtk_widget_set_size_request(g_hud->win, w, h);
-    gtk_window_resize(GTK_WINDOW(g_hud->win), w, h);
+    gtk_widget_set_size_request(g_hud->win, w, h); gtk_window_resize(GTK_WINDOW(g_hud->win), w, h);
     if (g_hud->is_wl && g_hud->wl.ls) update_layer_geom(g_hud->win, g_hud->wl.ls, w, h, g_hud->lx, g_hud->ly);
 }
 void tomoyo_cap_rec_hud_quit(void) { gtk_main_quit(); }
@@ -396,19 +401,15 @@ void tomoyo_cap_rec_hud_run(
     double sx = (is_wl && snap_w > 0 && mg.width > 0) ? (double)mg.width / (double)snap_w : 1.0;
     double sy = (is_wl && snap_h > 0 && mg.height > 0) ? (double)mg.height / (double)snap_h : 1.0;
     hud_win_t hw; memset(&hw, 0, sizeof(hw));
-    hw.ctx = ctx; hw.on_draw = on_draw; hw.on_mouse = on_mouse; hw.on_tick = on_tick;
-    hw.is_wl = is_wl; hw.lw = w; hw.lh = h;
+    hw.ctx = ctx; hw.on_draw = on_draw; hw.on_mouse = on_mouse; hw.on_tick = on_tick; hw.is_wl = is_wl; hw.lw = w; hw.lh = h;
     hw.max_w = mg.width > 0 ? mg.width : 1920; hw.max_h = mg.height > 0 ? mg.height : 1080;
     hw.lx = (int)(x * sx + 0.5); hw.ly = (int)(y * sy + 0.5);
-    if (hw.lx < 4) hw.lx = 4;
-    if (hw.lx > hw.max_w - w - 4) hw.lx = hw.max_w - w - 4;
-    if (hw.ly < 4) hw.ly = 4;
-    if (hw.ly > hw.max_h - h - 4) hw.ly = hw.max_h - h - 4;
+    if (hw.lx < 4) hw.lx = 4; else if (hw.lx > hw.max_w - w - 4) hw.lx = hw.max_w - w - 4;
+    if (hw.ly < 4) hw.ly = 4; else if (hw.ly > hw.max_h - h - 4) hw.ly = hw.max_h - h - 4;
     g_hud = &hw;
     hw.win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_title(GTK_WINDOW(hw.win), title ? title : "Tomoyo 录屏控制");
-    GdkScreen *scr = gdk_screen_get_default();
-    GdkVisual *vis = scr ? gdk_screen_get_rgba_visual(scr) : NULL;
+    GdkScreen *scr = gdk_screen_get_default(); GdkVisual *vis = scr ? gdk_screen_get_rgba_visual(scr) : NULL;
     if (vis) gtk_widget_set_visual(hw.win, vis);
     gtk_widget_set_app_paintable(hw.win, TRUE);
     hw.da = gtk_drawing_area_new();
@@ -418,25 +419,20 @@ void tomoyo_cap_rec_hud_run(
     g_signal_connect(hw.da, "button-press-event", G_CALLBACK(hud_btn), &hw);
     g_signal_connect(hw.da, "button-release-event", G_CALLBACK(hud_btn), &hw);
     g_signal_connect(hw.da, "motion-notify-event", G_CALLBACK(hud_mot), &hw);
-    g_signal_connect(hw.win, "key-press-event", G_CALLBACK(hud_key), NULL);
+    g_signal_connect(hw.win, "key-press-event", G_CALLBACK(hud_key), &hw);
     g_signal_connect(hw.win, "delete-event", G_CALLBACK(hud_del), NULL);
     if (is_wl) {
-        attach_layer_surface(hw.win, 3, w, h, hw.lx, hw.ly, 0, "tomoyo-rec-hud", &hw.wl);
+        int kb = wl_proxy_get_version(g_wl_shell) >= 4 ? 2 : 0;
+        attach_layer_surface(hw.win, 3, w, h, hw.lx, hw.ly, kb, "tomoyo-rec-hud", &hw.wl);
     } else {
-        gtk_window_set_decorated(GTK_WINDOW(hw.win), FALSE);
-        gtk_window_set_resizable(GTK_WINDOW(hw.win), FALSE);
-        gtk_window_set_keep_above(GTK_WINDOW(hw.win), TRUE);
-        gtk_window_set_skip_taskbar_hint(GTK_WINDOW(hw.win), TRUE);
-        gtk_window_set_default_size(GTK_WINDOW(hw.win), w, h);
-        gtk_widget_set_size_request(hw.win, w, h);
+        gtk_window_set_decorated(GTK_WINDOW(hw.win), FALSE); gtk_window_set_resizable(GTK_WINDOW(hw.win), FALSE);
+        gtk_window_set_keep_above(GTK_WINDOW(hw.win), TRUE); gtk_window_set_skip_taskbar_hint(GTK_WINDOW(hw.win), TRUE);
+        gtk_window_set_default_size(GTK_WINDOW(hw.win), w, h); gtk_widget_set_size_request(hw.win, w, h);
         gtk_window_move(GTK_WINDOW(hw.win), hw.lx, hw.ly);
     }
     gtk_widget_show_all(hw.win);
     hw.tid = g_timeout_add(150, hud_tick, &hw);
     gtk_main();
     if (hw.tid) { g_source_remove(hw.tid); hw.tid = 0; }
-    destroy_layer_surface(&hw.wl.ls);
-    gtk_widget_destroy(hw.win);
-    tomoyo_cap_rec_borders_hide();
-    g_hud = NULL;
+    destroy_layer_surface(&hw.wl.ls); gtk_widget_destroy(hw.win); tomoyo_cap_rec_borders_hide(); g_hud = NULL;
 }

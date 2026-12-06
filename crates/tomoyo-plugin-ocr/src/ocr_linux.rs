@@ -23,60 +23,112 @@ pub fn available_ocr_languages_linux() -> Vec<String> {
         .collect()
 }
 
-fn decode_png_bgra(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
-    let file = std::fs::File::open(path).map_err(|e| format!("open png: {e}"))?;
-    let mut dec = png::Decoder::new(std::io::BufReader::new(file));
-    dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-    let mut reader = dec.read_info().map_err(|e| format!("decode png info: {e}"))?;
-    let mut buf = vec![0u8; reader.output_buffer_size().unwrap_or(0)];
-    let info = reader.next_frame(&mut buf).map_err(|e| format!("decode png frame: {e}"))?;
-    let (w, h) = (info.width, info.height);
+fn unfilter_png_row(filt: u8, row: &mut [u8], prev: &[u8], bpp: usize) -> Result<(), String> {
+    match filt {
+        0 => {}
+        1 => for i in bpp..row.len() { row[i] = row[i].wrapping_add(row[i - bpp]); }
+        2 => for i in 0..row.len() { row[i] = row[i].wrapping_add(prev[i]); }
+        3 => for i in 0..row.len() {
+            let l = if i >= bpp { row[i - bpp] as u16 } else { 0 };
+            row[i] = row[i].wrapping_add(((l + prev[i] as u16) / 2) as u8);
+        }
+        4 => for i in 0..row.len() {
+            let (a, b, c) = (
+                if i >= bpp { row[i - bpp] as i32 } else { 0 },
+                prev[i] as i32,
+                if i >= bpp { prev[i - bpp] as i32 } else { 0 },
+            );
+            let p = a + b - c;
+            let paeth = match ((p - a).abs(), (p - b).abs(), (p - c).abs()) {
+                (da, db, dc) if da <= db && da <= dc => a,
+                (_, db, dc) if db <= dc => b,
+                _ => c,
+            };
+            row[i] = row[i].wrapping_add(paeth as u8);
+        }
+        _ => return Err("不支持的 PNG 滤镜类型".into()),
+    }
+    Ok(())
+}
+
+pub(crate) fn decode_png_bytes_bgra(raw: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    use std::io::Read;
+    if raw.len() < 33 || &raw[0..8] != b"\x89PNG\r\n\x1a\n" { return Err("无效 PNG 文件头".into()); }
+    let (mut pos, mut w, mut h, mut bpp, mut idat) = (8usize, 0u32, 0u32, 0usize, Vec::new());
+    while pos + 12 <= raw.len() {
+        let len = u32::from_be_bytes([raw[pos], raw[pos + 1], raw[pos + 2], raw[pos + 3]]) as usize;
+        let kind = &raw[pos + 4..pos + 8];
+        let d0 = pos + 8;
+        if d0 + len + 4 > raw.len() { break; }
+        let data = &raw[d0..d0 + len];
+        if kind == b"IHDR" && data.len() >= 13 {
+            w = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
+            h = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
+            if data[8] != 8 || data[12] != 0 { return Err("仅直接解码 8bit 非隔行 PNG".into()); }
+            bpp = match data[9] { 0 => 1, 2 => 3, 4 => 2, 6 => 4, _ => return Err("非灰度/RGB PNG".into()) };
+        } else if kind == b"IDAT" {
+            idat.extend_from_slice(data);
+        } else if kind == b"IEND" {
+            break;
+        }
+        pos = d0 + len + 4;
+    }
+    let stride = (w as usize).checked_mul(bpp).ok_or("PNG 尺寸溢出")?;
+    let need = (stride + 1).checked_mul(h as usize).ok_or("PNG 尺寸溢出")?;
+    if w == 0 || h == 0 || bpp == 0 || idat.is_empty() { return Err("缺少有效 IHDR/IDAT".into()); }
+    let mut inflated = Vec::with_capacity(need);
+    flate2::read::ZlibDecoder::new(idat.as_slice()).read_to_end(&mut inflated).map_err(|e| format!("zlib 解压失败: {e}"))?;
+    if inflated.len() < need { return Err("PNG 像素数据不完整".into()); }
     let mut bgra = Vec::with_capacity((w as usize) * (h as usize) * 4);
-    match info.color_type {
-        png::ColorType::Rgba => {
-            for px in buf[..info.buffer_size()].as_chunks::<4>().0 {
-                bgra.extend_from_slice(&[px[2], px[1], px[0], 255]);
-            }
+    let mut prev = vec![0u8; stride];
+    for r in 0..(h as usize) {
+        let off = r * (stride + 1);
+        let filt = inflated[off];
+        let row = &mut inflated[off + 1..off + 1 + stride];
+        unfilter_png_row(filt, row, &prev, bpp)?;
+        prev.copy_from_slice(row);
+        for px in row.chunks_exact(bpp) {
+            let (b, g, r) = match bpp { 1 | 2 => (px[0], px[0], px[0]), _ => (px[2], px[1], px[0]) };
+            bgra.extend_from_slice(&[b, g, r, 255]);
         }
-        png::ColorType::Rgb => {
-            for px in buf[..info.buffer_size()].as_chunks::<3>().0 {
-                bgra.extend_from_slice(&[px[2], px[1], px[0], 255]);
-            }
-        }
-        png::ColorType::GrayscaleAlpha => {
-            for px in buf[..info.buffer_size()].as_chunks::<2>().0 {
-                bgra.extend_from_slice(&[px[0], px[0], px[0], 255]);
-            }
-        }
-        png::ColorType::Grayscale => {
-            for &g in &buf[..info.buffer_size()] {
-                bgra.extend_from_slice(&[g, g, g, 255]);
-            }
-        }
-        _ => return Err("不支持的 PNG 像素格式".into()),
     }
     Ok((w, h, bgra))
 }
 
+pub(crate) fn parse_ppm_p6_bgra(raw: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    if !raw.starts_with(b"P6") { return Err("无效 PPM 头".into()); }
+    let (mut i, mut toks) = (2usize, [0u32; 3]);
+    for tok in &mut toks {
+        loop {
+            while i < raw.len() && raw[i].is_ascii_whitespace() { i += 1; }
+            if i < raw.len() && raw[i] == b'#' { while i < raw.len() && raw[i] != b'\n' { i += 1; } } else { break; }
+        }
+        let s = i;
+        while i < raw.len() && !raw[i].is_ascii_whitespace() { i += 1; }
+        *tok = std::str::from_utf8(&raw[s..i]).ok().and_then(|v| v.parse().ok()).ok_or("无效 PPM 参数")?;
+    }
+    if i >= raw.len() || !raw[i].is_ascii_whitespace() || toks[2] != 255 { return Err("不支持的 PPM 格式".into()); }
+    let pixels = &raw[i + 1..];
+    let need = (toks[0] as usize).checked_mul(toks[1] as usize).and_then(|n| n.checked_mul(3)).ok_or("PPM 尺寸溢出")?;
+    if pixels.len() < need { return Err("PPM 像素数据不足".into()); }
+    let mut bgra = Vec::with_capacity((toks[0] as usize) * (toks[1] as usize) * 4);
+    for px in pixels[..need].as_chunks::<3>().0 { bgra.extend_from_slice(&[px[2], px[1], px[0], 255]); }
+    Ok((toks[0], toks[1], bgra))
+}
+
 fn decode_image_bgra_linux(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
-    let is_png = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("png"));
-    if is_png && let Ok(res) = decode_png_bgra(path) {
+    if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("png"))
+        && let Ok(bytes) = std::fs::read(path)
+        && let Ok(res) = decode_png_bytes_bgra(&bytes)
+    {
         return Ok(res);
     }
-    let tmp = std::env::temp_dir().join(format!("tomoyo_ocr_dec_{}.png", std::process::id()));
-    let st = Command::new("ffmpeg")
-        .args(["-y", "-loglevel", "error", "-i"])
-        .arg(path)
-        .args(["-frames:v", "1"])
-        .arg(&tmp)
-        .status()
-        .map_err(|e| format!("调用 ffmpeg 转码失败: {e}"))?;
-    let res = if st.success() { decode_png_bgra(&tmp) } else { Err("ffmpeg 转码失败".into()) };
-    let _ = std::fs::remove_file(&tmp);
-    res
+    let out = Command::new("ffmpeg")
+        .args(["-loglevel", "error", "-i"]).arg(path)
+        .args(["-frames:v", "1", "-pix_fmt", "rgb24", "-f", "image2pipe", "-vcodec", "ppm", "-"])
+        .output().map_err(|e| format!("调用 ffmpeg 转码失败: {e}"))?;
+    if !out.status.success() { return Err("ffmpeg 转码失败".into()); }
+    parse_ppm_p6_bgra(&out.stdout)
 }
 
 /// Parses `tesseract <img > stdout tsv` output into `(raw_lines, cleaned_lines, boxes, tsv_text)`.
@@ -289,5 +341,24 @@ malformed_row_ignored";
         assert_eq!(boxes[0], OcrBox { x0: 20, y0: 20, x1: 60, y1: 40, text: "名称".into(), line_idx: 0, conf: 0.955 });
         assert_eq!(boxes[5].line_idx, 2);
         assert_eq!(tsv, "名称\tTomoyo\n版本\tv4.0\n\n你好世界");
+    }
+
+    #[test]
+    fn decodes_minimal_png_and_ppm_to_bgra() {
+        use std::io::Write;
+        let mut png = Vec::from(&b"\x89PNG\r\n\x1a\n"[..]);
+        let mut chunk = |tag: &[u8; 4], data: &[u8]| {
+            png.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            png.extend_from_slice(tag);
+            png.extend_from_slice(data);
+            png.extend_from_slice(&[0u8; 4]);
+        };
+        chunk(b"IHDR", &[0, 0, 0, 2, 0, 0, 0, 1, 8, 2, 0, 0, 0]);
+        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        enc.write_all(&[1, 10, 20, 30, 5, 0, 0]).unwrap();
+        chunk(b"IDAT", &enc.finish().unwrap());
+        chunk(b"IEND", &[]);
+        assert_eq!(decode_png_bytes_bgra(&png).unwrap(), (2, 1, vec![30, 20, 10, 255, 30, 20, 15, 255]));
+        assert_eq!(parse_ppm_p6_bgra(b"P6\n2 1\n255\n\x0a\x14\x1e\x28\x32\x3c").unwrap(), (2, 1, vec![30, 20, 10, 255, 60, 50, 40, 255]));
     }
 }

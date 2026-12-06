@@ -10,7 +10,7 @@
 ### 1.1 规模双水位（由 `scripts/check_hygiene.mjs` 单引擎守门，`scripts/check_hygiene.ps1` 透传调用）
 | 维度 | 软提醒水位 (Advisory) | CI 硬红线 (Hard Fail) | 处理方式 |
 |---|---|---|---|
-| 单源码文件行数（`.rs` / `.c` / `.h` / `.m` / `.svelte` / `.ts` / `.js` / `.mjs` / `.css` / `.py`） | `> 380 行` 输出警告（棘轮总篇数 `≤ 52`） | **`≤ 450 行`** | 超限按单一职责拆分为专责子模块；新增文件优先保持 `≤ 380 行` 防止软水位蔓延 |
+| 单源码文件行数（`.rs` / `.c` / `.h` / `.m` / `.svelte` / `.ts` / `.js` / `.mjs` / `.css` / `.py`） | `> 380 行` 输出警告（棘轮总篇数 `≤ 45`） | **`≤ 450 行`** | 超限按单一职责拆分为专责子模块；新增文件优先保持 `≤ 380 行` 防止软水位蔓延 |
 | 单个函数 / 方法体行数 | `≤ 45 行` | **`≤ 80 行`**（由 [`clippy.toml`](../clippy.toml) 守门） | 提取命名清晰的辅助函数，避免深层分支嵌套 |
 | 单个 `struct` 字段数 | `≤ 12 个` | **`≤ 20 个`** | 将内聚状态聚合为子结构体（如 `WindowGeometry`、`InteractionState`） |
 | 单次 `unsafe` 块范围 | 最小化 | 仅包裹单组关联 FFI 调用 | Linux C shim 与 Win32 句柄统一封装 RAII `Drop`，C 层开启 `-Wall -Wextra -Werror` |
@@ -72,7 +72,7 @@ WebView 前端位于 `frontend/`，通过 Vite + `vite-plugin-singlefile` 编译
 
 仓库通过 **Git Hooks（`.githooks/`）+ 构建期卫生门禁 + 磁盘定时回收 + 运行时数据预算** 形成本地与 CI 同构的自动化闭环（一键激活：`node scripts/setup-governance.mjs --install-timer`）：
 1. **本地提交强拦截（[`.githooks/pre-commit`](../.githooks/pre-commit) / [`pre-push`](../.githooks/pre-push)）**：
-   - `pre-commit`：拦截 `> 2 MB` 的非白名单误提交大文件，并自动运行 `node scripts/check_hygiene.mjs`（含行数棘轮 `≤ 52` 软上限、零禁引入 crate/npm、产物限额、WebView IPC 契约及跨平台 LF/双端 worker 校验）；
+   - `pre-commit`：拦截 `> 2 MB` 的非白名单误提交大文件，并自动运行 `node scripts/check_hygiene.mjs`（含行数棘轮 `≤ 45` 软上限、零禁引入 crate/npm、产物限额、WebView IPC 契约及跨平台 LF/双端 worker 校验）；
    - `pre-push`：自动运行 `node scripts/check_hygiene.mjs`、`node scripts/verify-release-readiness.mjs` 与 `RUSTFLAGS="-D warnings" cargo clippy --workspace --all-targets -- -D warnings`。
 2. **本地磁盘增量自洁（[`scripts/workspace-gc.mjs`](../scripts/workspace-gc.mjs)）**：支持 `--dry-run` / `--apply --max-age-days=7` / `--prune-debug-all` 安全清理陈旧 `target/debug` 指纹与增量缓存，配合 Linux `systemd --user` `tomoyo-workspace-gc.timer` 每周低优先级自动清扫。
 3. **运行时存储自限与健康检查**：`official-clipboard` 在启动与写入剪枝时强制执行 `clipboard-images` `48 MB` LRU 字节预算与孤儿 PNG 清扫；`tomoyo-cli doctor` 实时诊断本地存储占用、Git Hooks 激活状态及跨平台 EOL 漂移。

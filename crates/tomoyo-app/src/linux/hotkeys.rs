@@ -2,8 +2,8 @@
 
 use crate::linux::ipc::schedule_on_ui;
 use crate::linux::portal_hotkeys::{
-    apply_portal_trigger_updates, build_portal_slots, kga_service_available,
-    parse_portal_trigger_pairs, spec_to_qt_key, PortalHotkeyHandle,
+    apply_portal_trigger_updates, kga_service_available, parse_portal_trigger_pairs, spec_to_qt_key,
+    PortalHotkeyHandle,
 };
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::{Arc, Mutex};
@@ -234,8 +234,12 @@ impl HotkeyManager {
             ..Default::default()
         };
 
-        if self.kga.is_null() && self.portal.is_some() {
-            self.register_via_portal(cfg, plugin_host, &mut health);
+        if self.kga.is_null() && let Some(portal) = self.portal.take() {
+            let (label, conflict) = portal.sync_portal_slots(cfg, plugin_host, &mut health, &mut self.registered_ids, &self.slots);
+            self.portal = Some(portal);
+            self.active_label = label;
+            self.conflict_msg = conflict;
+            if let Ok(mut lh) = self.last_health.lock() { *lh = health.clone(); }
             save_hotkey_health(&health);
             return;
         }
@@ -361,53 +365,19 @@ impl HotkeyManager {
             HotkeySlotStatus { spec: trimmed.into(), ok: false, reason, ..Default::default() }
         }
     }
-    fn register_via_portal(
-        &mut self,
-        cfg: &TomoyoConfig,
-        plugin_host: &PluginHost,
-        health: &mut HotkeyHealthReport,
-    ) {
-        let main_spec = cfg.hotkey.trim().to_string();
-        let (portal_slots, action_pairs) = build_portal_slots(cfg, plugin_host);
-        let bound = self.portal.as_ref().is_some_and(|p| p.bind(&portal_slots));
-        if bound {
-            if let Ok(mut list) = self.slots.lock() {
-                for (id, act) in action_pairs {
-                    self.registered_ids.push(id.clone());
-                    list.push((id, act));
-                }
-            }
-            if let Some(p) = self.portal.as_ref() {
-                let _ = p.request_list();
-            }
-        }
-        let summary: Vec<String> = portal_slots
-            .iter()
-            .map(|slot| format!("{}={}({})", slot.id, slot.trigger, if bound { "ok" } else { "fail" }))
-            .collect();
-        self.active_label = main_spec.clone();
-        health.main = HotkeySlotStatus {
-            spec: main_spec.clone(),
-            active: if bound { main_spec } else { String::new() },
-            ok: bound,
-            reason: if bound {
-                "已通过 XDG Wayland GlobalShortcuts Portal 绑定".into()
-            } else {
-                "XDG GlobalShortcuts Portal 绑定失败".into()
-            },
-            ..Default::default()
-        };
-        health.clipboard = HotkeySlotStatus { disabled: true, ..Default::default() };
-        health.translate = HotkeySlotStatus { disabled: true, ..Default::default() };
-        health.capture = HotkeySlotStatus { disabled: true, ..Default::default() };
-        health.pin = HotkeySlotStatus { disabled: true, ..Default::default() };
-        health.ocr = HotkeySlotStatus { disabled: true, ..Default::default() };
-        health.record = HotkeySlotStatus { disabled: true, ..Default::default() };
-        if let Ok(mut lh) = self.last_health.lock() {
-            *lh = health.clone();
-        }
-        self.conflict_msg = (!bound).then(|| health.main.reason.clone());
-        tracing::info!("Linux XDG GlobalShortcuts Portal synced: {}", summary.join(", "));
+}
+
+pub(super) fn make_portal_main_status(main_spec: &str, bound: bool) -> HotkeySlotStatus {
+    HotkeySlotStatus {
+        spec: main_spec.into(),
+        active: if bound { main_spec.into() } else { String::new() },
+        ok: bound,
+        reason: if bound {
+            "已通过 XDG Wayland GlobalShortcuts Portal 绑定".into()
+        } else {
+            "XDG GlobalShortcuts Portal 绑定失败".into()
+        },
+        ..Default::default()
     }
 }
 

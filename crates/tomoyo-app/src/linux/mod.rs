@@ -1,5 +1,6 @@
 //! Native Linux GTK3 + Cairo + Pango + KGlobalAccel shell backend for `tomoyo-app`.
 
+mod hotkey_avoid;
 mod hotkeys;
 mod ipc;
 mod portal_hotkeys;
@@ -8,10 +9,13 @@ mod render_sidebar;
 mod scrollbar_ctrl;
 mod shell_commands;
 mod shell_events;
+mod shell_flows;
+mod shell_lifecycle;
 mod shell_menus;
 mod shell_query;
 mod shell_state;
 mod sidebar_ctrl;
+mod sidebar_menu;
 mod super_panel_linux;
 mod window_geom;
 

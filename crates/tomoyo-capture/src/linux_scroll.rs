@@ -3,7 +3,7 @@
 use crate::annotate::AnnotColor;
 use crate::export::copy_bgra_to_clipboard;
 use crate::linux_record::{load_matching_token, resolve_portal_crop, take_cstr};
-use crate::linux_scroll_session::{normalize_frame_bgra, ScrollSession};
+use crate::linux_scroll_session::{normalize_frame_bgra, render_scroll_preview_bgra, ScrollSession};
 use crate::overlay_icons::{draw_capsule, fill_circle_aa, fill_rounded_rect_aa, stroke_rounded_rect_aa};
 use crate::screen::ScreenRect;
 use crate::stitch::ScrollAxis;
@@ -27,6 +27,7 @@ unsafe extern "C" {
         on_mouse: unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_int) -> c_int,
         on_tick: unsafe extern "C" fn(*mut c_void) -> c_int,
     );
+    fn tomoyo_cap_rec_hud_resize(w: c_int, h: c_int);
     fn tomoyo_cap_cairo_blit_bgra(cr: *mut c_void, bgra: *const u8, w: c_int, h: c_int, dw: c_int, dh: c_int);
     fn tomoyo_cap_pango_draw(
         cr: *mut c_void, font: *const c_char, rgb: u32, align: c_int, wrap: c_int,
@@ -88,7 +89,11 @@ fn grab_x11_crop(r: ScreenRect, dst: &mut Vec<u8>) -> Option<(u32, u32)> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ScrollCmd { Axis, Undo, Pin, Save, Copy, Cancel }
+enum ScrollCmd { Axis, Preview, Undo, Pin, Save, Copy, Cancel }
+
+const HUD_W: i32 = 596;
+const HUD_BAR_H: i32 = 46;
+const HUD_EXPANDED_H: i32 = 164;
 
 struct HudCtx {
     pw: *mut c_void,
@@ -101,23 +106,53 @@ struct HudCtx {
     scratch: Vec<u8>,
     session: ScrollSession,
     hud_buf: Vec<u8>,
-    buttons: [(ScrollCmd, ScreenRect, &'static str, bool, bool); 6],
+    preview_open: bool,
+    preview_buf: Vec<u8>,
+    preview_key: (usize, u32, u32, u8, i32, i32),
+    buttons: [(ScrollCmd, ScreenRect, &'static str, bool, bool); 7],
     hovered: Option<usize>,
     tick_phase: u32,
     outcome: ScrollOutcome,
 }
 
 impl HudCtx {
-    fn hud_buttons(w: i32, axis: ScrollAxis) -> [(ScrollCmd, ScreenRect, &'static str, bool, bool); 6] {
+    fn hud_buttons(w: i32, axis: ScrollAxis, preview_open: bool) -> [(ScrollCmd, ScreenRect, &'static str, bool, bool); 7] {
         let ax_lbl = if axis == ScrollAxis::Vertical { "纵向" } else { "横向" };
+        let pv_lbl = if preview_open { "收起" } else { "预览" };
         [
-            (ScrollCmd::Axis, ScreenRect { x: w - 310, y: 9, w: 46, h: 28 }, ax_lbl, false, false),
+            (ScrollCmd::Axis, ScreenRect { x: w - 362, y: 9, w: 46, h: 28 }, ax_lbl, false, false),
+            (ScrollCmd::Preview, ScreenRect { x: w - 310, y: 9, w: 46, h: 28 }, pv_lbl, false, false),
             (ScrollCmd::Undo, ScreenRect { x: w - 258, y: 9, w: 46, h: 28 }, "撤销", false, false),
             (ScrollCmd::Pin, ScreenRect { x: w - 206, y: 9, w: 46, h: 28 }, "贴图", false, false),
             (ScrollCmd::Save, ScreenRect { x: w - 154, y: 9, w: 46, h: 28 }, "另存", false, false),
             (ScrollCmd::Copy, ScreenRect { x: w - 102, y: 9, w: 64, h: 28 }, "✓ 复制", true, false),
             (ScrollCmd::Cancel, ScreenRect { x: w - 32, y: 9, w: 24, h: 28 }, "✕", false, true),
         ]
+    }
+
+    fn toggle_preview(&mut self) {
+        self.preview_open = !self.preview_open;
+        let nh = if self.preview_open { HUD_EXPANDED_H } else { HUD_BAR_H };
+        unsafe { tomoyo_cap_rec_hud_resize(HUD_W, nh); }
+    }
+
+    fn blit_preview(&mut self, w: i32, h: i32) {
+        let (pw, ph) = (w - 16, h - 56);
+        if !self.preview_open || pw < 32 || ph < 24 { return; }
+        let c = &self.session.canvas;
+        let key = (c.frames, c.width, c.height, u8::from(c.axis == ScrollAxis::Horizontal), pw, ph);
+        if self.preview_key != key || self.preview_buf.len() != (pw as usize) * (ph as usize) * 4 {
+            self.preview_buf = render_scroll_preview_bgra(c, pw as u32, ph as u32);
+            self.preview_key = key;
+        }
+        let row_bytes = (pw as usize) * 4;
+        for py in 0..(ph as usize) {
+            let dst = ((48 + py) * (w as usize) + 8) * 4;
+            let src = py * row_bytes;
+            if dst + row_bytes <= self.hud_buf.len() && src + row_bytes <= self.preview_buf.len() {
+                self.hud_buf[dst..dst + row_bytes].copy_from_slice(&self.preview_buf[src..src + row_bytes]);
+            }
+        }
     }
 }
 
@@ -145,8 +180,8 @@ unsafe extern "C" fn on_scroll_draw(ctx: *mut c_void, cr: *mut c_void, w: c_int,
     let dot = if st.session.limit_hit { AnnotColor(0xF5, 0x9E, 0x0B) }
         else if (st.tick_phase % 6) < 3 { AnnotColor(0x10, 0xB9, 0x81) }
         else { AnnotColor(0x05, 0x96, 0x69) };
-    fill_circle_aa(&mut st.hud_buf, w, h, 18.0, h as f32 * 0.5, 5.0, dot, 1.0);
-    st.buttons = HudCtx::hud_buttons(w, st.session.canvas.axis);
+    fill_circle_aa(&mut st.hud_buf, w, h, 18.0, HUD_BAR_H as f32 * 0.5, 5.0, dot, 1.0);
+    st.buttons = HudCtx::hud_buttons(w, st.session.canvas.axis, st.preview_open);
     for (i, &(cmd, br, _, accent, danger)) in st.buttons.iter().enumerate() {
         let dis = (cmd == ScrollCmd::Undo && !st.session.canvas.can_undo())
             || (cmd == ScrollCmd::Axis && st.session.canvas.frames > 1);
@@ -161,6 +196,7 @@ unsafe extern "C" fn on_scroll_draw(ctx: *mut c_void, cr: *mut c_void, w: c_int,
             stroke_rounded_rect_aa(&mut st.hud_buf, w, h, br, 6.0, 1.0, AnnotColor(0x38, 0x3D, 0x4F), if dis { 0.4 } else { 0.9 });
         }
     }
+    st.blit_preview(w, h);
     unsafe { tomoyo_cap_cairo_blit_bgra(cr, st.hud_buf.as_ptr(), w, h, w, h); }
     let fnt = CString::new("sans-serif 12px").unwrap();
     let msg = st.session.note.as_ref().filter(|(_, t)| Instant::now() < *t).map(|(s, _)| s.clone()).unwrap_or_else(|| {
@@ -169,7 +205,7 @@ unsafe extern "C" fn on_scroll_draw(ctx: *mut c_void, cr: *mut c_void, w: c_int,
         format!("{ax} · {}帧 · {}×{}", c.frames, c.width, c.height)
     });
     if let Ok(cs) = CString::new(msg) {
-        unsafe { tomoyo_cap_pango_draw(cr, fnt.as_ptr(), 0xF8FAFC, 0, 0, cs.as_ptr(), 30.0, 0.0, (w - 348).max(80) as f64, h as f64); }
+        unsafe { tomoyo_cap_pango_draw(cr, fnt.as_ptr(), 0xF8FAFC, 0, 0, cs.as_ptr(), 30.0, 0.0, (w - 400).max(80) as f64, HUD_BAR_H as f64); }
     }
     for &(cmd, br, txt, accent, danger) in &st.buttons {
         let dis = (cmd == ScrollCmd::Undo && !st.session.canvas.can_undo())
@@ -183,12 +219,27 @@ unsafe extern "C" fn on_scroll_draw(ctx: *mut c_void, cr: *mut c_void, w: c_int,
 
 unsafe extern "C" fn on_scroll_mouse(ctx: *mut c_void, kind: c_int, x: c_int, y: c_int, btn: c_int) -> c_int {
     let st = unsafe { &mut *(ctx as *mut HudCtx) };
+    if kind == 9 {
+        let ctrl = (y & (1 << 2)) != 0;
+        let kv = x as u32;
+        if ctrl && matches!(kv, 0x007A | 0x005A) { st.session.undo(); return 3; }
+        if !ctrl && matches!(kv, 0x0068 | 0x0048) { st.session.toggle_axis(); return 3; }
+        if !ctrl && matches!(kv, 0x0070 | 0x0050) { st.toggle_preview(); return 3; }
+        if matches!(kv, 0xFF0D | 0xFF8D) {
+            let c = &st.session.canvas;
+            let _ = copy_bgra_to_clipboard(c.width, c.height, &c.bgra);
+            st.outcome = ScrollOutcome::Done;
+            return 1;
+        }
+        return 0;
+    }
     let hit = st.buttons.iter().position(|(_, r, _, _, _)| r.contains(x, y));
     if kind == 5 { st.hovered = hit; return 0; }
     if kind == 1 && btn == 1 {
         let Some(idx) = hit else { return 2; };
         match st.buttons[idx].0 {
             ScrollCmd::Axis => { st.session.toggle_axis(); }
+            ScrollCmd::Preview => { st.toggle_preview(); }
             ScrollCmd::Undo => { st.session.undo(); }
             ScrollCmd::Pin => {
                 let c = &mut st.session.canvas;
@@ -271,7 +322,7 @@ pub fn run_scroll_capture(req: ScrollRequest) -> Result<ScrollOutcome, String> {
         (cw, ch, false, cr, cr)
     };
 
-    let (hud_w, hud_h) = (540, 46);
+    let (hud_w, hud_h) = (HUD_W, HUD_EXPANDED_H);
     let hud_x = (border_rect.x + (border_rect.w - hud_w) / 2).clamp(12, (req.snap_w - hud_w - 12).max(12));
     let hud_y = if border_rect.bottom() + hud_h + 18 <= req.snap_h { border_rect.bottom() + 12 }
         else if border_rect.y >= hud_h + 18 { border_rect.y - hud_h - 12 }
@@ -283,7 +334,8 @@ pub fn run_scroll_capture(req: ScrollRequest) -> Result<ScrollOutcome, String> {
         fw, fh, scratch: vec![0u8; first.len()],
         session: ScrollSession::new(ScrollAxis::Vertical, fw, fh, first),
         hud_buf: vec![0u8; (hud_w * hud_h * 4) as usize],
-        buttons: HudCtx::hud_buttons(hud_w, ScrollAxis::Vertical),
+        preview_open: true, preview_buf: Vec::new(), preview_key: (0, 0, 0, 0, 0, 0),
+        buttons: HudCtx::hud_buttons(hud_w, ScrollAxis::Vertical, true),
         hovered: None, tick_phase: 0, outcome: ScrollOutcome::Done,
     });
     let title = CString::new("Tomoyo 滚动长截图").unwrap();

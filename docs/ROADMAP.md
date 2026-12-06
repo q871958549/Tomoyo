@@ -28,7 +28,10 @@
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│  v4.1~v5.0 · [Stage 5 · Wave 1~4 ✅] 统一纯 CPU DirectWrite · 棘轮≤66       │
+│  v4.0.2 · [Linux 齐平与工程降压 ✅] 零轮询全屏/远控热键避让 · 长截图实时预览│
+│           与快捷键 · 超级面板焦点/Wayland选区修复 · 7热点拆解(棘轮≤45)      │
+├──────────────────────────────────────────────────────────────────────────────┤
+│  v4.1~v5.0 · [Stage 5 · Wave 1~4 ✅] 统一纯 CPU DirectWrite · 双端 LF 契约 │
 │             settings 291.8KB 瘦身 · 截图微调/多格式另存 · 贴图点击穿透       │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  v4.0.0 · [Wave 1 + Wave 2 就绪 ✅] GlobalShortcuts Portal 闭环 · 契约冻结   │
@@ -575,6 +578,25 @@
       - **长截图 2.1 文档/横向全景重构与无框自适应预览（[`stitch.rs`](../crates/tomoyo-capture/src/stitch.rs) + [`stitch_match.rs`](../crates/tomoyo-capture/src/stitch_match.rs) + [`scroll_preview.rs`](../crates/tomoyo-capture/src/scroll_preview.rs) + [`scroll_hud.rs`](../crates/tomoyo-capture/src/scroll_hud.rs) + [`scroll_capture.rs`](../crates/tomoyo-capture/src/scroll_capture.rs)）**：切换预览条与控制 HUD 为 DWM 原生圆角 + 投影无黑框卡片，依内容亮度自适应瓷白浅色/深炭暗色主题；采用 4×4 Box-Filter 区域均值缩放、预览滚轮回看/一键折叠与横向宽幅胶片条；加入防抢鼠标主动移开即停、`Ctrl+Z`/按钮 5 步撤销误帧；横向同步落地全重叠 16-bin 列签名匹配、冻结左列识别及 `HWHEEL` → `Shift+Wheel` 双协议自适应滚动。
       - **Windows ↔ Linux 跨端零差异工程治理闭环（[`.gitattributes`](../.gitattributes) + [`.editorconfig`](../.editorconfig) + [`check_hygiene.mjs`](../scripts/check_hygiene.mjs) + [`setup-governance.mjs`](../scripts/setup-governance.mjs)）**：全面收紧跨端文本/前端/插件 LF 契约并在 [`build-all.mjs`](../frontend/scripts/build-all.mjs) 构建期强制剥除外壳 CR 字节（规整 `builtin-ocr`/`official-clipboard`/`official-translate` 历史 CRLF 混入）；统一 Windows `check_hygiene.ps1` 透传至单一 JS 门禁引擎（8 门禁），自动校验全仓 `eol=lf` 零漂移、全部 `HostAction.async_*` 异步工人双端派发与全部跨端 `reload:N` 热重载信号（含字体热安装 `reload:8` + Fontconfig 多族名枚举）100% 对称。
       - **精简 Release 分发体验、无隐私 README 重塑与双端 CRLF 收口（`v4.0.1` + [`installer.rs`](../crates/tomoyo-core/src/updater/installer.rs)）**：[`release.yml`](../.github/workflows/release.yml) 将发版附件由 47 个收敛为 6 个清晰文件（5 个主流平台包 + 统一 `SHA256SUMS.txt` + 中英双语下载选型表），包管理器清单迁至 Workflow Artifacts；重写 5 张零私人应用泄露的 `@2x` README 宣传图；显式补齐 `*.ps1`/`*.iss`/`packaging/winget/*.yaml` `eol=crlf` 契约与 `setup-governance.mjs --fix-eol` 一键安全刷新，并修复 Linux ARM64 自动更新挑选与统一 `SHA256SUMS.txt` 单测覆盖。
+      - **Linux 旗舰对齐与超级面板全链路修复（`17b3cdf` / `e36c8da` / `9f6f6eb`）**：落地 Linux 超级面板内联极速翻译、贴图右键菜单/`Ctrl+Wheel` 透明度/`Alt+X` 点击穿透/方向键微调/多格式另存、OCR 2.2 TSV 框标注、PP-OCRv4 ONNX 双引擎 (`dlopen libonnxruntime.so`)、PipeWire/X11 手动滚动长截图；全面根治 KDE Wayland 超级面板聚焦/几何钳制/多槽 `data_offer` 竞争、`Ctrl+C` 近期剪贴板兜底及设置页 `Alt+Q` 快捷键直改。
+      - **Linux 零摩擦收口与防膨胀棘轮下沉（`v4.0.2`）**：新增 Linux 零轮询全屏/远程桌面热键避让（[`hotkey_avoid.rs`](../crates/tomoyo-app/src/linux/hotkey_avoid.rs) + KWin `windowActivated`/`fullScreenChanged` D-Bus 推送 + Hyprland/Sway/X11 回退，自动 `.exe` 脱缀对齐跨端名单）；Linux 滚动长截图补齐可折叠实时拼接预览条与 `Ctrl+Z` / `H` / `P` / `Enter` 快捷键；拆解 7 处超 380 行热点并将全仓软水位棘轮压降至 **`≤ 45`**。
+
+---
+
+## 六、下一代长期演进规划 (`v4.2 → v5.0+` · Stage 6 – Stage 8)
+
+> **准入铁律复核**：以下所有新增能力均须同时满足 ① *五年高频使用价值* 与 ② *按需插件化 / 零常驻内存增量*。
+
+1. **Stage 6 (`v4.2`) · 跨插件工作流协同与本地知识中枢（从「工具集合」进化为「个人流管线」）**：
+   - **超级面板 + Flows 3.5 直达链路**：允许将 1–2 条用户高频工作流直接挂载到超级面板（如选中报错 → `ai fix`、长文 → `ai sum` 写入速记、截图 OCR → 翻译 → 复制），支持有界条件分支与一步回退。
+   - **本地个人知识统一检索（Local Knowledge Hub）**：复用 `official-ai` 增量 BM25 + CJK 二元组引擎（零向量数据库/零重依赖），按需联合检索 `notes/`、`snippets.toml`、收藏剪贴板与 `projects` 文档。
+   - **跨端自动化回归护城河**：在 CI 增加 OCR 黄金样本识别率回归、长截图合成确定性回归、Hybrid 插件 RPC 冒烟与 Linux 无头 UI 冒烟校验，严防双端功能偏航。
+2. **Stage 7 (`v4.5`) · 三平台肌肉记忆完全体（macOS 原生闭环 + Linux 多合成器一等公民）**：
+   - **macOS 原生壳层闭环**：基于 `tomoyo-ui-macos` 补全 CoreGraphics / CoreText 原生渲染、WKWebView 按需宿主、Spotlight/应用索引与辅助功能权限引导（优先 Apple Silicon）。
+   - **Linux 多合成器一等公民化**：除 KDE Plasma 6 外，系统打磨 Hyprland / Sway / GNOME Wayland 下的选区、贴图置顶、`layer-shell` / `xdg-activation` 激活与 `GlobalShortcuts` Portal 全链路。
+3. **Stage 8 (`v5.0+`) · 十年可持有性保障与按需公开生态**：
+   - **跨年代纯文本资产兼容保障**：建立 `config.toml`、`snippets.toml`、`flows.toml`、`mcp.toml` 与加密凭据库的跨版本 Schema 迁移测试集，确保个人数字资产可随 Git / Syncthing 长期自由迁移。
+   - **公开发版与生态分发（严格按用户节奏手动开启）**：待各平台长期日常使用验证稳固并经用户明确确认后，按需开启代码签名、`crates.io` 三件套发布、AUR / Winget / Scoop 与社区插件商店运营。
 
 ---
 
