@@ -35,10 +35,22 @@ pub struct SemanticHit {
 
 pub fn search_local_knowledge(query: &str, extra_dirs: &[String], limit: usize) -> Vec<SemanticHit> {
     let roots = collect_roots(extra_dirs);
-    search_at_roots(query, &roots, &tomoyo_data_dir().join("cache/semantic_index.json"), limit)
+    let data = tomoyo_data_dir();
+    search_at_roots_with_clips(query, &roots, &data.join("pinned_clips.json"), &data.join("cache/semantic_index.json"), limit)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn search_at_roots(query: &str, roots: &[PathBuf], cache_path: &Path, limit: usize) -> Vec<SemanticHit> {
+    search_at_roots_with_clips(query, roots, Path::new(""), cache_path, limit)
+}
+
+pub fn search_at_roots_with_clips(
+    query: &str,
+    roots: &[PathBuf],
+    pinned_clips_path: &Path,
+    cache_path: &Path,
+    limit: usize,
+) -> Vec<SemanticHit> {
     let q_terms = tokenize(query);
     if q_terms.is_empty() { return Vec::new(); }
 
@@ -63,6 +75,7 @@ pub fn search_at_roots(query: &str, roots: &[PathBuf], cache_path: &Path, limit:
         docs.push(index_text(&p_str, &path, mtime, &raw));
     }
     save_cache(cache_path, &docs);
+    docs.extend(load_pinned_clip_docs(pinned_clips_path));
 
     if docs.is_empty() { return Vec::new(); }
     let avg_dl = (docs.iter().map(|d| d.len).sum::<usize>() as f64 / docs.len() as f64).max(1.0);
@@ -104,11 +117,42 @@ pub fn search_at_roots(query: &str, roots: &[PathBuf], cache_path: &Path, limit:
 fn collect_roots(extra_dirs: &[String]) -> Vec<PathBuf> {
     let root = sync_root_dir();
     let mut out = vec![root.join("notes"), root.join("snippets.toml")];
+    if let Ok(cfg) = std::fs::read_to_string(root.join("config.toml")) {
+        let mut in_proj = false;
+        for line in cfg.lines().map(str::trim) {
+            if line.starts_with('[') { in_proj = line.contains("dev.tomoyo.projects"); continue; }
+            if in_proj && let Some(v) = line.strip_prefix("scan_dirs") && let Some((_, rhs)) = v.split_once('=') {
+                for raw in rhs.trim().trim_matches('"').split([',', ';']).map(str::trim).filter(|s| !s.is_empty()) {
+                    let p = PathBuf::from(raw);
+                    if (p.is_dir() || p.is_file()) && !out.contains(&p) { out.push(p); }
+                }
+            }
+        }
+    }
     for d in extra_dirs {
         let p = PathBuf::from(d);
         if (p.is_dir() || p.is_file()) && !out.contains(&p) { out.push(p); }
     }
     out
+}
+
+#[derive(Deserialize)]
+struct PinnedClipJson { text: String, #[serde(default)] tag: String, #[serde(default)] note: String }
+
+fn load_pinned_clip_docs(path: &Path) -> Vec<CachedDoc> {
+    let Ok(raw) = std::fs::read_to_string(path) else { return Vec::new(); };
+    let Ok(items) = serde_json::from_str::<Vec<PinnedClipJson>>(&raw) else { return Vec::new(); };
+    items.into_iter().take(64).enumerate().filter_map(|(i, it)| {
+        let clean = it.text.trim();
+        if clean.is_empty() { return None; }
+        let head: String = clean.replace(['\r', '\n'], " ").chars().take(40).collect();
+        let title = if it.tag.is_empty() { format!("[剪贴板收藏] {head}") } else { format!("[#{}] {head}", it.tag) };
+        let preview: String = clean.chars().take(180).collect();
+        let mut tf = HashMap::new();
+        let mut len = 0usize;
+        add_weighted_tokens(&mut tf, &mut len, &format!("{} {} {}", it.tag, it.note, clean), 1);
+        Some(CachedDoc { v: 2, path: format!("clip://pinned/{i}"), title, modified_secs: 0, preview, tf, len: len.max(1) })
+    }).collect()
 }
 
 fn is_repo_root(dir: &Path) -> bool {
@@ -292,6 +336,20 @@ mod tests {
         let hits = search_at_roots("mcp_workbench", std::slice::from_ref(&dir), &cache, 10);
         assert_eq!(hits.len(), 2);
         assert!(hits.iter().all(|h| !h.path.contains("dist")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unified_knowledge_search_indexes_pinned_clips_alongside_docs() {
+        let dir = std::env::temp_dir().join(format!("tomoyo_sem_kb_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.md"), "# 备忘\n普通运维笔记内容。\n").unwrap();
+        let clips = dir.join("pinned_clips.json");
+        std::fs::write(&clips, r#"[{"text":"sudo journalctl -u tomoyo-kb-token --no-pager","tag":"ops","note":"排查命令"}]"#).unwrap();
+        let cache = dir.join("cache.json");
+        let hits = search_at_roots_with_clips("tomoyo-kb-token 排查", std::slice::from_ref(&dir), &clips, &cache, 5);
+        assert!(hits.iter().any(|h| h.path.starts_with("clip://pinned/") && h.title.contains("#ops")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

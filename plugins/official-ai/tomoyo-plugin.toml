@@ -17,7 +17,7 @@ command = "tomoyo-plugin-ai"
 args = []
 
 [triggers]
-keywords = ["ai", "ask", "mcp"]
+keywords = ["ai", "ask", "mcp", "kb"]
 
 [ui]
 entry = "ui/index.html"

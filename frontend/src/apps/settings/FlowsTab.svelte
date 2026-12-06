@@ -47,6 +47,8 @@
     { value: 'open_url', zh: '打开网页', en: 'Open URL', needsVal: true, ph: 'https://example.com/?q={{text}}' },
     { value: 'fill_query', zh: '预填启动器指令', en: 'Fill Launcher Query', needsVal: true, ph: '例如 note + 摘录 :: {{text}}' },
     { value: 'window_layout', zh: '窗口布局预设 (WinLayout)', en: 'Window Layout (WinLayout)', needsVal: true, ph: 'left / right / center / max / top-left / left-2-3' },
+    { value: 'if_contains', zh: '条件：含关键词', en: 'If Contains', needsVal: true, ph: '用 | 分隔，例如 error|panic|warn' },
+    { value: 'fallback', zh: '空值/失败兜底', en: 'Fallback', needsVal: true, ph: '前步失败或结果为空时的兜底文本 ({{input}})' },
     { value: 'toast', zh: '底部提示', en: 'Show Toast', needsVal: true, ph: '完成提示语' },
   ];
 
@@ -80,6 +82,11 @@
 
   function updateFlowHotkey(idx: number, spec: string) {
     const next = flows.map((f, i) => (i === idx ? { ...f, hotkey: spec.trim() } : f));
+    onSaveFlows(next);
+  }
+
+  function togglePinSuperPanel(idx: number) {
+    const next = flows.map((f, i) => (i === idx ? { ...f, pin_to_super_panel: !f.pin_to_super_panel } : f));
     onSaveFlows(next);
   }
 
@@ -129,7 +136,7 @@
     const prev = flows.find((f) => f.id === editingId);
     const nextFlow: WorkflowDef = {
       id, name, keyword: draftKeyword.trim().toLowerCase(), hotkey: prev?.hotkey || '',
-      description: draftDesc.trim(), enabled: prev ? prev.enabled : true,
+      description: draftDesc.trim(), enabled: prev ? prev.enabled : true, pin_to_super_panel: !!prev?.pin_to_super_panel,
       steps: draftSteps.map((s) => ({ kind: s.kind, value: (s.value || '').trim() })),
     };
     onSaveFlows(editingId ? flows.map((f) => (f.id === editingId ? nextFlow : f)) : [...flows, nextFlow]);
@@ -222,6 +229,7 @@
             </div>
           </div>
           <div class="flow-ops">
+            <button type="button" class="hk-pill {f.pin_to_super_panel ? 'is-bound' : ''}" title={isEn ? 'Pin to Super Panel (max 2)' : '固定到超级面板快捷项（最多 2 项）'} onclick={() => togglePinSuperPanel(i)}>⚡ {isEn ? 'SP' : '超级面板'}</button>
             <button type="button" class="hk-pill" onclick={() => { dryId = dryId === f.id ? null : f.id; if (dryId === f.id) runDry(f); }}>{isEn ? 'Dry' : '试跑'}</button>
             <button type="button" class="hk-pill" onclick={() => editFlow(f)}>{isEn ? 'Edit' : '编辑'}</button>
             <Switch checked={f.enabled} ariaLabel={f.name} onchange={(v) => toggleEnabled(i, v)} />

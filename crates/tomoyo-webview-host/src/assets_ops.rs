@@ -127,8 +127,14 @@ pub fn dry_run_flow_reply(flow: &WorkflowDef, sample_clip: &str) -> String {
     let mut text = clip.to_string();
     let mut trace = Vec::with_capacity(flow.steps.len());
     let mut effects = Vec::new();
+    let mut skip_next = false;
 
     for (i, step) in flow.steps.iter().enumerate() {
+        if skip_next && step.kind != FlowStepKind::Fallback {
+            skip_next = false;
+            trace.push(serde_json::json!({ "index": i + 1, "kind": step.kind.label_en(), "output": "[条件跳过]" }));
+            continue;
+        }
         let out_str = match step.kind {
             FlowStepKind::ReadClipboard => {
                 text = clip.to_string();
@@ -195,6 +201,20 @@ pub fn dry_run_flow_reply(flow: &WorkflowDef, sample_clip: &str) -> String {
                 let p = expand_preview_vars(&step.value, &text, clip);
                 text = format!("[LLM({p}) <- \"{}\"]", text.chars().take(48).collect::<String>());
                 text.clone()
+            }
+            FlowStepKind::IfContains => {
+                let matched = tomoyo_core::text_matches_keywords(&text, &step.value);
+                skip_next = !matched;
+                format!("条件({}) -> {}", step.value.trim(), if matched { "命中" } else { "跳过下一步" })
+            }
+            FlowStepKind::Fallback => {
+                skip_next = false;
+                if text.trim().is_empty() {
+                    text = expand_preview_vars(&step.value, &text, clip);
+                    format!("兜底替换 -> {}", text.chars().take(48).collect::<String>())
+                } else {
+                    "非空保持".into()
+                }
             }
             FlowStepKind::CopyText => {
                 effects.push(format!("复制: {}", text.chars().take(40).collect::<String>()));
@@ -284,7 +304,7 @@ mod tests {
 
         let wf = WorkflowDef {
             id: "w1".into(), name: "Clean".into(), keyword: "cl".into(), hotkey: String::new(),
-            description: String::new(), enabled: true,
+            description: String::new(), enabled: true, pin_to_super_panel: false,
             steps: vec![
                 FlowStep { kind: FlowStepKind::SingleLine, value: String::new() },
                 FlowStep { kind: FlowStepKind::Uppercase, value: String::new() },

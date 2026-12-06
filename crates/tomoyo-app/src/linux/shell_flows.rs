@@ -98,6 +98,12 @@ impl AppCore {
     }
 
     fn apply_flow_plan(&mut self, plan: tomoyo_core::FlowRunPlan) {
+        if let Some((title, body)) = plan.save_note_title_body.as_ref()
+            && let Err(e) = tomoyo_core::write_flow_note(title, body)
+        {
+            self.show_toast(&e);
+            return;
+        }
         if let Some(t) = plan.copy_text.as_deref() { let _ = set_clipboard_text(t); }
         if let Some(u) = plan.open_url.as_deref() && is_safe_http_url(u) { let _ = shell_open(u, None, None); }
         if let Some(p) = plan.open_path.as_deref() && std::path::Path::new(p).exists() { let _ = shell_open(p, None, None); }

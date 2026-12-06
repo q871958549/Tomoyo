@@ -38,7 +38,19 @@ pub fn build_semantic_items(
         .into_iter()
         .enumerate()
         .map(|(i, hit)| {
+            let is_clip = hit.path.starts_with("clip://");
             let short_prev: String = hit.preview.chars().take(88).collect();
+            let primary = if is_clip {
+                ActionSpec {
+                    id: "copy_clip".into(), label: "复制收藏内容".into(), shortcut: Some("Enter".into()),
+                    kind: ActionKind::CopyText { text: hit.preview.clone(), paste_immediately: false },
+                }
+            } else {
+                ActionSpec {
+                    id: "open_doc".into(), label: "打开本地文档".into(), shortcut: Some("Enter".into()),
+                    kind: ActionKind::LaunchPath { path: hit.path, args: None, working_dir: None },
+                }
+            };
             ResultItem {
                 id: format!("ai:sem:{i}:{}", hit.title),
                 provider_id: PID.into(),
@@ -47,19 +59,10 @@ pub fn build_semantic_items(
                 category: ResultCategory::Plugin,
                 score: base_score - i as i64 * 15,
                 icon: IconSpec::Monogram("KB".into()),
-                badge: Some("LOCAL KB".into()),
+                badge: Some(if is_clip { "CLIP KB" } else { "LOCAL KB" }.into()),
                 copy_text: Some(hit.preview.clone()),
                 actions: vec![
-                    ActionSpec {
-                        id: "open_doc".into(),
-                        label: "打开本地文档".into(),
-                        shortcut: Some("Enter".into()),
-                        kind: ActionKind::LaunchPath {
-                            path: hit.path,
-                            args: None,
-                            working_dir: None,
-                        },
-                    },
+                    primary,
                     ActionSpec {
                         id: "copy_snip".into(),
                         label: "复制命中段落".into(),

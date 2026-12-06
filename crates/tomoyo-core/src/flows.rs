@@ -33,6 +33,8 @@ pub enum FlowStepKind {
     SaveNote,
     FillQuery,
     WindowLayout,
+    IfContains,
+    Fallback,
     Toast,
 }
 
@@ -59,6 +61,8 @@ impl FlowStepKind {
             Self::SaveNote => "存为本地备忘",
             Self::FillQuery => "预填启动器指令",
             Self::WindowLayout => "调整窗口布局",
+            Self::IfContains => "条件：含关键词",
+            Self::Fallback => "空值/失败兜底",
             Self::Toast => "底部提示",
         }
     }
@@ -85,6 +89,8 @@ impl FlowStepKind {
             Self::SaveNote => "Save Note",
             Self::FillQuery => "Fill Query",
             Self::WindowLayout => "Window Layout",
+            Self::IfContains => "If Contains",
+            Self::Fallback => "Fallback",
             Self::Toast => "Toast",
         }
     }
@@ -110,6 +116,8 @@ pub struct WorkflowDef {
     #[serde(default = "default_true")]
     pub enabled: bool,
     #[serde(default)]
+    pub pin_to_super_panel: bool,
+    #[serde(default)]
     pub steps: Vec<FlowStep>,
 }
 
@@ -128,6 +136,8 @@ struct FlowsFile {
     #[serde(default)]
     flows: Vec<WorkflowDef>,
 }
+
+pub use crate::flows_llm::text_matches_keywords;
 
 /// Concrete side effects produced by evaluating a declarative workflow pipeline.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -150,7 +160,7 @@ pub fn flows_file_path() -> PathBuf {
     crate::sync_root_dir().join("flows.toml")
 }
 
-pub use crate::flows_llm::default_workflows;
+pub use crate::flows_llm::{default_workflows, pinned_super_panel_flows, write_flow_note};
 
 pub fn sanitize_workflows(raw: Vec<WorkflowDef>) -> Vec<WorkflowDef> {
     let mut out = Vec::new();
@@ -278,38 +288,44 @@ where
         clipboard.to_string()
     };
     let mut plan = FlowRunPlan { hide_window: true, ..Default::default() };
+    let has_fallback = flow.steps.iter().any(|s| s.kind == FlowStepKind::Fallback);
+    let (mut skip_next, mut last_llm_err) = (false, None::<String>);
 
     for step in flow.steps.iter().take(MAX_FLOW_STEPS) {
+        if skip_next && step.kind != FlowStepKind::Fallback {
+            skip_next = false;
+            continue;
+        }
         match step.kind {
-            FlowStepKind::ReadClipboard => {
-                if input.trim().is_empty() {
-                    text = clipboard.to_string();
-                }
-            }
+            FlowStepKind::ReadClipboard => if input.trim().is_empty() { text = clipboard.to_string(); },
             FlowStepKind::CaptureRegion => plan.capture_mode = Some("region".into()),
             FlowStepKind::CaptureOcr => plan.capture_mode = Some("ocr".into()),
             FlowStepKind::CaptureTranslate => plan.capture_mode = Some("translate".into()),
             FlowStepKind::Trim => text = text.trim().to_string(),
-            FlowStepKind::SingleLine => {
-                text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-            }
+            FlowStepKind::SingleLine => text = text.split_whitespace().collect::<Vec<_>>().join(" "),
             FlowStepKind::TrimLines => {
-                text = text
-                    .lines()
-                    .map(str::trim_end)
-                    .filter(|l| !l.trim().is_empty())
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                text = text.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join("\n");
             }
             FlowStepKind::Uppercase => text = text.to_uppercase(),
             FlowStepKind::Lowercase => text = text.to_lowercase(),
             FlowStepKind::UrlEncode => text = percent_encode_uri(&text),
-            FlowStepKind::Template => {
-                text = expand_flow_vars(&step.value, &text, input, clipboard);
-            }
+            FlowStepKind::Template => text = expand_flow_vars(&step.value, &text, input, clipboard),
             FlowStepKind::LlmTransform => {
                 let prompt = expand_flow_vars(&step.value, &text, input, clipboard);
-                text = llm_fn(&prompt, &text)?;
+                match llm_fn(&prompt, &text) {
+                    Ok(out) => { text = out; last_llm_err = None; }
+                    Err(e) if has_fallback => { last_llm_err = Some(e); }
+                    Err(e) => return Err(e),
+                }
+            }
+            FlowStepKind::IfContains => {
+                skip_next = !crate::flows_llm::text_matches_keywords(&text, &step.value);
+            }
+            FlowStepKind::Fallback => {
+                skip_next = false;
+                if last_llm_err.take().is_some() || text.trim().is_empty() {
+                    text = expand_flow_vars(&step.value, &text, input, clipboard);
+                }
             }
             FlowStepKind::CopyText => plan.copy_text = Some(text.clone()),
             FlowStepKind::PasteText => {
@@ -318,23 +334,14 @@ where
             }
             FlowStepKind::OpenUrl => {
                 let u = expand_flow_vars(&step.value, &text, input, clipboard);
-                if crate::is_safe_http_url(&u) {
-                    plan.open_url = Some(u);
-                }
+                if crate::is_safe_http_url(&u) { plan.open_url = Some(u); }
             }
             FlowStepKind::OpenPath => {
                 let p = expand_flow_vars(&step.value, &text, input, clipboard);
-                if !p.trim().is_empty() {
-                    plan.open_path = Some(p);
-                }
+                if !p.trim().is_empty() { plan.open_path = Some(p); }
             }
             FlowStepKind::LaunchTranslate => {
-                let payload = if step.value.trim().is_empty() {
-                    text.clone()
-                } else {
-                    expand_flow_vars(&step.value, &text, input, clipboard)
-                };
-                plan.launch_translate = Some(payload);
+                plan.launch_translate = Some(if step.value.trim().is_empty() { text.clone() } else { expand_flow_vars(&step.value, &text, input, clipboard) });
             }
             FlowStepKind::SaveNote => {
                 let title_raw = if step.value.trim().is_empty() {
@@ -342,22 +349,17 @@ where
                 } else {
                     expand_flow_vars(&step.value, &text, input, clipboard)
                 };
-                if !text.trim().is_empty() {
-                    plan.save_note_title_body = Some((title_raw, text.clone()));
-                }
+                if !text.trim().is_empty() { plan.save_note_title_body = Some((title_raw, text.clone())); }
             }
             FlowStepKind::FillQuery => {
                 plan.fill_query = Some(expand_flow_vars(&step.value, &text, input, clipboard));
                 plan.hide_window = false;
             }
             FlowStepKind::WindowLayout => {
-                let raw = expand_flow_vars(&step.value, &text, input, clipboard);
-                let preset = raw.trim().to_ascii_lowercase();
-                plan.window_layout = Some(if preset.is_empty() { "center".into() } else { preset });
+                let p = expand_flow_vars(&step.value, &text, input, clipboard).trim().to_ascii_lowercase();
+                plan.window_layout = Some(if p.is_empty() { "center".into() } else { p });
             }
-            FlowStepKind::Toast => {
-                plan.toast = Some(expand_flow_vars(&step.value, &text, input, clipboard));
-            }
+            FlowStepKind::Toast => plan.toast = Some(expand_flow_vars(&step.value, &text, input, clipboard)),
         }
     }
     plan.final_text = text;

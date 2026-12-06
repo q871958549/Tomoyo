@@ -6,8 +6,8 @@ use crate::db_io::{
     sanitize_note, sanitize_source, sanitize_tag, truncate_utf8, BackupRecord,
 };
 use crate::db_stats::{
-    compute_category_counts, list_source_apps as list_source_apps_facet, list_tags as list_tags_facet,
-    ClipCategoryCounts,
+    compute_category_counts, export_pinned_clips_mirror, list_source_apps as list_source_apps_facet,
+    list_tags as list_tags_facet, ClipCategoryCounts,
 };
 use crate::filter::{classify_text_subtype, ClipboardSubtype, ParsedClipQuery};
 use chrono::Local;
@@ -71,6 +71,7 @@ impl ClipboardStore {
     pub fn open(db_path: Option<PathBuf>, max_persisted: usize) -> Self {
         let mut initial = VecDeque::with_capacity(32);
         let db = db_path.and_then(|path| open_clipboard_db(&path, &mut initial).map(Mutex::new));
+        export_pinned_clips_mirror(db.as_ref());
         Self {
             history: RwLock::new(initial),
             db,
@@ -238,6 +239,7 @@ impl ClipboardStore {
                 params![target, id_key],
             );
         }
+        export_pinned_clips_mirror(self.db.as_ref());
         new_pinned
     }
 
@@ -266,6 +268,7 @@ impl ClipboardStore {
                 deleted = deleted || n > 0;
             }
         }
+        if deleted { export_pinned_clips_mirror(self.db.as_ref()); }
         deleted
     }
 
@@ -327,6 +330,7 @@ impl ClipboardStore {
             }
         }
         self.reload_from_db();
+        export_pinned_clips_mirror(self.db.as_ref());
         Ok(next_key)
     }
 

@@ -161,18 +161,19 @@ impl TomoyoPlugin for AiPlugin {
             }
             return mcp_items;
         }
+        let is_kb = ctx.keyword.as_deref().is_some_and(|k| k.eq_ignore_ascii_case("kb"));
         let semantic_dirs = parse_semantic_dirs(&ctx.plugin_settings);
         let clip_text = ctx.clipboard.as_ref().map(|c| c.text.as_str());
         let (head, tail) = trimmed.split_once(char::is_whitespace).unwrap_or((trimmed, ""));
-        if matches!(head.to_ascii_lowercase().as_str(), "find" | "mem" | "kb" | "搜笔记") {
-            let q = if tail.trim().is_empty() { clip_text.unwrap_or("") } else { tail.trim() };
+        if is_kb || matches!(head.to_ascii_lowercase().as_str(), "find" | "mem" | "kb" | "搜笔记") {
+            let q = if is_kb { trimmed } else if tail.trim().is_empty() { clip_text.unwrap_or("") } else { tail.trim() };
             let hits = build_semantic_items(q, &semantic_dirs, 10_500, 10);
-            if !hits.is_empty() || !q.trim().is_empty() {
+            if !hits.is_empty() || !q.trim().is_empty() || is_kb {
                 return if hits.is_empty() {
                     vec![ResultItem {
                         id: "ai:sem:none".into(), provider_id: PID.into(),
-                        title: format!("本地知识库暂无匹配「{q}」的记录"),
-                        subtitle: "已扫描 notes/、snippets.toml 及配置的 semantic_dirs".into(),
+                        title: if q.trim().is_empty() { "本地个人知识统一检索 (`kb <关键词>`)".into() } else { format!("本地知识库暂无匹配「{q}」的记录") },
+                        subtitle: "联合检索 notes/ · snippets.toml · 收藏剪贴板 · 项目 README/docs".into(),
                         category: ResultCategory::Plugin, score: 9_800,
                         icon: IconSpec::Monogram("KB".into()), badge: Some("LOCAL KB".into()),
                         copy_text: None, actions: vec![], preview: None,
@@ -355,6 +356,8 @@ fn main() {
             plugin_settings: Default::default(), plugin_secrets: Default::default(),
         }).unwrap();
         assert!(init["backend"].is_string() && init["servers"].is_array());
+        let kb_hits = AiPlugin.query(&QueryContext::new("kb ", 4, 10).with_keyword("kb", ""));
+        assert!(!kb_hits.is_empty());
         assert!(!semantic::tokenize("Wayland 窗口").is_empty());
         let exe = std::env::current_exe().unwrap();
         let srv = mcp_client::McpServerConfig {

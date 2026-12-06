@@ -194,4 +194,18 @@ mod tests {
         assert_eq!(out_prose, "欢迎使用 Tomoyo");
         assert!(!out_prose.contains('\t'));
     }
+
+    #[test]
+    fn golden_four_column_cjk_ascii_table_preserves_sparse_slots() {
+        let sep = if cfg!(windows) { "\r\n" } else { "\n" };
+        let rows = vec![
+            (false, vec![sp(10, 70, "模块"), sp(120, 210, "平台"), sp(270, 340, "体积"), sp(390, 460, "状态")]),
+            (false, vec![sp(10, 68, "ocr"), sp(270, 336, "0.75MB"), sp(390, 440, "PASS")]),
+            (false, vec![sp(120, 212, "Linux+Win"), sp(390, 440, "OK")]),
+        ];
+        assert_eq!(
+            build_tsv_text(&rows, 20),
+            format!("模块\t平台\t体积\t状态{sep}ocr\t\t0.75MB\tPASS{sep}\tLinux+Win\t\tOK")
+        );
+    }
 }

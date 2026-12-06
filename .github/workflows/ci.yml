@@ -104,6 +104,8 @@ jobs:
           ./target/release/tomoyo-cli dev plugins/official-regex-wasm --query "/(\\w+)@([\\w.]+)/ alice@example.com" --once
           ./target/release/tomoyo-cli dev plugins/official-winlayout --query "left" --once
           ./target/release/tomoyo-cli dev plugins/official-ai --query "sum hello" --once
+          ./target/release/tomoyo-cli dev plugins/official-ai --query "kb tomoyo" --once
+          ./target/release/tomoyo-cli dev plugins/official-ai --call get_init --once
           ./target/release/tomoyo-cli dev plugins/official-projects --query "" --once
           ./target/release/tomoyo-cli dev plugins/official-ssh --query "" --once
           ./target/release/tomoyo-cli verify plugins/official-ai
@@ -232,6 +234,8 @@ jobs:
           .\target\release\tomoyo-cli.exe dev plugins/official-clipboard --query ":manage" --once
           .\target\release\tomoyo-cli.exe dev plugins/official-winlayout --query "left" --once
           .\target\release\tomoyo-cli.exe dev plugins/official-ai --query "sum hello" --once
+          .\target\release\tomoyo-cli.exe dev plugins/official-ai --query "kb tomoyo" --once
+          .\target\release\tomoyo-cli.exe dev plugins/official-ai --call get_init --once
           .\target\release\tomoyo-cli.exe dev plugins/official-projects --query "" --once
           .\target\release\tomoyo-cli.exe dev plugins/official-ssh --query "" --once
 

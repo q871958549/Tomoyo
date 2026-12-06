@@ -3,10 +3,33 @@
 //! Reuses Tomoyo's native WinHTTP client + DPAPI-encrypted `openai_api_key` + local Ollama URL.
 //! Zero extra crates, zero resident RAM/VRAM when idle.
 
-use crate::flows::{FlowStep, FlowStepKind, WorkflowDef};
+use crate::flows::{load_or_init_flows, FlowStep, FlowStepKind, WorkflowDef};
 use crate::http::http_post_bytes;
 use crate::translate::secrets::get_secret;
-use crate::TranslateConfig;
+use crate::{sync_root_dir, TranslateConfig};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn text_matches_keywords(text: &str, raw_spec: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    let toks: Vec<&str> = raw_spec.split(['|', ',', ';', '，']).map(str::trim).filter(|s| !s.is_empty()).collect();
+    !toks.is_empty() && toks.iter().any(|k| low.contains(&k.to_ascii_lowercase()))
+}
+
+pub fn pinned_super_panel_flows() -> Vec<WorkflowDef> {
+    load_or_init_flows().into_iter().filter(|f| f.enabled && f.pin_to_super_panel).take(2).collect()
+}
+
+pub fn write_flow_note(title: &str, body: &str) -> Result<PathBuf, String> {
+    let dir = sync_root_dir().join("notes");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建备忘录目录失败：{e}"))?;
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let slug: String = title.chars().map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_') || ('\u{4e00}'..='\u{9fff}').contains(&c) { c } else { '-' }).take(32).collect();
+    let clean = slug.trim_matches('-');
+    let path = dir.join(format!("{ts}-{}.md", if clean.is_empty() { "flow-note" } else { clean }));
+    std::fs::write(&path, format!("# {}\n\n{}\n", title.trim(), body.trim())).map_err(|e| format!("写入 Markdown 备忘录失败：{e}"))?;
+    Ok(path)
+}
 
 /// Seeds 6 practical zero-bloat built-in declarative workflows on first run.
 pub fn default_workflows() -> Vec<WorkflowDef> {
@@ -17,7 +40,7 @@ pub fn default_workflows() -> Vec<WorkflowDef> {
             keyword: "shottr".into(),
             hotkey: String::new(),
             description: "框选屏幕区域 → WinRT 离线 OCR → 立即打开多源翻译对比".into(),
-            enabled: true,
+            enabled: true, pin_to_super_panel: false,
             steps: vec![FlowStep { kind: FlowStepKind::CaptureTranslate, value: String::new() }],
         },
         WorkflowDef {
@@ -26,7 +49,7 @@ pub fn default_workflows() -> Vec<WorkflowDef> {
             keyword: "cleanpaste".into(),
             hotkey: String::new(),
             description: "读取剪贴板 → 合并断行与多余空格 → 无格式直接贴回当前窗口（PDF 复制利器）".into(),
-            enabled: true,
+            enabled: true, pin_to_super_panel: false,
             steps: vec![
                 FlowStep { kind: FlowStepKind::ReadClipboard, value: String::new() },
                 FlowStep { kind: FlowStepKind::SingleLine, value: String::new() },
@@ -39,7 +62,7 @@ pub fn default_workflows() -> Vec<WorkflowDef> {
             keyword: "cliptr".into(),
             hotkey: String::new(),
             description: "读取剪贴板或输入参数 → 清理首尾空白 → 拉起多源翻译工作台".into(),
-            enabled: true,
+            enabled: true, pin_to_super_panel: false,
             steps: vec![
                 FlowStep { kind: FlowStepKind::ReadClipboard, value: String::new() },
                 FlowStep { kind: FlowStepKind::Trim, value: String::new() },
@@ -52,7 +75,7 @@ pub fn default_workflows() -> Vec<WorkflowDef> {
             keyword: "clipnote".into(),
             hotkey: String::new(),
             description: "读取剪贴板 → 去除多余空行 → 直接写入本地 Markdown 备忘录目录".into(),
-            enabled: true,
+            enabled: true, pin_to_super_panel: false,
             steps: vec![
                 FlowStep { kind: FlowStepKind::ReadClipboard, value: String::new() },
                 FlowStep { kind: FlowStepKind::TrimLines, value: String::new() },
@@ -66,7 +89,7 @@ pub fn default_workflows() -> Vec<WorkflowDef> {
             keyword: "clipweb".into(),
             hotkey: String::new(),
             description: "读取剪贴板 → 合并单行 → URL 编码并在浏览器中检索".into(),
-            enabled: true,
+            enabled: true, pin_to_super_panel: false,
             steps: vec![
                 FlowStep { kind: FlowStepKind::ReadClipboard, value: String::new() },
                 FlowStep { kind: FlowStepKind::SingleLine, value: String::new() },
@@ -80,7 +103,7 @@ pub fn default_workflows() -> Vec<WorkflowDef> {
             keyword: "aisum".into(),
             hotkey: String::new(),
             description: "调用本地 Ollama 或已加密配置的 OpenAI 兼容模型提炼 3 条核心要点并复制（按需触发 0 常驻）".into(),
-            enabled: true,
+            enabled: true, pin_to_super_panel: false,
             steps: vec![
                 FlowStep { kind: FlowStepKind::ReadClipboard, value: String::new() },
                 FlowStep { kind: FlowStepKind::Trim, value: String::new() },
@@ -95,7 +118,7 @@ pub fn default_workflows() -> Vec<WorkflowDef> {
             keyword: "focus".into(),
             hotkey: String::new(),
             description: "一键将当前活动窗口调整为居中专注比例布局（联动 WinLayout 插件）".into(),
-            enabled: true,
+            enabled: true, pin_to_super_panel: false,
             steps: vec![
                 FlowStep { kind: FlowStepKind::WindowLayout, value: "center".into() },
                 FlowStep { kind: FlowStepKind::Toast, value: "已切换当前窗口为居中专注布局".into() },

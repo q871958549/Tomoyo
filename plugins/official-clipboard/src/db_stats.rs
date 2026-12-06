@@ -161,3 +161,25 @@ pub(crate) fn make_preview_line(s: &str) -> String {
     let trimmed = single.trim();
     if s.chars().count() > 110 { format!("{trimmed}...") } else { trimmed.to_string() }
 }
+
+pub(crate) fn export_pinned_clips_mirror(db: Option<&Mutex<Connection>>) {
+    #[derive(Serialize)]
+    struct MirrorItem { text: String, tag: String, note: String, source_app: String, captured_at_unix: i64 }
+    let Some(db_lock) = db else { return };
+    let Ok(conn) = db_lock.lock() else { return };
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT text, tag, note, source_app, captured_at FROM clipboard_history \
+         WHERE pinned != 0 AND kind = 'text' ORDER BY captured_at DESC LIMIT 64",
+    ) else { return };
+    let rows: Vec<MirrorItem> = stmt.query_map([], |r| Ok(MirrorItem {
+        text: r.get::<_, String>(0)?, tag: r.get::<_, String>(1)?,
+        note: r.get::<_, String>(2)?, source_app: r.get::<_, String>(3)?,
+        captured_at_unix: r.get::<_, i64>(4)?,
+    })).map(|it| it.flatten().collect()).unwrap_or_default();
+    let dst = crate::config::tomoyo_data_dir().join("pinned_clips.json");
+    if let Some(p) = dst.parent() { let _ = std::fs::create_dir_all(p); }
+    let tmp = dst.with_extension("json.tmp");
+    if let Ok(json) = serde_json::to_string(&rows) && std::fs::write(&tmp, json).is_ok() {
+        let _ = std::fs::rename(&tmp, &dst);
+    }
+}

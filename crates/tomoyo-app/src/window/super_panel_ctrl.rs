@@ -266,6 +266,9 @@ impl AppShell {
                 self.dispatch_query();
                 self.invalidate();
             }
+            SuperActionKind::RunFlow { flow_id, input } => {
+                self.execute_workflow(&flow_id, &input);
+            }
             SuperActionKind::CoreAction(kind) => {
                 if matches!(kind, ActionKind::PluginExecute { .. } | ActionKind::OpenWebView { .. }) {
                     self.spawn_core_action_async(kind);

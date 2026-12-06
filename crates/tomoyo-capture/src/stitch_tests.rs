@@ -276,3 +276,16 @@ fn stitches_delayed_sticky_sub_header_and_ignores_transient_hover_noise() {
     assert!(cv.act_y0 >= base_hdr);
     assert_eq!(cv.height, vh + 280);
 }
+
+#[test]
+fn golden_five_step_undo_and_horizontal_panorama_determinism() {
+    let doc = sparse_white_settings_doc(320, 900);
+    let mut cv = StitchCanvas::new(ScrollAxis::Vertical, 320, 220, crop_doc(&doc, 320, 0, 220));
+    for step in 1..=6u32 {
+        assert_eq!(cv.push_frame(&crop_doc(&doc, 320, step * 72, 220), 320, 220), StitchOutcome::Appended { delta_px: 72 });
+    }
+    assert_eq!((cv.frames, cv.height), (7, 220 + 6 * 72));
+    for _ in 0..5 { assert!(cv.undo_last()); }
+    assert!(!cv.can_undo());
+    assert_eq!((cv.frames, cv.height), (2, 292));
+}

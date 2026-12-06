@@ -287,6 +287,7 @@ export interface WorkflowDef {
   hotkey?: string;
   description: string;
   enabled: boolean;
+  pin_to_super_panel?: boolean;
   steps: WorkflowStep[];
 }
 

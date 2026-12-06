@@ -19,7 +19,10 @@ pub use trigger::{
 };
 
 use std::path::Path;
-use tomoyo_core::{Lang, TomoyoConfig, PLUGIN_CAPTURE, PLUGIN_CLIPBOARD, PLUGIN_NOTES, PLUGIN_OCR, PLUGIN_TRANSLATE};
+use tomoyo_core::{
+    pinned_super_panel_flows, Lang, TomoyoConfig, PLUGIN_CAPTURE, PLUGIN_CLIPBOARD, PLUGIN_NOTES,
+    PLUGIN_OCR, PLUGIN_TRANSLATE,
+};
 use tomoyo_plugin_host::PluginHost;
 use tomoyo_protocol::ActionKind;
 
@@ -32,6 +35,7 @@ pub enum SuperActionKind {
     WebSearch(String),
     FillLauncher(String),
     AttachFiles(Vec<String>),
+    RunFlow { flow_id: String, input: String },
     CoreAction(ActionKind),
 }
 
@@ -210,6 +214,15 @@ pub fn build_actions_for_context(
     }
 
     actions.truncate(6);
+    if matches!(ctx, SuperContext::Text { .. } | SuperContext::Empty) {
+        let input = match ctx { SuperContext::Text { raw, .. } => raw.as_str(), _ => "" };
+        let pinned = pinned_super_panel_flows();
+        while actions.len() + pinned.len() > 6 && actions.len() > 1 { actions.pop(); }
+        for f in pinned {
+            if actions.len() >= 6 { break; }
+            actions.push(act(&format!("sp:flow:{}", f.id), "⚡", &f.name, SuperActionKind::RunFlow { flow_id: f.id, input: input.into() }));
+        }
+    }
     actions
 }
 

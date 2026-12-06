@@ -182,8 +182,13 @@ fn expand_snippet_template(tpl: &str, clip: &str) -> String {
 pub(crate) fn dry_run_flow_trace(flow: &WorkflowDef, input: &str, clipboard: &str) -> (Vec<String>, FlowRunPlan) {
     let mut text = if !input.trim().is_empty() { input.trim().to_string() } else { clipboard.to_string() };
     let mut plan = FlowRunPlan { hide_window: true, ..Default::default() };
-    let mut trace = Vec::new();
+    let (mut trace, mut skip_next) = (Vec::new(), false);
     for (i, step) in flow.steps.iter().enumerate() {
+        if skip_next && step.kind != FlowStepKind::Fallback {
+            skip_next = false;
+            trace.push(format!("[{}] {:<16} -> [SKIPPED]", i + 1, step.kind.label_en()));
+            continue;
+        }
         let vars = |tpl: &str, cur: &str| {
             expand_snippet_template(tpl, clipboard).replace("{{text}}", cur).replace("{{input}}", input)
         };
@@ -200,6 +205,8 @@ pub(crate) fn dry_run_flow_trace(flow: &WorkflowDef, input: &str, clipboard: &st
             FlowStepKind::UrlEncode => text = text.bytes().map(|b| if b.is_ascii_alphanumeric() { format!("{}", b as char) } else if b == b' ' { "+".into() } else { format!("%{b:02X}") }).collect(),
             FlowStepKind::Template => text = vars(&step.value, &text),
             FlowStepKind::LlmTransform => { let p = vars(&step.value, &text); text = format!("[DRY-RUN LLM({p}) <- \"{}\"]", text.chars().take(48).collect::<String>()); }
+            FlowStepKind::IfContains => { skip_next = !tomoyo_core::text_matches_keywords(&text, &step.value); }
+            FlowStepKind::Fallback => { skip_next = false; if text.trim().is_empty() { text = vars(&step.value, &text); } }
             FlowStepKind::CopyText => plan.copy_text = Some(text.clone()),
             FlowStepKind::PasteText => { plan.copy_text = Some(text.clone()); plan.paste_after_hide = true; }
             FlowStepKind::OpenUrl => { let u = vars(&step.value, &text); if is_safe_http_url(&u) { plan.open_url = Some(u); } }
@@ -237,7 +244,7 @@ mod tests {
 
         let flow = WorkflowDef {
             id: "dry".into(), name: "DryTest".into(), keyword: "dry".into(), hotkey: String::new(),
-            description: String::new(), enabled: true,
+            description: String::new(), enabled: true, pin_to_super_panel: false,
             steps: vec![
                 FlowStep { kind: FlowStepKind::SingleLine, value: String::new() },
                 FlowStep { kind: FlowStepKind::LlmTransform, value: "Summarize".into() },

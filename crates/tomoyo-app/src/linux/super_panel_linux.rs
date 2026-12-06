@@ -18,8 +18,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tomoyo_core::{
-    format_css_font_stack, Lang, TomoyoConfig, PLUGIN_CAPTURE, PLUGIN_CLIPBOARD, PLUGIN_NOTES,
-    PLUGIN_OCR, PLUGIN_TRANSLATE,
+    format_css_font_stack, pinned_super_panel_flows, Lang, TomoyoConfig, PLUGIN_CAPTURE,
+    PLUGIN_CLIPBOARD, PLUGIN_NOTES, PLUGIN_OCR, PLUGIN_TRANSLATE,
 };
 use tomoyo_plugin_host::PluginHost;
 use tomoyo_protocol::{ActionKind, AttachedContext, OpenWebViewRequest};
@@ -32,7 +32,21 @@ pub(super) enum LinuxSuperKind {
     CopyText { text: String, toast: String },
     FillLauncher(String),
     AttachFiles(Vec<String>),
+    RunFlow { flow_id: String, input: String },
     CoreAction(ActionKind),
+}
+
+fn append_pinned_flows(actions: &mut Vec<LinuxSuperAction>, input: &str, max_total: usize) {
+    let flows = pinned_super_panel_flows();
+    if flows.is_empty() { return; }
+    while actions.len() + flows.len() > max_total && actions.len() > 1 { actions.pop(); }
+    for f in flows {
+        if actions.len() >= max_total { break; }
+        actions.push(LinuxSuperAction {
+            label: format!("⚡ {}", f.name),
+            kind: LinuxSuperKind::RunFlow { flow_id: f.id, input: input.into() },
+        });
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -173,6 +187,7 @@ pub(super) fn build_linux_super_actions(
             text: raw.into(), toast: lang.pick("✓ 已复制纯文本", "✓ Copied text").into(),
         });
         actions.truncate(6);
+        append_pinned_flows(&mut actions, raw, 6);
         return (hdr, actions);
     }
 
@@ -183,37 +198,24 @@ pub(super) fn build_linux_super_actions(
         let dir = Path::new(first).parent().filter(|_| !Path::new(first).is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| first.clone());
         let all_imgs = paths.iter().all(|p| matches!(Path::new(p).extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).as_deref(), Some("png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif" | "ico")));
         push(&mut actions, lang.pick("Tomoyo 智能匹配", "Tomoyo Match"), LinuxSuperKind::AttachFiles(paths.to_vec()));
-        push(&mut actions, lang.pick("复制文件路径", "Copy Paths"), LinuxSuperKind::CopyText {
-            text: paths.join("\n"), toast: lang.pick("✓ 已复制文件路径", "✓ Copied paths").into(),
-        });
+        push(&mut actions, lang.pick("复制文件路径", "Copy Paths"), LinuxSuperKind::CopyText { text: paths.join("\n"), toast: lang.pick("✓ 已复制文件路径", "✓ Copied paths").into() });
         push(&mut actions, lang.pick("在此打开终端", "Open Terminal"), LinuxSuperKind::CoreAction(ActionKind::OpenTerminalAt { dir }));
-        if all_imgs && has_ocr {
-            push(&mut actions, lang.pick("离线识图 OCR", "Offline OCR"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute {
-                plugin_id: PLUGIN_OCR.into(), action_id: "ocr_file".into(), payload: serde_json::json!({ "path": first }),
-            }));
-        }
-        if all_imgs && has_cap {
-            push(&mut actions, lang.pick("桌面贴图", "Pin Image"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute {
-                plugin_id: PLUGIN_CAPTURE.into(), action_id: "pin_image".into(), payload: serde_json::json!({ "path": first }),
-            }));
-        }
+        if all_imgs && has_ocr { push(&mut actions, lang.pick("离线识图 OCR", "Offline OCR"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_OCR.into(), action_id: "ocr_file".into(), payload: serde_json::json!({ "path": first }) })); }
+        if all_imgs && has_cap { push(&mut actions, lang.pick("桌面贴图", "Pin Image"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_CAPTURE.into(), action_id: "pin_image".into(), payload: serde_json::json!({ "path": first }) })); }
         actions.truncate(6);
         return (hdr, actions);
     }
 
     if has_cap {
-        push(&mut actions, lang.pick("区域截图", "Region Capture"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute {
-            plugin_id: PLUGIN_CAPTURE.into(), action_id: "run_region".into(), payload: serde_json::json!({ "mode": "region" }),
-        }));
-        push(&mut actions, lang.pick("桌面贴图", "Pin Clipboard"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute {
-            plugin_id: PLUGIN_CAPTURE.into(), action_id: "run_pin_clipboard".into(), payload: serde_json::json!({ "mode": "pin_clipboard" }),
-        }));
+        push(&mut actions, lang.pick("区域截图", "Region Capture"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_CAPTURE.into(), action_id: "run_region".into(), payload: serde_json::json!({ "mode": "region" }) }));
+        push(&mut actions, lang.pick("桌面贴图", "Pin Clipboard"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_CAPTURE.into(), action_id: "run_pin_clipboard".into(), payload: serde_json::json!({ "mode": "pin_clipboard" }) }));
     }
     if has_tr { push(&mut actions, lang.pick("多源翻译", "Translator"), LinuxSuperKind::OpenTranslator(String::new())); }
     if has_clip { push(&mut actions, lang.pick("剪贴板历史", "Clipboard"), LinuxSuperKind::FillLauncher("cb ".into())); }
     if has_notes { push(&mut actions, lang.pick("快速备忘录", "Quick Notes"), LinuxSuperKind::FillLauncher("note ".into())); }
     push(&mut actions, lang.pick("呼出 Tomoyo", "Open Tomoyo"), LinuxSuperKind::FillLauncher(String::new()));
     actions.truncate(6);
+    append_pinned_flows(&mut actions, "", 6);
     (lang.pick("Tomoyo 超级面板", "Tomoyo Super Panel").into(), actions)
 }
 
@@ -324,6 +326,9 @@ impl AppCore {
             LinuxSuperKind::AttachFiles(paths) => {
                 self.attached = Some(AttachedContext::Files { paths });
                 self.show_launcher_with_query(Some(""));
+            }
+            LinuxSuperKind::RunFlow { flow_id, input } => {
+                self.execute_workflow(&flow_id, &input);
             }
             LinuxSuperKind::CoreAction(kind) => {
                 let out = execute_action(&kind, "sp:act", &self.plugin_host, self.theme.is_dark);
