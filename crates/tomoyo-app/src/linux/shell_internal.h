@@ -54,5 +54,6 @@ typedef struct {
 } tomoyo_app_t;
 
 void tomoyo_linux_entry_init_guards(tomoyo_app_t *a);
+int tomoyo_linux_ui_is_wayland(void);
 
 #endif

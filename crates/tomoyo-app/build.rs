@@ -22,13 +22,17 @@ fn main() {
 fn compile_linux_shell(out_dir: &Path) {
     println!("cargo:rerun-if-changed=src/linux/shell_internal.h");
     println!("cargo:rerun-if-changed=src/linux/shell.c");
+    println!("cargo:rerun-if-changed=src/linux/shell_ops.c");
     println!("cargo:rerun-if-changed=src/linux/shell_popup.c");
     println!("cargo:rerun-if-changed=src/linux/tag_dialog.c");
     println!("cargo:rerun-if-changed=src/linux/pango_draw.c");
     println!("cargo:rerun-if-changed=src/linux/kga_x11.c");
+    println!("cargo:rerun-if-changed=src/linux/linux_clip_bridge.c");
     println!("cargo:rerun-if-changed=src/linux/portal_hotkeys.c");
     println!("cargo:rerun-if-changed=src/linux/kwin_pos.c");
+    println!("cargo:rerun-if-changed=src/linux/wl_clip_internal.h");
     println!("cargo:rerun-if-changed=src/linux/wl_clip.c");
+    println!("cargo:rerun-if-changed=src/linux/wl_clip_ops.c");
     println!("cargo:rerun-if-changed=src/linux/wl_activate.c");
     println!("cargo:rerun-if-changed=src/linux/super_panel.c");
     let pkgs = [
@@ -70,13 +74,16 @@ fn compile_linux_shell(out_dir: &Path) {
     let mut objs = Vec::new();
     for (src, name) in [
         ("src/linux/shell.c", "linux_app_shell.o"),
+        ("src/linux/shell_ops.c", "linux_app_shell_ops.o"),
         ("src/linux/shell_popup.c", "linux_app_popup.o"),
         ("src/linux/tag_dialog.c", "linux_app_tagdlg.o"),
         ("src/linux/pango_draw.c", "linux_app_pango.o"),
         ("src/linux/kga_x11.c", "linux_app_kga.o"),
+        ("src/linux/linux_clip_bridge.c", "linux_app_clip_bridge.o"),
         ("src/linux/portal_hotkeys.c", "linux_app_portal_hk.o"),
         ("src/linux/kwin_pos.c", "linux_app_kwinpos.o"),
         ("src/linux/wl_clip.c", "linux_app_wlclip.o"),
+        ("src/linux/wl_clip_ops.c", "linux_app_wlclip_ops.o"),
         ("src/linux/wl_activate.c", "linux_app_wlactivate.o"),
         ("src/linux/super_panel.c", "linux_app_superpanel.o"),
     ] {

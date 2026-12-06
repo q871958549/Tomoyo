@@ -10,7 +10,7 @@ const args = process.argv.slice(2);
 const checkBinaries = args.includes("--check-binaries");
 const maxLines = Number(args.find((a) => a.startsWith("--max-lines="))?.split("=")[1] ?? 450);
 const warnLines = Number(args.find((a) => a.startsWith("--warn-lines="))?.split("=")[1] ?? 380);
-const maxSoftWarnings = Number(args.find((a) => a.startsWith("--max-soft-warnings="))?.split("=")[1] ?? 45);
+const maxSoftWarnings = Number(args.find((a) => a.startsWith("--max-soft-warnings="))?.split("=")[1] ?? 35);
 const totalSteps = checkBinaries ? 8 : 7;
 let violations = 0;
 
@@ -255,6 +255,18 @@ for (const mode of crossModes) {
   if (!linCmds.includes(`"reload:${mode}"`)) {
     console.error(`  [FAIL] Linux shell_commands.rs missing "reload:${mode}" handler`); crossViolations++;
   }
+}
+const webFeedRaw = fs.readFileSync("crates/tomoyo-core/src/updater/web_feed.rs", "utf8");
+if (!webFeedRaw.includes("-linux-x86_64.tar.gz") || !webFeedRaw.includes("-linux-arm64.tar.gz")) {
+  console.error("  [FAIL] updater/web_feed.rs tests must cover both linux-x86_64 and linux-arm64 assets"); crossViolations++;
+}
+const linSp = fs.readFileSync("crates/tomoyo-app/src/linux/super_panel_linux.rs", "utf8");
+const winSp = fs.readFileSync("crates/tomoyo-app/src/super_panel/panel_wnd.rs", "utf8");
+if (!linSp.includes("should_auto_inline_translate") || !winSp.includes("should_auto_inline_translate")) {
+  console.error("  [FAIL] Both Linux and Windows Super Panels must invoke shared should_auto_inline_translate"); crossViolations++;
+}
+if (!fs.existsSync("packaging/macos/build-app-bundle.sh") || fs.readFileSync("packaging/macos/build-app-bundle.sh").includes(0x0D)) {
+  console.error("  [FAIL] packaging/macos/build-app-bundle.sh missing or contains CR bytes"); crossViolations++;
 }
 violations += crossViolations;
 if (crossViolations === 0) {

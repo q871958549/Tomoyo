@@ -1,10 +1,12 @@
 //! macOS native backend adapter (`.app` bundle discovery, Spotlight `mdfind`,
 //! CoreGraphics/CoreText panel rendering, ephemeral `WKWebView`, TCC permissions & LaunchAgent `.plist`).
 
+pub mod app_runner;
 pub mod bridge;
 pub mod panel;
 pub mod permissions;
 pub mod render;
+pub use app_runner::*;
 pub use bridge::*;
 pub use panel::*;
 pub use permissions::*;

@@ -10,6 +10,7 @@
 - **Windows x64**：`Tomoyo-vX.Y.Z-windows-x64-setup.exe`（免 UAC 安装包）、`Tomoyo-vX.Y.Z-windows-x64-portable.zip`、`SHA256SUMS.txt`
 - **Windows ARM64**：`Tomoyo-vX.Y.Z-windows-arm64-portable.zip`、`SHA256SUMS-arm64.txt`
 - **Linux x86_64 / ARM64**：`Tomoyo-vX.Y.Z-linux-x86_64.tar.gz`、`Tomoyo-vX.Y.Z-linux-arm64.tar.gz`、Arch/AUR `PKGBUILD`/`.SRCINFO` 与 `SHA256SUMS-linux*.txt`
+- **macOS (`Tomoyo.app`)**：通过 [`packaging/macos/build-app-bundle.sh`](../packaging/macos/build-app-bundle.sh) 生成包含 `LSUIElement=true`、`NSHighResolutionCapable=true` 的原生应用包并支持可选 `CODESIGN_IDENTITY` 公证签名（`--check` 已接入 macOS CI）；
 - **Rust SDK crates（[`publish-sdk.yml`](../.github/workflows/publish-sdk.yml)）**：支持一键 `dry_run` 校验与按拓扑顺序发布 `tomoyo-protocol`、`tomoyo-sdk`、`tomoyo-wasm-sdk` 至 `crates.io`
 - **GitHub Artifact Attestations（SLSA Build Provenance）**：每一份安装包、便携包与 Linux/ARM64 归档均附带加密构建证明。
 

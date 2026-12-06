@@ -33,6 +33,8 @@ fn main() {
 
 fn compile_linux_wv(out_dir: &Path) {
     println!("cargo:rerun-if-changed=src/linux_wv.c");
+    println!("cargo:rerun-if-changed=src/linux_wv_ops.c");
+    println!("cargo:rerun-if-changed=src/linux_wv_internal.h");
     println!("cargo:rerun-if-changed=src/linux_kga.c");
     let pkgs = ["gtk+-3.0", "webkit2gtk-4.1", "gio-2.0", "gdk-3.0"];
     let mut cflags = Vec::new();
@@ -59,7 +61,11 @@ fn compile_linux_wv(out_dir: &Path) {
         }
     }
     let mut objs = Vec::new();
-    for (src, name) in [("src/linux_wv.c", "linux_wv.o"), ("src/linux_kga.c", "linux_kga.o")] {
+    for (src, name) in [
+        ("src/linux_wv.c", "linux_wv.o"),
+        ("src/linux_wv_ops.c", "linux_wv_ops.o"),
+        ("src/linux_kga.c", "linux_kga.o"),
+    ] {
         let obj = out_dir.join(name);
         let status = Command::new("gcc")
             .args(["-O2", "-fPIC", "-Wall", "-Wextra", "-Werror"])

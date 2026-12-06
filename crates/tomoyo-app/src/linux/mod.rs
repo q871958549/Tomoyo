@@ -3,6 +3,7 @@
 mod compositor;
 mod hotkey_avoid;
 mod hotkeys;
+mod hotkeys_sync;
 mod ipc;
 mod portal_hotkeys;
 mod render_pango;
@@ -14,6 +15,7 @@ mod shell_flows;
 mod shell_lifecycle;
 mod shell_menus;
 mod shell_query;
+mod shell_query_render;
 mod shell_state;
 mod sidebar_ctrl;
 mod sidebar_menu;

@@ -1,14 +1,10 @@
-#include <wayland-client.h>
+#include "wl_clip_internal.h"
 #include <errno.h>
 #include <poll.h>
-#include <pthread.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-
-typedef void (*wl_clip_notify_cb)(void);
 
 static const struct wl_interface ext_mgr_iface, ext_dev_iface, ext_src_iface, ext_off_iface;
 static const struct wl_interface wlr_mgr_iface, wlr_dev_iface, wlr_src_iface, wlr_off_iface;
@@ -40,62 +36,14 @@ static const struct wl_interface wlr_dev_iface = { "zwlr_data_control_device_v1"
 static const struct wl_interface wlr_src_iface = { "zwlr_data_control_source_v1", 1, 2, src_reqs, 2, src_evts };
 static const struct wl_interface wlr_off_iface = { "zwlr_data_control_offer_v1", 1, 2, off_reqs, 1, off_evts };
 
-typedef struct {
-    struct wl_proxy *off;
-    char mimes[8][96];
-    int cnt;
-} wl_pending_t;
-
-typedef struct {
-    pthread_mutex_t mu;
-    pthread_cond_t cv;
-    struct wl_display *dpy;
-    struct wl_registry *reg;
-    struct wl_proxy *mgr;
-    struct wl_proxy *seat;
-    struct wl_proxy *dev;
-    int is_ext;
-    int ready;
-    int stop;
-    int pipe_wr;
-    int pipe_rd;
-    pthread_t thr;
-    int started;
-    wl_clip_notify_cb on_change;
-
-    wl_pending_t pend[4];
-    int pend_next;
-
-    struct wl_proxy *cur_off;
-    char cur_mimes[8][96];
-    int cur_cnt;
-
-    struct wl_proxy *prim_off;
-    char prim_mimes[8][96];
-    int prim_cnt;
-
-    struct wl_proxy *our_src;
-    uint8_t *our_data;
-    size_t our_len;
-    int suppress_next;
-
-    int cmd_kind; /* 1=set, 2=read */
-    char cmd_m1[96];
-    char cmd_m2[96];
-    const uint8_t *cmd_buf;
-    size_t cmd_len;
-    int cmd_fd;
-    int cmd_done;
-} wl_clip_t;
-
-static wl_clip_t g_wl = {
+wl_clip_t g_wl = {
     .mu = PTHREAD_MUTEX_INITIALIZER,
     .cv = PTHREAD_COND_INITIALIZER,
     .pipe_wr = -1,
     .pipe_rd = -1,
 };
 
-static void wake_wl(void) {
+void tomoyo_wl_clip_wake(void) {
     char b = 1;
     if (g_wl.pipe_wr >= 0) { ssize_t r = write(g_wl.pipe_wr, &b, 1); (void)r; }
 }
@@ -330,7 +278,7 @@ void tomoyo_wl_clip_start(wl_clip_notify_cb on_change) {
 void tomoyo_wl_clip_stop(void) {
     if (!g_wl.started) return;
     g_wl.stop = 1; g_wl.ready = 0;
-    wake_wl();
+    tomoyo_wl_clip_wake();
     pthread_join(g_wl.thr, NULL);
     g_wl.started = 0;
     if (g_wl.our_src) { wl_proxy_destroy(g_wl.our_src); g_wl.our_src = NULL; }
@@ -349,94 +297,4 @@ void tomoyo_wl_clip_stop(void) {
     if (g_wl.pipe_wr >= 0) close(g_wl.pipe_wr);
     g_wl.pipe_rd = g_wl.pipe_wr = -1;
     if (g_wl.dpy) { wl_display_disconnect(g_wl.dpy); g_wl.dpy = NULL; }
-}
-
-int tomoyo_wl_clip_active(void) { return g_wl.ready; }
-int tomoyo_wl_clip_has_mime(const char *mime) {
-    if (!g_wl.ready || !mime) return 0;
-    pthread_mutex_lock(&g_wl.mu);
-    int found = 0;
-    for (int i = 0; i < g_wl.cur_cnt; i++) {
-        if (strcmp(g_wl.cur_mimes[i], mime) == 0) { found = 1; break; }
-    }
-    pthread_mutex_unlock(&g_wl.mu);
-    return found;
-}
-int tomoyo_wl_clip_set(const char *m1, const char *m2, const uint8_t *data, size_t len) {
-    if (!g_wl.ready || !m1 || !data) return 0;
-    pthread_mutex_lock(&g_wl.mu);
-    snprintf(g_wl.cmd_m1, 96, "%s", m1);
-    snprintf(g_wl.cmd_m2, 96, "%s", m2 ? m2 : "");
-    g_wl.cmd_buf = data; g_wl.cmd_len = len; g_wl.cmd_done = 0; g_wl.cmd_kind = 1;
-    wake_wl();
-    while (!g_wl.cmd_done && g_wl.ready) pthread_cond_wait(&g_wl.cv, &g_wl.mu);
-    pthread_mutex_unlock(&g_wl.mu);
-    return 1;
-}
-
-static uint8_t *read_fd_bounded(int fd, size_t max_bytes, size_t *out_len) {
-    if (fd < 0) return NULL;
-    size_t cap = 4096, len = 0;
-    uint8_t *buf = (uint8_t *)malloc(cap + 1);
-    if (!buf) { close(fd); return NULL; }
-    struct pollfd pfd = { .fd = fd, .events = POLLIN };
-    while (len < max_bytes && poll(&pfd, 1, 250) > 0) {
-        if (len + 4096 > cap) {
-            cap *= 2;
-            uint8_t *nb = (uint8_t *)realloc(buf, cap + 1);
-            if (!nb) break;
-            buf = nb;
-        }
-        ssize_t n = read(fd, buf + len, cap - len);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        len += (size_t)n;
-    }
-    close(fd); buf[len] = '\0';
-    if (out_len) *out_len = len;
-    return buf;
-}
-
-static uint8_t *wl_issue_read(int kind, const char *mime, size_t max_bytes, size_t *out_len) {
-    snprintf(g_wl.cmd_m1, 96, "%s", mime);
-    g_wl.cmd_fd = -1; g_wl.cmd_done = 0; g_wl.cmd_kind = kind;
-    wake_wl();
-    while (!g_wl.cmd_done && g_wl.ready) pthread_cond_wait(&g_wl.cv, &g_wl.mu);
-    int fd = g_wl.cmd_fd;
-    pthread_mutex_unlock(&g_wl.mu);
-    return read_fd_bounded(fd, max_bytes, out_len);
-}
-
-uint8_t *tomoyo_wl_clip_read(const char *mime, size_t *out_len) {
-    if (out_len) *out_len = 0;
-    if (!g_wl.ready || !mime) return NULL;
-    pthread_mutex_lock(&g_wl.mu);
-    if (g_wl.our_src && g_wl.our_data && g_wl.our_len > 0) {
-        int match = 0;
-        for (int i = 0; i < g_wl.cur_cnt; i++) {
-            if (strcmp(g_wl.cur_mimes[i], mime) == 0) { match = 1; break; }
-        }
-        if (match) {
-            uint8_t *copy = (uint8_t *)malloc(g_wl.our_len + 1);
-            if (copy) { memcpy(copy, g_wl.our_data, g_wl.our_len); copy[g_wl.our_len] = '\0'; if (out_len) *out_len = g_wl.our_len; }
-            pthread_mutex_unlock(&g_wl.mu);
-            return copy;
-        }
-    }
-    return wl_issue_read(2, mime, 32u * 1024u * 1024u, out_len);
-}
-
-uint8_t *tomoyo_wl_clip_read_primary(size_t *out_len) {
-    if (out_len) *out_len = 0;
-    if (!g_wl.ready) return NULL;
-    static const char *mimes[] = { "text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING" };
-    pthread_mutex_lock(&g_wl.mu);
-    const char *picked = NULL;
-    for (int m = 0; m < 4 && !picked; m++) {
-        for (int i = 0; i < g_wl.prim_cnt; i++) {
-            if (strcmp(g_wl.prim_mimes[i], mimes[m]) == 0) { picked = mimes[m]; break; }
-        }
-    }
-    if (!picked || !g_wl.prim_off) { pthread_mutex_unlock(&g_wl.mu); return NULL; }
-    return wl_issue_read(3, picked, 256u * 1024u, out_len);
 }

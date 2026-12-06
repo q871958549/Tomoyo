@@ -605,7 +605,8 @@
    - **Linux 多合成器一等公民化 ✅**：新增 Wayland `xdg_activation_v1` C 桥接（[`wl_activate.c`](../crates/tomoyo-app/src/linux/wl_activate.c)）与 [`compositor.rs`](../crates/tomoyo-app/src/linux/compositor.rs) / [`linux_pin_wm.rs`](../crates/tomoyo-capture/src/linux_pin_wm.rs)，打通 KDE Plasma 6 / Hyprland / Sway / GNOME Wayland 下的启动器/超级面板激活、居中、贴图浮动置顶（`pin`/`sticky`）与 `GlobalShortcuts` Portal 全链路。
 3. **Stage 8 (`v5.0+`) · [已完成 ✅] 十年可持有性保障与按需公开生态（公开发版按用户确认手动开启）**：
    - **跨年代纯文本资产兼容保障 ✅**：新增 [`schema_migration_durability.rs`](../crates/tomoyo-core/tests/schema_migration_durability.rs) 十年跨版本迁移测试集（`config.toml` v1/v2 升级+未来未知键前向兼容+双机 `config.local.toml` 分层、`flows.toml` v2→v3.5 管道兼容性）与 [`doctor_assets.rs`](../crates/tomoyo-cli/src/doctor_assets.rs) / `tomoyo-cli doctor` 纯文本 Schema + 多合成器运维体检。
-   - **公开发版与生态分发就绪（严格按用户节奏手动开启 ✅）**：代码签名、[`release.yml`](../.github/workflows/release.yml)、[`publish-sdk.yml`](../.github/workflows/publish-sdk.yml)、AUR/Winget/Scoop 清单与 `verify-release-readiness.mjs` 均已就绪，严格遵守「仅在日常环境稳定且经用户明确确认后手动推 `v*` tag / 发版」策略。
+   - **公开发版与生态分发就绪（严格按用户节奏手动开启 ✅）**：代码签名、[`release.yml`](../.github/workflows/release.yml)、[`publish-sdk.yml`](../.github/workflows/publish-sdk.yml)、[`packaging/macos/build-app-bundle.sh`](../packaging/macos/build-app-bundle.sh)（含 `MacLauncherApp` 闭环）、AUR/Winget/Scoop 清单与 `verify-release-readiness.mjs` / `daily-smoke-check.mjs` 均已就绪，严格遵守「仅在日常环境稳定且经用户明确确认后手动推 `v*` tag / 发版」策略。
+   - **P0–P3 长寿工程硬化与微内核封板 ✅**：修复 Windows/ARM64 全端 CI 达 **5/5 全绿**、完成 `write_flow_note` 复用去重与 `kb` 工作台一键入口、拆分 11 处 `> 380` 行 C/Rust 热点并将全仓软水位棘轮压降至 **`≤ 35`（`33/35`）**、建立双端自动拦截守卫并正式签署 [十年维护与内核冻结宪章](GOVERNANCE.md)。
 
 ---
 

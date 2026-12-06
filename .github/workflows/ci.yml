@@ -250,6 +250,8 @@ jobs:
         env:
           RUSTFLAGS: "-D warnings"
         run: cargo test -p tomoyo-protocol -p tomoyo-core -p tomoyo-everything -p tomoyo-providers -p tomoyo-ui-shared -p tomoyo-ui-macos
+      - name: Validate macOS .app bundle contract
+        run: bash packaging/macos/build-app-bundle.sh --check
 
   windows-arm64-check:
     runs-on: windows-11-arm
