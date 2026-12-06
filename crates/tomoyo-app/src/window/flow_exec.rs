@@ -7,10 +7,9 @@ use crate::actions::{
 };
 use std::ffi::c_void;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 use tomoyo_core::{
     is_safe_http_url, load_or_init_flows, run_flow_llm_transform, run_flow_pipeline,
-    run_flow_pipeline_with_llm, sync_root_dir, FlowRunPlan,
+    run_flow_pipeline_with_llm, write_flow_note, FlowRunPlan,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, PostMessageW};
@@ -69,7 +68,7 @@ impl AppShell {
 
     fn apply_flow_plan(&mut self, plan: FlowRunPlan) {
         if let Some((title, body)) = plan.save_note_title_body.as_ref()
-            && let Err(e) = save_flow_markdown_note(title, body) {
+            && let Err(e) = write_flow_note(title, body) {
                 self.show_toast(&e);
                 return;
             }
@@ -174,29 +173,4 @@ impl AppShell {
             self.invalidate();
         }
     }
-}
-
-fn save_flow_markdown_note(title: &str, body: &str) -> Result<(), String> {
-    let dir = sync_root_dir().join("notes");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("创建备忘录目录失败：{e}"))?;
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let slug: String = title
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' || ('\u{4e00}'..='\u{9fff}').contains(&c) {
-                c
-            } else {
-                '-'
-            }
-        })
-        .take(32)
-        .collect();
-    let slug_clean = slug.trim_matches('-');
-    let name = if slug_clean.is_empty() { "flow-note" } else { slug_clean };
-    let path = dir.join(format!("{ts}-{name}.md"));
-    let md = format!("# {}\n\n{}\n", title.trim(), body.trim());
-    std::fs::write(&path, md).map_err(|e| format!("写入 Markdown 备忘录失败：{e}"))
 }

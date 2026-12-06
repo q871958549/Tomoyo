@@ -3,7 +3,6 @@
 //! Delegates translation parsing and plugin execution to `crate::inline_trans_shared`.
 
 use super::InlineTransState;
-pub use crate::inline_trans_shared::parse_translate_json;
 use crate::inline_trans_shared::run_plugin_quick_translate;
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex};

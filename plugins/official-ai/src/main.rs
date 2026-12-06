@@ -112,7 +112,7 @@ fn quick_mode_items(backend: &str) -> Vec<ResultItem> {
         ("ai:m:regex", "REGEX", "ai regex ", "自然语言生成正则 (`ai regex 匹配邮箱` → 可联动 `re`)", 9_370),
         ("ai:m:cmd", "CMD", "ai cmd ", "自然语言生成终端命令 (`ai cmd 查找并清理 7 天前日志`)", 9_360),
         ("ai:m:filter", "FILTER", "ai filter ", "自然语言生成文件筛选 (`ai filter 本周超过 10MB 的 PDF`)", 9_350),
-        ("ai:m:find", "KB", "ai find ", "离线 BM25+CJK 语义检索本地备忘录/短语/文档 (`ai find <问题>`)", 9_340),
+        ("ai:m:find", "KB", "kb ", "本地统一知识检索 (`kb <关键词>` / `ai find <问题>`，联合备忘录/短语/剪贴板/项目)", 9_340),
         ("ai:m:mcp", "MCP", "mcp ", "按需调用外部 STDIO MCP Server 工具 (`mcp :config` / `mcp :refresh`)", 9_330),
     ];
     presets
@@ -170,13 +170,18 @@ impl TomoyoPlugin for AiPlugin {
             let hits = build_semantic_items(q, &semantic_dirs, 10_500, 10);
             if !hits.is_empty() || !q.trim().is_empty() || is_kb {
                 return if hits.is_empty() {
+                    let actions = if q.trim().is_empty() {
+                        workbench_entry_item("", "", "", 0).actions
+                    } else {
+                        vec![]
+                    };
                     vec![ResultItem {
                         id: "ai:sem:none".into(), provider_id: PID.into(),
-                        title: if q.trim().is_empty() { "本地个人知识统一检索 (`kb <关键词>`)".into() } else { format!("本地知识库暂无匹配「{q}」的记录") },
+                        title: if q.trim().is_empty() { "本地个人知识统一检索 (`kb <关键词>` · Enter 打开工作台)".into() } else { format!("本地知识库暂无匹配「{q}」的记录") },
                         subtitle: "联合检索 notes/ · snippets.toml · 收藏剪贴板 · 项目 README/docs".into(),
                         category: ResultCategory::Plugin, score: 9_800,
                         icon: IconSpec::Monogram("KB".into()), badge: Some("LOCAL KB".into()),
-                        copy_text: None, actions: vec![], preview: None,
+                        copy_text: None, actions, preview: None,
                     }]
                 } else { hits };
             }

@@ -98,10 +98,15 @@ pub fn open_super_panel(cfg: SuperPanelLaunch) {
     ensure_window_class();
 
     let seq = PANEL_GEN.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
-    let want_auto_tr = cfg.auto_translate
-        && cfg.translate_enabled
+    let want_auto_tr = cfg.translate_enabled
         && cfg.translate_spec.is_some()
-        && cfg.ctx.selected_text().is_some();
+        && cfg.ctx.selected_text().is_some_and(|txt| {
+            crate::inline_trans_shared::should_auto_inline_translate(
+                txt,
+                crate::context_card::classify_text_kind(txt).as_str(),
+                cfg.auto_translate,
+            )
+        });
     let initial_trans = if want_auto_tr { InlineTransState::Loading } else { InlineTransState::Hidden };
 
     let layout = compute_layout(&cfg.ctx, &initial_trans, cfg.actions.len());

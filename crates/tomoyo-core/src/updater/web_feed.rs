@@ -243,8 +243,16 @@ pub fn fetch_release_via_github_web(clean_repo: &str) -> Result<Option<ReleaseIn
                 url: format!("https://github.com/{clean_repo}/releases/download/{tag}/Tomoyo-{vtag}-windows-x64-portable.zip"),
             },
             CandidateAsset {
+                name: format!("Tomoyo-{vtag}-windows-arm64-portable.zip"),
+                url: format!("https://github.com/{clean_repo}/releases/download/{tag}/Tomoyo-{vtag}-windows-arm64-portable.zip"),
+            },
+            CandidateAsset {
                 name: format!("Tomoyo-{vtag}-linux-x86_64.tar.gz"),
                 url: format!("https://github.com/{clean_repo}/releases/download/{tag}/Tomoyo-{vtag}-linux-x86_64.tar.gz"),
+            },
+            CandidateAsset {
+                name: format!("Tomoyo-{vtag}-linux-arm64.tar.gz"),
+                url: format!("https://github.com/{clean_repo}/releases/download/{tag}/Tomoyo-{vtag}-linux-arm64.tar.gz"),
             },
         ];
     }
@@ -319,15 +327,21 @@ mod tests {
           <a href="/q871958549/Tomoyo/releases/download/v1.4.0/SHA256SUMS.txt">SHA256SUMS.txt</a>
           <a href="/q871958549/Tomoyo/releases/download/v1.4.0/Tomoyo-v1.4.0-windows-x64-setup.exe">setup</a>
           <a href="/q871958549/Tomoyo/releases/download/v1.4.0/Tomoyo-v1.4.0-windows-x64-portable.zip">zip</a>
+          <a href="/q871958549/Tomoyo/releases/download/v1.4.0/Tomoyo-v1.4.0-windows-arm64-portable.zip">zip-arm64</a>
           <a href="/q871958549/Tomoyo/releases/download/v1.4.0/Tomoyo-v1.4.0-linux-x86_64.tar.gz">tgz</a>
+          <a href="/q871958549/Tomoyo/releases/download/v1.4.0/Tomoyo-v1.4.0-linux-arm64.tar.gz">tgz-arm64</a>
         "#;
         let assets = parse_expanded_assets(html, "q871958549/Tomoyo", "v1.4.0");
-        assert_eq!(assets.len(), 4);
+        assert_eq!(assets.len(), 6);
         let picked = pick_release_assets(&assets);
         assert!(picked.sha256_url.as_deref().unwrap().ends_with("SHA256SUMS.txt"));
         assert!(picked.download_url.is_some());
-        if cfg!(target_os = "linux") {
+        if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+            assert!(picked.portable_url.as_deref().unwrap().ends_with("-linux-arm64.tar.gz"));
+        } else if cfg!(target_os = "linux") {
             assert!(picked.portable_url.as_deref().unwrap().ends_with("-linux-x86_64.tar.gz"));
+        } else if cfg!(target_arch = "aarch64") {
+            assert!(picked.portable_url.as_deref().unwrap().ends_with("-windows-arm64-portable.zip"));
         } else {
             assert!(picked.portable_url.as_deref().unwrap().ends_with("-portable.zip"));
         }
