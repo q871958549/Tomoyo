@@ -18,6 +18,7 @@ pub(super) const WM_APP_FLOW_DONE: u32 = WM_APP + 24;
 pub(super) const WM_APP_LAUNCH_DONE: u32 = WM_APP + 25;
 pub(super) const WM_APP_SHOW_CONTEXT_MENU: u32 = WM_APP + 26;
 pub(super) const WM_APP_PLUGIN_EVENT_DONE: u32 = WM_APP + 27;
+pub(super) const WM_APP_PLUGIN_EXEC_DONE: u32 = WM_APP + 28;
 pub(super) const TIMER_HIBERNATE: usize = 1001;
 pub(super) const TIMER_CLEAR_TOAST: usize = 1002;
 pub(super) const TIMER_FOCUS_GUARD: usize = 1003;

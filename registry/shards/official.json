@@ -137,7 +137,7 @@
         "shell_exec"
       ],
       "source": "plugins/official-capture",
-      "sha256": "0d14cb65ed027c4277111b1c5d13a8fba9600dd8d28a91a12837ec972d83db07",
+      "sha256": "284b64fa4159006c2f22de6de42596c35d03c4a4defcdf99b75343e9ffba1e02",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",

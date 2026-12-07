@@ -43,6 +43,7 @@ fn build_merge_action(image_paths: &[String], o: MergeActionOpts<'_>) -> ActionS
                 "format": o.format,
                 "copy": true,
                 "save": o.save,
+                "reveal": o.save && !o.pin,
                 "pin": o.pin,
             }),
         },
@@ -95,14 +96,14 @@ pub(super) fn build_multi_image_super_match(
                 Lang::Zh => format!("竖向拼接为长图（{n} 张图片 · 自动对齐宽度）"),
                 Lang::En => format!("Stitch Vertically into Long Image ({n} images)"),
             },
-            subtitle: format!("{} · {}", lang.pick("自动复制到剪贴板并保存 · Tab 选无缝/JPG/贴图", "Copy & Save · Tab for seamless/JPG/Pin"), sub_names),
+            subtitle: format!("{} · {}", lang.pick("自动复制、保存并定位成品 · Tab 选无缝/JPG/贴图", "Copy, Save & Reveal · Tab for seamless/JPG/Pin"), sub_names),
             category: ResultCategory::Plugin,
             score: 10_950,
             icon: IconSpec::Monogram("长图".into()),
             badge: Some(lang.pick("长图", "VERT").into()),
             copy_text: None,
             actions: vec![
-                build_merge_action(image_paths, MergeActionOpts { id: "merge_v", label: lang.pick("竖向拼接并复制保存", "Stitch Vertically"), shortcut: Some("Enter"), action_id: "merge_vertical", layout: "vertical", gap: 8, padding: 12, radius: 0, cols: 0, sort: "input", format: "png", save: true, pin: false }),
+                build_merge_action(image_paths, MergeActionOpts { id: "merge_v", label: lang.pick("竖向拼接并复制定位", "Stitch Vertically & Reveal"), shortcut: Some("Enter"), action_id: "merge_vertical", layout: "vertical", gap: 8, padding: 12, radius: 0, cols: 0, sort: "input", format: "png", save: true, pin: false }),
                 build_merge_action(image_paths, MergeActionOpts { id: "merge_v_seamless", label: lang.pick("无缝竖向拼接 (0px 间距)", "Seamless Vertical (0px gap)"), shortcut: None, action_id: "merge_vertical", layout: "vertical", gap: 0, padding: 0, radius: 0, cols: 0, sort: "input", format: "png", save: true, pin: false }),
                 build_merge_action(image_paths, MergeActionOpts { id: "merge_v_jpg", label: lang.pick("竖拼并保存为小体积 JPG", "Stitch Vertically as JPG"), shortcut: None, action_id: "merge_vertical", layout: "vertical", gap: 8, padding: 12, radius: 0, cols: 0, sort: "input", format: "jpg", save: true, pin: false }),
                 build_merge_action(image_paths, MergeActionOpts { id: "merge_v_pin", label: lang.pick("竖拼后直接桌面贴图 (Pin)", "Stitch & Pin to Desktop"), shortcut: None, action_id: "merge_vertical", layout: "vertical", gap: 8, padding: 12, radius: 0, cols: 0, sort: "input", format: "png", save: true, pin: true }),
@@ -118,14 +119,14 @@ pub(super) fn build_multi_image_super_match(
                 Lang::Zh => format!("横向拼接为宽图（{n} 张图片 · 自动对齐高度）"),
                 Lang::En => format!("Stitch Horizontally into Wide Image ({n} images)"),
             },
-            subtitle: format!("{} · {}", lang.pick("横向对比拼接 · Tab 切换无缝/JPG/贴图", "Side-by-side stitch · Tab for options"), sub_names),
+            subtitle: format!("{} · {}", lang.pick("横向对比拼接 · 复制保存并定位成品 · Tab 选无缝/JPG/贴图", "Side-by-side stitch & reveal · Tab for options"), sub_names),
             category: ResultCategory::Plugin,
             score: 10_850,
             icon: IconSpec::Monogram("宽图".into()),
             badge: Some(lang.pick("宽图", "HORZ").into()),
             copy_text: None,
             actions: vec![
-                build_merge_action(image_paths, MergeActionOpts { id: "merge_h", label: lang.pick("横向拼接并复制保存", "Stitch Horizontally"), shortcut: Some("Enter"), action_id: "merge_horizontal", layout: "horizontal", gap: 8, padding: 12, radius: 0, cols: 0, sort: "input", format: "png", save: true, pin: false }),
+                build_merge_action(image_paths, MergeActionOpts { id: "merge_h", label: lang.pick("横向拼接并复制定位", "Stitch Horizontally & Reveal"), shortcut: Some("Enter"), action_id: "merge_horizontal", layout: "horizontal", gap: 8, padding: 12, radius: 0, cols: 0, sort: "input", format: "png", save: true, pin: false }),
                 build_merge_action(image_paths, MergeActionOpts { id: "merge_h_seamless", label: lang.pick("无缝横向拼接 (0px 间距)", "Seamless Horizontal (0px gap)"), shortcut: None, action_id: "merge_horizontal", layout: "horizontal", gap: 0, padding: 0, radius: 0, cols: 0, sort: "input", format: "png", save: true, pin: false }),
                 build_merge_action(image_paths, MergeActionOpts { id: "merge_h_jpg", label: lang.pick("横拼并保存为小体积 JPG", "Stitch Horizontally as JPG"), shortcut: None, action_id: "merge_horizontal", layout: "horizontal", gap: 8, padding: 12, radius: 0, cols: 0, sort: "input", format: "jpg", save: true, pin: false }),
                 build_merge_action(image_paths, MergeActionOpts { id: "merge_h_pin", label: lang.pick("横拼后直接桌面贴图 (Pin)", "Stitch & Pin to Desktop"), shortcut: None, action_id: "merge_horizontal", layout: "horizontal", gap: 8, padding: 12, radius: 0, cols: 0, sort: "input", format: "png", save: true, pin: true }),
@@ -146,7 +147,7 @@ pub(super) fn build_multi_image_super_match(
             badge: Some(lang.pick("宫格", "GRID").into()),
             copy_text: None,
             actions: vec![
-                build_merge_action(image_paths, MergeActionOpts { id: "merge_g", label: lang.pick("自动宫格拼图并复制保存", "Auto Grid Collage"), shortcut: Some("Enter"), action_id: "merge_grid", layout: "grid", gap: 10, padding: 14, radius: 8, cols: 0, sort: "input", format: "png", save: true, pin: false }),
+                build_merge_action(image_paths, MergeActionOpts { id: "merge_g", label: lang.pick("自动宫格拼图并复制定位", "Auto Grid Collage & Reveal"), shortcut: Some("Enter"), action_id: "merge_grid", layout: "grid", gap: 10, padding: 14, radius: 8, cols: 0, sort: "input", format: "png", save: true, pin: false }),
                 build_merge_action(image_paths, MergeActionOpts { id: "merge_g2", label: lang.pick("2 列网格拼图", "2-Column Grid"), shortcut: None, action_id: "merge_grid", layout: "grid", gap: 10, padding: 14, radius: 8, cols: 2, sort: "input", format: "png", save: true, pin: false }),
                 build_merge_action(image_paths, MergeActionOpts { id: "merge_g3", label: lang.pick("3 列网格拼图", "3-Column Grid"), shortcut: None, action_id: "merge_grid", layout: "grid", gap: 10, padding: 14, radius: 8, cols: 3, sort: "input", format: "png", save: true, pin: false }),
                 build_merge_action(image_paths, MergeActionOpts { id: "merge_g_pin", label: lang.pick("宫格拼图并桌面贴图 (Pin)", "Grid & Pin to Desktop"), shortcut: None, action_id: "merge_grid", layout: "grid", gap: 10, padding: 14, radius: 8, cols: 0, sort: "input", format: "png", save: true, pin: true }),
@@ -252,4 +253,25 @@ pub(super) fn append_single_image_file_actions(
         }],
         preview: Some(PreviewSpec::FilePreview { path: path.to_string() }),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_actions_set_expected_reveal_flags() {
+        let imgs = vec!["a.png".to_string(), "b.png".to_string()];
+        let items = build_multi_image_super_match("test", &imgs, &imgs, None, Lang::Zh);
+        let acts = &items[0].actions;
+        let payload_of = |id: &str| match &acts.iter().find(|a| a.id == id).unwrap().kind {
+            ActionKind::PluginExecute { payload, .. } => payload.clone(),
+            _ => panic!("expected PluginExecute"),
+        };
+        assert_eq!(payload_of("merge_v")["reveal"], json!(true));
+        assert_eq!(payload_of("merge_v_pin")["reveal"], json!(false));
+        assert_eq!(payload_of("merge_v_pin")["pin"], json!(true));
+        assert_eq!(payload_of("merge_v_clip_only")["reveal"], json!(false));
+        assert_eq!(payload_of("merge_v_clip_only")["save"], json!(false));
+    }
 }

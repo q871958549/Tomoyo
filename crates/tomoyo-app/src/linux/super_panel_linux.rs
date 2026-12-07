@@ -198,8 +198,8 @@ pub(super) fn build_linux_super_actions(
         let dir = Path::new(first).parent().filter(|_| !Path::new(first).is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| first.clone());
         let all_imgs = paths.iter().all(|p| tomoyo_core::image_decode::is_supported_image_path(Path::new(p)));
         if all_imgs && paths.len() >= 2 && has_cap {
-            push(&mut actions, lang.pick("竖向拼长图", "Vertical Stitch"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_CAPTURE.into(), action_id: "merge_vertical".into(), payload: serde_json::json!({ "paths": paths, "layout": "vertical", "gap": 8, "padding": 12, "copy": true, "save": true }) }));
-            push(&mut actions, lang.pick("横向拼图", "Horizontal Stitch"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_CAPTURE.into(), action_id: "merge_horizontal".into(), payload: serde_json::json!({ "paths": paths, "layout": "horizontal", "gap": 8, "padding": 12, "copy": true, "save": true }) }));
+            push(&mut actions, lang.pick("竖向拼长图", "Vertical Stitch"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_CAPTURE.into(), action_id: "merge_vertical".into(), payload: serde_json::json!({ "paths": paths, "layout": "vertical", "gap": 8, "padding": 12, "copy": true, "save": true, "reveal": true }) }));
+            push(&mut actions, lang.pick("横向拼图", "Horizontal Stitch"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_CAPTURE.into(), action_id: "merge_horizontal".into(), payload: serde_json::json!({ "paths": paths, "layout": "horizontal", "gap": 8, "padding": 12, "copy": true, "save": true, "reveal": true }) }));
             push(&mut actions, lang.pick("拼图工作台", "Merge Studio"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_CAPTURE.into(), action_id: "open_merge_studio".into(), payload: serde_json::json!({ "paths": paths, "layout": "vertical" }) }));
         }
         push(&mut actions, lang.pick("Tomoyo 智能匹配", "Tomoyo Match"), LinuxSuperKind::AttachFiles(paths.to_vec()));

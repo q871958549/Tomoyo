@@ -149,6 +149,8 @@ pub struct AppShell {
     pub(super) flow_hotkeys: Vec<String>,
     pub(super) pending_flow_result: Arc<Mutex<Option<Result<tomoyo_core::FlowRunPlan, String>>>>,
     pub(super) pending_plugin_event: Arc<Mutex<Option<(String, tomoyo_protocol::ExecuteResponse)>>>,
+    pub(super) pending_plugin_exec: Arc<Mutex<Option<crate::actions::ActionOutcome>>>,
+    pub(super) plugin_exec_in_flight: bool,
     pub(super) pending_launch_events: Arc<Mutex<std::collections::VecDeque<launch_ctrl::LaunchEvent>>>,
     pub(super) active_launches: Vec<launch_ctrl::ActiveLaunch>,
     pub(super) next_launch_id: u64,

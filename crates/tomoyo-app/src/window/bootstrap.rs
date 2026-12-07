@@ -221,6 +221,8 @@ impl AppShell {
             flow_hotkeys,
             pending_flow_result: Arc::new(Mutex::new(None)),
             pending_plugin_event: Arc::new(Mutex::new(None)),
+            pending_plugin_exec: Arc::new(Mutex::new(None)),
+            plugin_exec_in_flight: false,
             pending_launch_events: Arc::new(Mutex::new(std::collections::VecDeque::new())),
             active_launches: Vec::new(),
             next_launch_id: 0,

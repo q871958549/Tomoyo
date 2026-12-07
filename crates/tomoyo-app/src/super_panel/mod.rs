@@ -151,7 +151,7 @@ pub fn build_actions_for_context(
                     SuperActionKind::CoreAction(ActionKind::PluginExecute {
                         plugin_id: PLUGIN_CAPTURE.into(),
                         action_id: "merge_vertical".into(),
-                        payload: serde_json::json!({ "paths": paths, "layout": "vertical", "gap": 8, "padding": 12, "copy": true, "save": true }),
+                        payload: serde_json::json!({ "paths": paths, "layout": "vertical", "gap": 8, "padding": 12, "copy": true, "save": true, "reveal": true }),
                     }),
                 ));
                 actions.push(act(
@@ -161,7 +161,7 @@ pub fn build_actions_for_context(
                     SuperActionKind::CoreAction(ActionKind::PluginExecute {
                         plugin_id: PLUGIN_CAPTURE.into(),
                         action_id: "merge_horizontal".into(),
-                        payload: serde_json::json!({ "paths": paths, "layout": "horizontal", "gap": 8, "padding": 12, "copy": true, "save": true }),
+                        payload: serde_json::json!({ "paths": paths, "layout": "horizontal", "gap": 8, "padding": 12, "copy": true, "save": true, "reveal": true }),
                     }),
                 ));
                 actions.push(act(

@@ -18,7 +18,8 @@ use super::{
     TIMER_FOCUS_GUARD, TIMER_HIBERNATE,
     TIMER_LAUNCH_HIDE, TIMER_LAUNCH_TICK, TIMER_SETTINGS_HIDE, WM_APP_CONFIG_SAVED,
     WM_APP_EDIT_KEY, WM_APP_FLOW_DONE, WM_APP_LAUNCH_DONE, WM_APP_PASTE_INTERCEPT,
-    WM_APP_PLUGIN_EVENT_DONE, WM_APP_RESULTS_READY, WM_APP_SHOW_CONTEXT_MENU,
+    WM_APP_PLUGIN_EVENT_DONE, WM_APP_PLUGIN_EXEC_DONE, WM_APP_RESULTS_READY,
+    WM_APP_SHOW_CONTEXT_MENU,
     WM_APP_UPDATE_INSTALLED, WM_APP_UPDATE_READY, WM_APP_WAKE_EXISTING,
 };
 use crate::icons::WM_APP_ICON_READY;
@@ -225,6 +226,7 @@ pub(super) unsafe extern "system" fn main_wndproc(
         WM_APP_LAUNCH_DONE => { app.on_async_launch_done(); LRESULT(0) }
         WM_APP_SHOW_CONTEXT_MENU => { app.show_launcher_context_menu(wparam.0 != 0); LRESULT(0) }
         WM_APP_PLUGIN_EVENT_DONE => { super::plugin_hotkeys::on_async_plugin_event_done(app); LRESULT(0) }
+        WM_APP_PLUGIN_EXEC_DONE => { app.on_async_plugin_exec_done(); LRESULT(0) }
         WM_APP_SP_ARM => { app.on_super_panel_arm(wparam.0 as u32, lparam.0 as u8); LRESULT(0) }
         WM_APP_SP_FIRE => { app.on_super_panel_fire_click(); LRESULT(0) }
         WM_APP_SP_PROBED => { app.on_super_panel_probed(); LRESULT(0) }

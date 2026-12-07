@@ -1,10 +1,11 @@
 //! Action execution, internal commands, Super Match paste, async preview & async updater.
 
-use super::{AppShell, EDIT_CTRL_ID};
+use super::{AppShell, EDIT_CTRL_ID, WM_APP_PLUGIN_EXEC_DONE};
 use crate::actions::{
     compute_file_sha256_bounded, copy_file_contents_bounded, copy_image_as_base64_uri,
     execute_action, extract_zip_into_sibling_dir, kill_process_by_pid,
     paste_into_previous_window_async, read_clipboard_files, read_clipboard_image_png,
+    ActionOutcome,
 };
 use crate::tray::{
     MENU_ID_CONFIG, MENU_ID_GC, MENU_ID_PLUGIN_TRAY_BASE, MENU_ID_QUIT, MENU_ID_RELOAD,
@@ -12,8 +13,8 @@ use crate::tray::{
 };
 use tomoyo_core::{is_autostart_enabled, set_autostart_enabled, Lang};
 use tomoyo_protocol::{ActionKind, AttachedContext, InternalCommandKind, PluginEventKind};
-use windows::Win32::Foundation::{HWND, LRESULT, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, EN_CHANGE};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, PostMessageW, EN_CHANGE};
 
 pub(super) fn dispatch_wm_command(hwnd: HWND, app: &mut AppShell, wparam: WPARAM) -> LRESULT {
     let id = (wparam.0 & 0xFFFF) as u32;
@@ -165,20 +166,17 @@ impl AppShell {
         if self.try_start_async_launch(&action.kind, &item) {
             return;
         }
+        if self.try_start_async_plugin_exec(&action.kind, &item.id) {
+            return;
+        }
         let outcome = execute_action(&action.kind, &item.id, &self.plugin_host, self.theme.is_dark);
+        self.apply_action_outcome(outcome);
+    }
 
-        if let Some(internal) = outcome.internal {
-            self.handle_internal_command(internal);
-            return;
-        }
-        if let Some(fill) = outcome.fill_query {
-            self.action_menu_open = false;
-            self.set_query_text(&fill);
-            return;
-        }
-        if let Some(toast) = outcome.toast {
-            self.show_toast(&toast);
-        }
+    fn apply_action_outcome(&mut self, outcome: ActionOutcome) {
+        if let Some(internal) = outcome.internal { self.handle_internal_command(internal); return; }
+        if let Some(fill) = outcome.fill_query { self.action_menu_open = false; self.set_query_text(&fill); return; }
+        if let Some(toast) = outcome.toast { self.show_toast(&toast); }
         if outcome.refresh_query {
             self.action_menu_open = false;
             self.dispatch_query();
@@ -186,12 +184,45 @@ impl AppShell {
         } else if outcome.hide_window {
             let prev = self.inter.prev_foreground_hwnd;
             self.hide_launcher();
-            if outcome.paste_after_hide {
-                paste_into_previous_window_async(prev);
-            }
+            if outcome.paste_after_hide { paste_into_previous_window_async(prev); }
         } else {
             self.action_menu_open = false;
             self.invalidate();
+        }
+    }
+
+    fn try_start_async_plugin_exec(&mut self, kind: &ActionKind, item_id: &str) -> bool {
+        let ActionKind::PluginExecute { action_id, .. } = kind else { return false; };
+        if self.plugin_exec_in_flight {
+            self.show_toast(self.lang.pick("⏳ 正在处理上一项插件操作，请稍候…", "⏳ Another plugin task is running…"));
+            return true;
+        }
+        self.plugin_exec_in_flight = true;
+        self.action_menu_open = false;
+        let msg = if action_id.starts_with("merge_") {
+            self.lang.pick("⏳ 正在拼接图片并定位成品…", "⏳ Stitching images…")
+        } else {
+            self.lang.pick("⏳ 正在执行插件操作…", "⏳ Running plugin action…")
+        };
+        self.show_toast(msg);
+        let (kind_owned, id_owned, is_dark) = (kind.clone(), item_id.to_string(), self.theme.is_dark);
+        let (host, slot) = (std::sync::Arc::clone(&self.plugin_host), std::sync::Arc::clone(&self.pending_plugin_exec));
+        let hwnd_raw = self.hwnd.0 as usize;
+        if std::thread::Builder::new().name("tomoyo-plugin-exec".into()).spawn(move || {
+            let outcome = execute_action(&kind_owned, &id_owned, &host, is_dark);
+            if let Ok(mut g) = slot.lock() { *g = Some(outcome); }
+            unsafe { let _ = PostMessageW(Some(HWND(hwnd_raw as *mut std::ffi::c_void)), WM_APP_PLUGIN_EXEC_DONE, WPARAM(0), LPARAM(0)); }
+        }).is_err() {
+            self.plugin_exec_in_flight = false;
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn on_async_plugin_exec_done(&mut self) {
+        self.plugin_exec_in_flight = false;
+        if let Some(outcome) = self.pending_plugin_exec.lock().ok().and_then(|mut g| g.take()) {
+            self.apply_action_outcome(outcome);
         }
     }
 

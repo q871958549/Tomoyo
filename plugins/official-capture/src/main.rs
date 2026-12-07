@@ -151,7 +151,7 @@ impl TomoyoPlugin for CapturePlugin {
                 kind: ActionKind::PluginExecute { plugin_id: PLUGIN_ID.into(), action_id, payload },
             }];
             if cmd.mode == "merge" {
-                let p_val = json!({ "paths": attached_imgs, "layout": "vertical", "gap": 8, "padding": 12, "copy": true, "save": true });
+                let p_val = json!({ "paths": attached_imgs, "layout": "vertical", "gap": 8, "padding": 12, "copy": true, "save": true, "reveal": true });
                 let lbl = if attached_imgs.len() >= 2 { "直接竖向拼长图并复制保存" } else { "一键竖向合并最近 2 张剪贴板截图" };
                 let aid = if attached_imgs.len() >= 2 { "merge_vertical" } else { "merge_recent_clipboard" };
                 actions.push(ActionSpec {

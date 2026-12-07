@@ -3,7 +3,7 @@
 use crate::actions::{
     clipboard_source_app_name, execute_action, kill_process_by_pid, paste_into_previous_window_async,
     read_clipboard_text, read_primary_selection_text, send_ctrl_c_cleanly, set_clipboard_text,
-    shell_open, spawn_settings_window_at,
+    shell_open, spawn_settings_window_at, ActionOutcome,
 };
 use crate::linux::{tomoyo_linux_tray_set_title, tomoyo_linux_ui_quit};
 use crate::linux::ipc::schedule_on_ui;
@@ -27,7 +27,37 @@ impl AppCore {
         let Some(item) = self.results.get(self.selected).cloned() else { return; };
         let Some(act) = item.actions.get(action_idx).or_else(|| item.actions.first()) else { return; };
         self.router.record_execution_for_query(&self.current_query, &item.id);
+        if let ActionKind::PluginExecute { action_id, .. } = &act.kind {
+            if self.plugin_exec_in_flight {
+                self.show_toast(self.lang.pick("⏳ 正在处理上一项插件操作，请稍候…", "⏳ Another plugin task is running…"));
+                return;
+            }
+            self.plugin_exec_in_flight = true;
+            self.action_menu_open = false;
+            let msg = if action_id.starts_with("merge_") {
+                self.lang.pick("⏳ 正在拼接图片并定位成品…", "⏳ Stitching images…")
+            } else {
+                self.lang.pick("⏳ 正在执行插件操作…", "⏳ Running plugin action…")
+            };
+            self.show_toast(msg);
+            let (kind_owned, id_owned, is_dark) = (act.kind.clone(), item.id.clone(), self.theme.is_dark);
+            let host = Arc::clone(&self.plugin_host);
+            if std::thread::Builder::new().name("tomoyo-plugin-exec".into()).spawn(move || {
+                let outcome = execute_action(&kind_owned, &id_owned, &host, is_dark);
+                schedule_on_ui(move || with_current_core(|st| {
+                    st.plugin_exec_in_flight = false;
+                    st.apply_action_outcome(outcome);
+                }));
+            }).is_ok() {
+                return;
+            }
+            self.plugin_exec_in_flight = false;
+        }
         let outcome = execute_action(&act.kind, &item.id, &self.plugin_host, self.theme.is_dark);
+        self.apply_action_outcome(outcome);
+    }
+
+    fn apply_action_outcome(&mut self, outcome: ActionOutcome) {
         if let Some(cmd) = outcome.internal { self.handle_internal_command(cmd); return; }
         if let Some(q) = outcome.fill_query { self.set_query_text(&q); return; }
         if let Some(t) = outcome.toast { self.show_toast(&t); }

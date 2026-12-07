@@ -227,7 +227,16 @@ pub(crate) fn handle_merge_execute(req: &ExecuteRequest) -> Option<ExecuteRespon
         };
         obj.insert("layout".into(), json!(def_l));
     }
+    let save_enabled = obj.get("save").and_then(|v| v.as_bool()).unwrap_or(true);
     let pin_after = obj.get("pin").and_then(|v| v.as_bool()).unwrap_or(false);
+    let reveal_after = default_reveal_enabled(
+        save_enabled,
+        pin_after,
+        obj.get("reveal").and_then(|v| v.as_bool()),
+    );
+    if !obj.contains_key("reveal") && reveal_after {
+        obj.insert("reveal".into(), json!(true));
+    }
 
     match run_capture_cli_json("--merge-spec", &payload) {
         Ok(res) => {
@@ -241,16 +250,19 @@ pub(crate) fn handle_merge_execute(req: &ExecuteRequest) -> Option<ExecuteRespon
             if pin_after && let Some(ref sp) = saved_path {
                 let _ = spawn_capture_args(&["--pin", sp], false);
             }
+            let should_hide = should_hide_after_merge(pin_after, reveal_after, saved_path.is_some());
             let sz = if bytes > 0 { format!(" · {}", format_bytes(bytes)) } else { String::new() };
-            let tail = match (copied, saved_path.is_some(), pin_after) {
-                (_, _, true) => " · 已贴图置顶并保存",
-                (true, true, false) => " · 已复制到剪贴板并保存",
-                (true, false, false) => " · 已复制到剪贴板",
-                (false, true, false) => " · 已保存到图片目录",
+            let tail = match (copied, saved_path.is_some(), pin_after, reveal_after) {
+                (_, _, true, _) => " · 已贴图置顶并保存",
+                (true, true, false, true) => " · 已复制剪贴板并定位成品",
+                (false, true, false, true) => " · 已保存并定位成品",
+                (true, true, false, false) => " · 已复制到剪贴板并保存",
+                (true, false, false, _) => " · 已复制到剪贴板",
+                (false, true, false, false) => " · 已保存到图片目录",
                 _ => "",
             };
             Some(ExecuteResponse {
-                hide_window: pin_after,
+                hide_window: should_hide,
                 toast: Some(format!("✓ 已拼接 {count} 张图片（{w}×{h}{sz}）{tail}")),
                 ..Default::default()
             })
@@ -301,6 +313,14 @@ fn handle_stage_image(params: &Value) -> Result<Value, String> {
     Ok(json!({ "ok": true, "path": out.to_string_lossy() }))
 }
 
+fn default_reveal_enabled(save_enabled: bool, pin_after: bool, explicit_reveal: Option<bool>) -> bool {
+    explicit_reveal.unwrap_or(save_enabled && !pin_after)
+}
+
+fn should_hide_after_merge(pin_after: bool, reveal_after: bool, has_saved_path: bool) -> bool {
+    pin_after || (reveal_after && has_saved_path)
+}
+
 pub(crate) fn handle_merge_call(req: &PluginCallRequest) -> Result<Value, String> {
     match req.method.as_str() {
         "inspect_images" => run_capture_cli_json("--merge-inspect", &req.params),
@@ -337,5 +357,24 @@ pub(crate) fn handle_merge_call(req: &PluginCallRequest) -> Result<Value, String
         }
         "stage_image_data" => handle_stage_image(&req.params),
         other => Err(format!("unsupported capture RPC method `{other}`")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_reveal_and_hide_rules_match_export_modes() {
+        assert!(default_reveal_enabled(true, false, None));
+        assert!(!default_reveal_enabled(true, true, None));
+        assert!(!default_reveal_enabled(false, false, None));
+        assert!(!default_reveal_enabled(true, false, Some(false)));
+        assert!(default_reveal_enabled(true, true, Some(true)));
+
+        assert!(should_hide_after_merge(false, true, true));
+        assert!(!should_hide_after_merge(false, true, false));
+        assert!(should_hide_after_merge(true, false, true));
+        assert!(!should_hide_after_merge(false, false, true));
     }
 }
