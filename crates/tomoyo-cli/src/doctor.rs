@@ -64,7 +64,9 @@ pub(crate) fn cmd_doctor(_args: &[String]) -> i32 {
                 }
             }
         } else {
-            let ok = Path::new(src).is_file() || tomoyo_core::data_dir().join(src).is_file();
+            let ok = Path::new(src).is_file()
+                || tomoyo_core::data_dir().join(src).is_file()
+                || std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(src))).is_some_and(|p| p.is_file());
             if ok {
                 println!("  [OK]   {src} (local index ready, {} ms)", started.elapsed().as_millis());
             } else {

@@ -8,7 +8,7 @@ homepage = "https://github.com/q871958549/Tomoyo"
 icon = "icon.png"
 category = "media"
 display_mode = "window"
-tags = ["screenshot", "capture", "pin", "record", "gif", "annotate", "color-picker"]
+tags = ["screenshot", "capture", "pin", "record", "gif", "annotate", "color-picker", "merge", "collage", "截图", "贴图", "录屏", "长截图", "拼图", "合并图片", "长图"]
 permissions = ["clipboard", "filesystem_read", "filesystem_write", "shell_exec"]
 events = ["hotkey_triggered"]
 
@@ -18,7 +18,7 @@ command = "tomoyo-plugin-capture"
 args = []
 
 [triggers]
-keywords = ["cap", "shot", "jt", "pin", "jtocr", "jtfy", "rec", "lp", "scroll", "cjt"]
+keywords = ["cap", "shot", "jt", "pin", "jtocr", "jtfy", "rec", "lp", "scroll", "cjt", "merge", "pt", "hb"]
 
 [resources]
 max_memory_mb = 48
@@ -84,6 +84,106 @@ action_id = "run_toggle_pins"
 id = "pin_image"
 label = "贴图到桌面 (Pin)"
 extensions = ["png", "jpg", "jpeg", "webp", "bmp", "gif", "ico"]
+
+[[file_actions]]
+id = "merge_vertical"
+label = "竖向拼接为长图 (Vertical Stitch)"
+extensions = ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"]
+min_files = 2
+multi = true
+
+[[file_actions]]
+id = "merge_horizontal"
+label = "横向拼接为宽图 (Horizontal Stitch)"
+extensions = ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"]
+min_files = 2
+multi = true
+
+[[file_actions]]
+id = "merge_grid"
+label = "网格宫格拼图 (Grid Collage)"
+extensions = ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"]
+min_files = 2
+multi = true
+
+[[file_actions]]
+id = "open_merge_studio"
+label = "在拼图工作台打开编辑..."
+extensions = ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"]
+min_files = 2
+multi = true
+
+[[quick_entries]]
+id = "region"
+title = "区域截图与标注 (Screenshot & Annotate)"
+subtitle = "多屏 DPI 选区 · 矢量标注 · 取色放大镜 (Alt+S)"
+keywords = ["jietu", "jt", "screenshot", "截图", "区域截图"]
+badge = "CAP"
+action_id = "run_region"
+
+[[quick_entries]]
+id = "scroll"
+title = "滚动长截图 (Scroll Capture)"
+subtitle = "网页与长列表纵/横向自动滚动拼接 · 支持 Esc/Ctrl+Z"
+keywords = ["changjietu", "cjt", "scroll", "长截图", "滚动截图"]
+badge = "LONG"
+action_id = "run_scroll"
+
+[[quick_entries]]
+id = "record"
+title = "屏幕录制 MP4 / GIF (Record Screen)"
+subtitle = "智能预选窗口区域 · 高清 MP4 / 调色板 GIF 录屏"
+keywords = ["luping", "lp", "record", "gif", "录屏", "屏幕录制"]
+badge = "REC"
+action_id = "run_record"
+
+[[quick_entries]]
+id = "pin"
+title = "桌面悬浮贴图 (Pin Clipboard)"
+subtitle = "一键将剪贴板图片/文本/色值置顶悬浮 (F3)"
+keywords = ["tietu", "pin", "贴图", "悬浮贴图"]
+badge = "PIN"
+action_id = "run_pin_clipboard"
+
+[[quick_entries]]
+id = "ocr_cap"
+title = "截图识字 OCR (Capture OCR)"
+subtitle = "框选屏幕区域直接离线提取文字"
+keywords = ["jtocr", "截图识字", "截屏取字"]
+badge = "OCR"
+action_id = "run_ocr"
+
+[[quick_entries]]
+id = "tr_cap"
+title = "截图翻译 (Capture Translate)"
+subtitle = "框选外文区域 → 识字并多引擎对照翻译"
+keywords = ["jtfy", "截图翻译", "屏幕翻译"]
+badge = "TR"
+action_id = "run_translate"
+
+[[quick_entries]]
+id = "merge_studio"
+title = "合并图片 / 拼图工作台 (Image Merge Studio)"
+subtitle = "多图竖拼长图、横向拼接与网格拼图 · 支持粘贴图片到 Tomoyo 秒拼"
+keywords = ["merge", "pintu", "hebing", "合并图片", "拼图", "拼长图", "长图拼接"]
+badge = "拼图"
+action_id = "open_merge_studio"
+
+[[quick_entries]]
+id = "merge_recent"
+title = "一键合并最近 2 张剪贴板截图为长图"
+subtitle = "自动读取最近截图按竖向无缝拼接并复制剪贴板"
+keywords = ["merge", "changtu", "合并截图", "拼长图"]
+badge = "长图"
+action_id = "merge_recent_clipboard"
+
+[[quick_entries]]
+id = "toggle_pins"
+title = "一键隐藏 / 恢复全部桌面贴图 (Boss Key)"
+subtitle = "全局老板键切换全部贴图显隐状态"
+keywords = ["laobanjian", "老板键", "隐藏贴图"]
+badge = "HIDE"
+action_id = "run_toggle_pins"
 
 [[settings]]
 key = "save_dir"

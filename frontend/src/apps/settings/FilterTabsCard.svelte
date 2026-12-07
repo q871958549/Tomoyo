@@ -17,7 +17,7 @@
   const t = (zh: string, en: string) => (lang === 'en' ? en : zh);
 
   const MAX_CUSTOM = 32;
-  const BUILTINS = ['app:应用:Apps', 'folder:文件夹:Folders', 'pdf:PDF:PDF', 'excel:Excel:Excel', 'word:Word:Word', 'ppt:PPT:PPT', 'image:图片:Images', 'archive:压缩:Zip'].map((s) => {
+  const BUILTINS = ['app:应用:Apps', 'plugin:插件:Plugins', 'folder:文件夹:Folders', 'pdf:PDF:PDF', 'excel:Excel:Excel', 'word:Word:Word', 'ppt:PPT:PPT', 'image:图片:Images', 'archive:压缩:Zip'].map((s) => {
     const [id, zh, en] = s.split(':'); return { id, zh, en };
   });
   const PRESETS = [

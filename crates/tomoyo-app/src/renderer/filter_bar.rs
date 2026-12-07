@@ -126,6 +126,7 @@ pub fn item_matches_filter(
     match filter {
         SearchFilter::All => true,
         SearchFilter::App => item.category == ResultCategory::App,
+        SearchFilter::Plugin => item.category == ResultCategory::Plugin,
         SearchFilter::Folder => item.id.starts_with("ev_dir:"),
         SearchFilter::Custom(_) => false,
         other => {

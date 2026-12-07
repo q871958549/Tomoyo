@@ -1,5 +1,8 @@
 use crate::v2::{PluginEventKind, PluginHotkeyDecl, PluginSettingField};
-use crate::v3::{PluginFileActionDecl, PluginTextActionDecl, PluginTrayActionDecl, PluginUiConfig};
+use crate::v3::{
+    PluginFileActionDecl, PluginQuickEntryDecl, PluginTextActionDecl, PluginTrayActionDecl,
+    PluginUiConfig,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use thiserror::Error;
@@ -94,6 +97,9 @@ pub struct PluginManifest {
     /// Protocol v3: declarative text/selection actions exposed in Tomoyo's native Super Panel.
     #[serde(default)]
     pub text_actions: Vec<PluginTextActionDecl>,
+    /// Protocol v3.1: declarative quick sub-commands indexed in main launcher search.
+    #[serde(default)]
+    pub quick_entries: Vec<PluginQuickEntryDecl>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

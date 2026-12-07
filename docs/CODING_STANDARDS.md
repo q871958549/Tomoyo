@@ -27,7 +27,7 @@
 - **按需 WebView 宿主 `tomoyo-webview-host`**：Linux (`linux_host.rs` / `linux_workers.rs` / `linux_hotkeys.rs` / `linux_wv.c` / `linux_kga.c` 基于 WebKitGTK 4.1) 与 Windows (`win_host.rs` / `win_workers.rs` 基于 WebView2)、单实例守护、桥接分发 (`bridge*.rs`)、设置/翻译/剪贴板/OCR 视图与构建期 Gzip 压缩嵌入。
 
 ### 1.3 WebView 前端（Svelte 5 + Tailwind v4 + TypeScript）工程规范
-WebView 前端位于 `frontend/`，通过 Vite + `vite-plugin-singlefile` 编译为 5 个独立单文件 HTML（`settings.html` / `translator.html` / `clipboard.html` / `notes.html` / `ocr.html`），按需拉起、关窗即释放内存：
+WebView 前端位于 `frontend/`，通过 Vite + `vite-plugin-singlefile` 编译为 6 个独立单文件 HTML（`settings.html` / `translator.html` / `clipboard.html` / `notes.html` / `ocr.html` / `merge.html`），按需拉起、关窗即释放内存：
 - **Runes 状态边界规范（严禁 `ownership_invalid_mutation`）**：
   - 子组件若需修改父级 `$state` 对象字段，必须显式声明 `let { cfg = $bindable() } = $props()` 或回调 `onSave(...)`；禁止在未声明 `$bindable()` 的子组件中直接变更父级对象属性。
   - 从 Svelte 组件导出的 TypeScript 类型（如 `export interface WordItem`）必须放在 `<script module lang="ts">` 块中。
@@ -51,7 +51,7 @@ WebView 前端位于 `frontend/`，通过 Vite + `vite-plugin-singlefile` 编译
 | 产物 | 硬上限 | 说明 |
 |---|---|---|
 | `frontend/dist/settings.html` | **≤ 300 KB** | 12 标签设置中心单文件产物（构建期再 Gzip 压缩嵌入宿主） |
-| `plugins/{official-translate,official-clipboard,official-notes,builtin-ocr}/ui/index.html` | **≤ 150 KB** | 按需 WebView 工作台单文件产物 |
+| `plugins/{official-translate,official-clipboard,official-notes,builtin-ocr}/ui/index.html`、`plugins/official-capture/ui/merge.html` | **≤ 150 KB** | 按需 WebView 工作台单文件产物 |
 | `tomoyo` / `tomoyo.exe` | **≤ 6.2 MB (Linux) / ≤ 5.8 MB (Win)** | 常驻主内核（`lto = "fat"` 紧致编译，含 SDF 字体光栅、SQLite、WASM 宿主） |
 | `tomoyo-webview-host` / `.exe` | **≤ 4.2 MB** | 按需 WebView 宿主（WebKitGTK 4.1 / WebView2 + 前端单文件包） |
 | `tomoyo-capture` / `.exe` | **≤ 1.6 MB** | 原生多屏截图、标注、长截图与桌面贴图工具 |
@@ -78,7 +78,7 @@ WebView 前端位于 `frontend/`，通过 Vite + `vite-plugin-singlefile` 编译
 3. **运行时存储自限与健康检查**：`official-clipboard` 在启动与写入剪枝时强制执行 `clipboard-images` `48 MB` LRU 字节预算与孤儿 PNG 清扫；`tomoyo-cli doctor` 实时诊断本地存储占用、Git Hooks 激活状态及跨平台 EOL 漂移。
 
 手动完整验证（含 Release 与运行时自检）可依次执行：
-1. `cd frontend && npm run check && npm test && npm run build && cd ..` — Svelte 5 零错误/零警告类型检查、全量 Vitest 单测（含 IPC 契约测试）与 5 套单文件产物构建；
+1. `cd frontend && npm run check && npm test && npm run build && cd ..` — Svelte 5 零错误/零警告类型检查、全量 Vitest 单测（含 IPC 契约测试）与 6 套单文件产物构建；
 2. `node scripts/check_hygiene.mjs`（Windows 可选 `pwsh -File scripts/check_hygiene.ps1`）— 8 道自动化门禁（行数双水位、禁用 Rust/npm 依赖、防 WARP、产物预算、Rust-TS IPC 契约、跨端 LF/Worker/Signal 对称校验与 `happy-dom` 运行时冒烟）；
 3. `RUSTFLAGS="-D warnings" cargo clippy --workspace --all-targets -- -D warnings` — 全工作区 Clippy 零警告静态检查（Linux C shim 同受 `-Wall -Wextra -Werror` 约束）；
 4. `RUSTFLAGS="-D warnings" cargo test --workspace` — 全量 Rust 单测与集成测试零警告通过；

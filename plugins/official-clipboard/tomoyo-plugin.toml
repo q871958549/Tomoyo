@@ -8,7 +8,7 @@ homepage = "https://github.com/q871958549/Tomoyo"
 icon = "icon.png"
 category = "productivity"
 display_mode = "window"
-tags = ["clipboard", "history", "sqlite", "images", "snippets", "privacy"]
+tags = ["clipboard", "history", "sqlite", "images", "snippets", "privacy", "剪贴板", "粘贴", "复制历史"]
 permissions = ["clipboard", "filesystem_read", "filesystem_write"]
 events = ["clipboard_text", "clipboard_image", "hotkey_triggered"]
 
@@ -46,6 +46,14 @@ trigger_query = ""
 [[tray_actions]]
 id = "open_workbench"
 label = "剪贴板工作台"
+open_ui = true
+
+[[quick_entries]]
+id = "open_clipboard"
+title = "剪贴板管理与历史记录 (Clipboard)"
+subtitle = "本地 SQLite 历史、图片记录、置顶收藏与顺序粘贴队列"
+keywords = ["cb", "clip", "jianqieban", "剪贴板", "复制历史"]
+badge = "CB"
 open_ui = true
 
 [[text_actions]]

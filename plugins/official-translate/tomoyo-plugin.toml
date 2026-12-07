@@ -8,7 +8,7 @@ homepage = "https://github.com/q871958549/Tomoyo"
 icon = "icon.png"
 category = "productivity"
 display_mode = "window"
-tags = ["translate", "dictionary", "deepl", "openai", "ollama", "wordbook"]
+tags = ["translate", "dictionary", "deepl", "openai", "ollama", "wordbook", "翻译", "词典", "划词翻译", "生词本"]
 permissions = ["network", "clipboard", "selection_read"]
 events = ["hotkey_triggered"]
 
@@ -40,6 +40,14 @@ capture_selection = true
 [[tray_actions]]
 id = "open_translator"
 label = "多源翻译"
+open_ui = true
+
+[[quick_entries]]
+id = "open_translator"
+title = "多源对照翻译窗口 (Translator)"
+subtitle = "Google / 有道 / DeepL / Ollama / OpenAI 并行翻译与生词本"
+keywords = ["tr", "fy", "fanyi", "翻译", "词典", "对照翻译"]
+badge = "TR"
 open_ui = true
 
 [[settings]]

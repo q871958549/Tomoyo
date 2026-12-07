@@ -15,6 +15,8 @@ mod capture_selftest;
 mod export;
 #[cfg(windows)]
 mod export_clipboard;
+mod image_merge;
+mod image_merge_cli;
 #[cfg(target_os = "linux")]
 mod linux_clip;
 #[cfg(target_os = "linux")]
@@ -109,11 +111,10 @@ fn run_windows_main() {
         SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
 
-    unsafe {
-        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    }
+    unsafe { let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); }
 
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if image_merge_cli::try_run_merge_cli(&args) { return; }
     if args.iter().any(|a| a == "--self-test") {
         crate::capture_selftest::run_windows_self_test();
         return;
@@ -166,12 +167,9 @@ fn run_windows_main() {
         if let Some(p) = args.get(pos + 1) {
             let img_path = Path::new(p);
             let loaded = load_png_as_bgra(img_path).ok().or_else(|| {
-                let (_, _, w, h, mut rgba) =
-                    tomoyo_core::wic_thumb::decode_image_thumbnail_wic(img_path, 3840, 2160)?;
-                for px in rgba.as_chunks_mut::<4>().0 {
-                    px.swap(0, 2); // RGBA -> BGRA
-                }
-                Some((w, h, rgba))
+                let mut d = tomoyo_core::image_decode::decode_image_rgba_bounded(img_path, 3840).ok()?;
+                for px in d.rgba.as_chunks_mut::<4>().0 { px.swap(0, 2); }
+                Some((d.width, d.height, d.rgba))
             });
             if let Some((w, h, bgra)) = loaded {
                 let _ = run_pin_window(w, h, bgra, 120, 120);
@@ -225,6 +223,7 @@ fn run_windows_main() {
     use tomoyo_core::current_process_stats;
 
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if image_merge_cli::try_run_merge_cli(&args) { return; }
     if args.iter().any(|a| a == "--self-test") {
         let before = current_process_stats();
         let snap = synthetic_dib_snapshot(320, 240).expect("synthetic snapshot failed");

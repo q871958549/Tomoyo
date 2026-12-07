@@ -112,6 +112,7 @@ const bundleBudgets = {
   "plugins/official-clipboard/ui/index.html": 150 * 1024,
   "plugins/official-notes/ui/index.html": 150 * 1024,
   "plugins/builtin-ocr/ui/index.html": 150 * 1024,
+  "plugins/official-capture/ui/merge.html": 150 * 1024,
 };
 const bundleSummary = [];
 for (const [bundlePath, limit] of Object.entries(bundleBudgets)) {
@@ -197,7 +198,7 @@ violations += ipcViolations;
 
 console.log(`=== [6/${totalSteps}] Checking Cross-OS Determinism (LF EOLs) & Win <-> Linux Parity ===`);
 let crossViolations = 0;
-const htmlBundles = ["frontend/dist/settings.html", ...walk("plugins", (f) => path.basename(f) === "index.html")];
+const htmlBundles = ["frontend/dist/settings.html", ...walk("plugins", (f) => f.endsWith(".html"))];
 for (const hb of htmlBundles) {
   if (!fs.existsSync(hb)) continue;
   const buf = fs.readFileSync(hb);

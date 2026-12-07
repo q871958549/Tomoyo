@@ -8,7 +8,7 @@ homepage = "https://github.com/q871958549/Tomoyo"
 icon = "icon.png"
 category = "ai"
 display_mode = "inline"
-tags = ["ai", "mcp", "ollama", "openai", "llm", "semantic", "regex", "debug", "summary"]
+tags = ["ai", "mcp", "ollama", "openai", "llm", "semantic", "regex", "debug", "summary", "AI助手", "大模型", "问答"]
 permissions = ["network", "clipboard", "shell_exec", "filesystem_read"]
 
 [runtime]
@@ -29,6 +29,14 @@ height = 640
 id = "open_workbench"
 label = "打开 AI & MCP 工作台"
 action_id = "open_workbench"
+
+[[quick_entries]]
+id = "open_ai_workbench"
+title = "打开 AI & MCP 工作台"
+subtitle = "Ollama / OpenAI 本地问答、总结润色与报错诊断"
+keywords = ["ai", "ask", "mcp", "大模型", "AI助手"]
+badge = "AI"
+open_ui = true
 
 [resources]
 max_memory_mb = 64

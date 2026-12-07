@@ -156,6 +156,9 @@ pub(crate) fn collect_file_actions_for(
             continue;
         }
         for decl in &plug.manifest.file_actions {
+            if decl.is_multi_file() {
+                continue;
+            }
             let matched = decl.extensions.iter().any(|raw| {
                 let clean = raw.trim().trim_start_matches('.').to_ascii_lowercase();
                 clean == "*" || clean == ext_lower
@@ -188,6 +191,19 @@ pub(crate) fn collect_file_actions_for(
     out
 }
 
+fn call_timeout_ms(base_ms: u64, method: &str) -> u64 {
+    if method.starts_with("merge")
+        || matches!(
+            method,
+            "inspect_images" | "render_preview" | "execute_merge" | "pick_images" | "install_ppocr_models"
+        )
+    {
+        base_ms.max(30_000)
+    } else {
+        base_ms.max(4_000)
+    }
+}
+
 /// Dispatches a Protocol v3 Hybrid `tomoyo/call` RPC from a plugin's WebView to its own backend.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn call_plugin_rpc_live(
@@ -201,7 +217,7 @@ pub(crate) fn call_plugin_rpc_live(
     let spawned = ensure_live(plug, perms, interactive)?;
     let plugin_settings = effective_plugin_settings(&plug.manifest, all_settings);
     let plugin_secrets = load_declared_plugin_secrets(&plug.manifest);
-    let timeout = Duration::from_millis(plug.manifest.resources.query_timeout_ms.max(4000));
+    let timeout = Duration::from_millis(call_timeout_ms(plug.manifest.resources.query_timeout_ms, method));
 
     let res = match plug.live.as_mut() {
         Some(LiveRuntime::Stdio(proc)) => {
@@ -330,7 +346,7 @@ impl PluginHost {
         let spawned = ensure_live_stdio(plug, perms, interactive)?;
         let plugin_settings = effective_plugin_settings(&plug.manifest, plugin_settings);
         let plugin_secrets = load_declared_plugin_secrets(&plug.manifest);
-        let timeout = Duration::from_millis(plug.manifest.resources.query_timeout_ms.max(4000));
+        let timeout = Duration::from_millis(call_timeout_ms(plug.manifest.resources.query_timeout_ms, method));
         let res = match plug.live.as_mut() {
             Some(LiveRuntime::Stdio(proc)) => {
                 let body = serde_json::to_value(PluginCallRequest {

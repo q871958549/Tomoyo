@@ -7,7 +7,7 @@ license = "MIT"
 icon = "icon.png"
 category = "docs"
 display_mode = "window"
-tags = ["notes", "markdown", "memo", "todo", "wiki", "local-first"]
+tags = ["notes", "markdown", "memo", "todo", "wiki", "local-first", "备忘录", "笔记", "速记", "待办"]
 permissions = ["filesystem_read", "filesystem_write"]
 
 [runtime]
@@ -38,6 +38,14 @@ trigger_query = "note "
 [[tray_actions]]
 id = "open_workbench"
 label = "本地备忘录工作台"
+open_ui = true
+
+[[quick_entries]]
+id = "open_notes"
+title = "本地快速备忘录工作台 (Quick Notes)"
+subtitle = "Markdown 笔记本、@todo 待办与双向链接"
+keywords = ["note", "memo", "bw", "beiwanglu", "备忘录", "笔记", "速记"]
+badge = "NOTE"
 open_ui = true
 
 [[text_actions]]

@@ -17,6 +17,7 @@ const targets = [
   { entry: 'clipboard', outFile: path.join(repoRoot, 'plugins', 'official-clipboard', 'ui', 'index.html'), label: 'official-clipboard/ui/index.html' },
   { entry: 'notes', outFile: path.join(repoRoot, 'plugins', 'official-notes', 'ui', 'index.html'), label: 'official-notes/ui/index.html' },
   { entry: 'ocr', outFile: path.join(repoRoot, 'plugins', 'builtin-ocr', 'ui', 'index.html'), label: 'builtin-ocr/ui/index.html' },
+  { entry: 'merge', outFile: path.join(repoRoot, 'plugins', 'official-capture', 'ui', 'merge.html'), label: 'official-capture/ui/merge.html' },
 ];
 
 for (const { entry, outFile } of targets) {

@@ -8,7 +8,7 @@ homepage = "https://github.com/q871958549/Tomoyo"
 icon = "icon.png"
 category = "dev"
 display_mode = "inline"
-tags = ["wasm", "regex", "devtools", "match", "groups"]
+tags = ["wasm", "regex", "devtools", "match", "groups", "正则", "正则表达式"]
 permissions = []
 
 [runtime]
@@ -28,3 +28,11 @@ query_timeout_ms = 1000
 id = "test_regex"
 label = "正则实时测试 (WASM)"
 match_kinds = ["text", "code", "json", "url"]
+
+[[quick_entries]]
+id = "regex_lab"
+title = "正则表达式测试实验室 (Regex Lab)"
+subtitle = "实时匹配分组高亮与常见正则模板"
+keywords = ["re", "regex", "zhengze", "正则", "正则表达式"]
+badge = "RE"
+trigger_query = "re "

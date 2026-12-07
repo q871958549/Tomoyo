@@ -7,7 +7,7 @@ license = "MIT"
 icon = "icon.png"
 category = "system"
 display_mode = "inline"
-tags = ["window", "tiling", "layout", "kwin", "wayland", "context"]
+tags = ["window", "tiling", "layout", "kwin", "wayland", "context", "分屏", "窗口布局", "平铺"]
 permissions = ["shell_exec"]
 
 [runtime]

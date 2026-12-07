@@ -1,9 +1,19 @@
 use crate::host::PluginHost;
+use crate::search_meta::collect_multi_file_actions_for;
 use crate::v3_support::collect_file_actions_for;
 use std::path::Path;
 use std::sync::Arc;
 use tomoyo_core::{ExternalPluginBridge, PluginSummary};
 use tomoyo_protocol::{ActionSpec, QueryContext, ResultItem};
+
+impl PluginHost {
+    /// Protocol v3.1: zero-I/O multi-file batch actions contributed by enabled plugins.
+    pub fn multi_file_actions_for(&self, paths: &[String]) -> Vec<ActionSpec> {
+        let (lock, _) = &*self.state;
+        let st = lock.lock().unwrap();
+        collect_multi_file_actions_for(&st.plugins, &st.disabled_ids, paths)
+    }
+}
 
 impl ExternalPluginBridge for PluginHost {
     fn matches_keyword(&self, keyword: &str) -> bool {
@@ -77,9 +87,13 @@ impl ExternalPluginBridge for PluginHost {
         collect_file_actions_for(&st.plugins, &st.disabled_ids, full_path, ext_lower)
     }
 
+    fn multi_file_actions_for(&self, paths: &[String]) -> Vec<ActionSpec> {
+        PluginHost::multi_file_actions_for(self, paths)
+    }
+
     fn search_entries(&self) -> Vec<tomoyo_core::PluginSearchEntry> {
         let (lock, _) = &*self.state;
-        crate::search_meta::collect_plugin_search_entries(&lock.lock().unwrap())
+        lock.lock().unwrap().cached_search_entries.clone()
     }
 }
 

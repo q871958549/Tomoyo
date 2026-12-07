@@ -100,6 +100,7 @@ pub(crate) fn provider_allowed_for_filter(provider: &dyn Provider, filter: Searc
             provider.id(),
             "builtin.apps" | "builtin.system" | "builtin.windows"
         ),
+        SearchFilter::Plugin => provider.id() == "builtin.system",
         SearchFilter::Folder => provider.id() == "builtin.apps",
         _ => provider.supports_file_filters(),
     }

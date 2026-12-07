@@ -143,6 +143,39 @@ pub fn build_actions_for_context(
                     .unwrap_or_else(|| first.clone())
             };
 
+            if *all_images && paths.len() >= 2 && has_cap {
+                actions.push(act(
+                    "sp:merge_v",
+                    "拼",
+                    lang.pick("竖向拼长图", "Vertical Stitch"),
+                    SuperActionKind::CoreAction(ActionKind::PluginExecute {
+                        plugin_id: PLUGIN_CAPTURE.into(),
+                        action_id: "merge_vertical".into(),
+                        payload: serde_json::json!({ "paths": paths, "layout": "vertical", "gap": 8, "padding": 12, "copy": true, "save": true }),
+                    }),
+                ));
+                actions.push(act(
+                    "sp:merge_h",
+                    "拼",
+                    lang.pick("横向拼图", "Horizontal Stitch"),
+                    SuperActionKind::CoreAction(ActionKind::PluginExecute {
+                        plugin_id: PLUGIN_CAPTURE.into(),
+                        action_id: "merge_horizontal".into(),
+                        payload: serde_json::json!({ "paths": paths, "layout": "horizontal", "gap": 8, "padding": 12, "copy": true, "save": true }),
+                    }),
+                ));
+                actions.push(act(
+                    "sp:merge_studio",
+                    "⊞",
+                    lang.pick("拼图工作台", "Merge Studio"),
+                    SuperActionKind::CoreAction(ActionKind::PluginExecute {
+                        plugin_id: PLUGIN_CAPTURE.into(),
+                        action_id: "open_merge_studio".into(),
+                        payload: serde_json::json!({ "paths": paths, "layout": "vertical" }),
+                    }),
+                ));
+            }
+
             actions.push(act("sp:file_match", "T", lang.pick("Tomoyo 智能匹配", "Tomoyo Match"), SuperActionKind::AttachFiles(paths.clone())));
             actions.push(act(
                 "sp:copy_paths",
@@ -154,7 +187,7 @@ pub fn build_actions_for_context(
                 },
             ));
             actions.push(act("sp:open_term", ">", lang.pick("在此打开终端", "Open Terminal"), SuperActionKind::CoreAction(ActionKind::OpenTerminalAt { dir })));
-            if *all_images && has_ocr {
+            if *all_images && paths.len() == 1 && has_ocr {
                 actions.push(act(
                     "sp:img_ocr",
                     "字",
@@ -166,7 +199,7 @@ pub fn build_actions_for_context(
                     }),
                 ));
             }
-            if *all_images && has_cap {
+            if *all_images && paths.len() == 1 && has_cap {
                 actions.push(act(
                     "sp:img_pin",
                     "◈",
@@ -180,12 +213,18 @@ pub fn build_actions_for_context(
             }
             if paths.len() == 1 {
                 for spec in plugin_host.file_actions_for_path(&first) {
-                    if actions.len() >= 6 {
-                        break;
-                    }
+                    if actions.len() >= 6 { break; }
                     let dup_builtin = (*all_images && has_ocr && spec.id == "plug:dev.tomoyo.ocr:ocr_image")
                         || (*all_images && has_cap && spec.id == "plug:dev.tomoyo.capture:pin_image");
                     if !dup_builtin && !actions.iter().any(|a| a.label == spec.label) {
+                        actions.push(act(&spec.id, "✦", &spec.label, SuperActionKind::CoreAction(spec.kind)));
+                    }
+                }
+            } else {
+                for spec in plugin_host.multi_file_actions_for(paths) {
+                    if actions.len() >= 6 { break; }
+                    let dup_cap = *all_images && has_cap && spec.id.starts_with("plug:dev.tomoyo.capture:merge_");
+                    if !dup_cap && !actions.iter().any(|a| a.label == spec.label) {
                         actions.push(act(&spec.id, "✦", &spec.label, SuperActionKind::CoreAction(spec.kind)));
                     }
                 }

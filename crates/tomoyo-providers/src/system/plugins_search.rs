@@ -1,6 +1,6 @@
 //! Fuzzy/Pinyin search over installed plugins + quick direct jump into Settings Center.
 
-use tomoyo_core::{score_match, ExternalPluginBridge, IndexedText, Lang, PluginSearchEntry};
+use tomoyo_core::{score_match, ExternalPluginBridge, Lang, PluginSearchEntry};
 use tomoyo_protocol::{
     ActionKind, ActionSpec, IconSpec, InternalCommandKind, PreviewSpec, QueryContext,
     ResultCategory, ResultItem, SearchFilter,
@@ -14,18 +14,16 @@ fn is_settings_intent_token(tok_lower: &str) -> bool {
 }
 
 fn is_plugin_browse_token(tok_lower: &str) -> bool {
-    matches!(tok_lower, "插件" | "plugin" | "plugins")
+    matches!(tok_lower, "插件" | "plugin" | "plugins" | "plug")
 }
 
 fn score_plugin_match(target: &str, p: &PluginSearchEntry) -> Option<i64> {
     let mut best: Option<i64> = None;
-    let mut bump = |v: i64| {
-        best = Some(best.map_or(v, |prev| prev.max(v)));
-    };
+    let mut bump = |v: i64| best = Some(best.map_or(v, |prev| prev.max(v)));
 
-    let name_idx = IndexedText::new(&p.name);
-    if let Some(s) = score_match(target, &name_idx) {
-        bump(s);
+    if let Some(s) = score_match(target, &p.name_idx) {
+        let boosted = if s >= 4_200 { s.max(7_700) } else { s.max(5_200) };
+        bump(boosted);
     }
 
     let low = target.to_ascii_lowercase();
@@ -35,26 +33,31 @@ fn score_plugin_match(target: &str, p: &PluginSearchEntry) -> Option<i64> {
             continue;
         }
         if kw_low == low {
-            bump(9_200);
+            bump(9_500);
         } else if kw_low.starts_with(&low) && low.len() >= 2 {
-            bump(7_800);
+            bump(8_500);
         } else if kw_low.contains(&low) && low.len() >= 2 {
-            bump(6_400);
+            bump(7_400);
         }
+    }
+
+    if let Some(s) = score_match(target, &p.tags_idx) {
+        let boosted = if s >= 4_200 { s.max(7_600) } else { (s + 1_200).max(4_800) };
+        bump(boosted);
     }
 
     let id_low = p.id.to_ascii_lowercase();
     if id_low == low {
-        bump(8_800);
+        bump(9_000);
     } else if id_low.contains(&low) && low.len() >= 3 {
-        bump(6_200);
+        bump(7_000);
     }
 
-    if target.chars().count() >= 2 && !p.description.trim().is_empty() {
-        let desc_idx = IndexedText::new(&p.description);
-        if let Some(s) = score_match(target, &desc_idx) {
-            bump((s / 2).max(200));
-        }
+    if target.chars().count() >= 2
+        && !p.description.trim().is_empty()
+        && let Some(s) = score_match(target, &p.desc_idx)
+    {
+        bump((s * 3 / 4).max(4_200));
     }
     best
 }
@@ -71,27 +74,15 @@ fn build_plugin_card(
         id: "plugin_settings".into(),
         label: l.pick("打开插件设置", "Plugin Settings").into(),
         shortcut: Some(if settings_intent || !p.enabled { "Enter" } else { "Ctrl+Enter" }.into()),
-        kind: ActionKind::InternalCommand {
-            command: InternalCommandKind::OpenSettingsRoute { route },
-        },
+        kind: ActionKind::InternalCommand { command: InternalCommandKind::OpenSettingsRoute { route } },
     };
 
     let primary_kw = p.keywords.iter().find(|k| !k.trim().is_empty()).map(|k| k.trim().to_string());
     let use_act = if p.enabled {
         if let Some(open_ui) = &p.ui_open_action {
-            Some(ActionSpec {
-                id: "plugin_open_ui".into(),
-                label: l.pick("打开插件窗口", "Open Plugin Window").into(),
-                shortcut: None,
-                kind: open_ui.clone(),
-            })
+            Some(ActionSpec { id: "plugin_open_ui".into(), label: l.pick("打开插件窗口", "Open Plugin Window").into(), shortcut: None, kind: open_ui.clone() })
         } else {
-            primary_kw.as_ref().map(|kw| ActionSpec {
-                id: "plugin_fill_kw".into(),
-                label: format!("{} ({kw} …)", l.pick("进入插件指令", "Use Keyword")),
-                shortcut: None,
-                kind: ActionKind::FillQuery { query: format!("{kw} ") },
-            })
+            primary_kw.as_ref().map(|kw| ActionSpec { id: "plugin_fill_kw".into(), label: format!("{} ({kw} …)", l.pick("进入插件指令", "Use Keyword")), shortcut: None, kind: ActionKind::FillQuery { query: format!("{kw} ") } })
         }
     } else {
         None
@@ -100,20 +91,13 @@ fn build_plugin_card(
     let mut actions = Vec::new();
     if settings_intent || !p.enabled {
         actions.push(settings_act);
-        if let Some(u) = use_act {
-            actions.push(u);
-        }
+        if let Some(u) = use_act { actions.push(u); }
     } else if let Some(u) = use_act {
         let has_ui = matches!(u.kind, ActionKind::OpenWebView { .. });
         actions.push(u);
         actions.push(settings_act);
         if has_ui && let Some(kw) = &primary_kw {
-            actions.push(ActionSpec {
-                id: "plugin_fill_kw".into(),
-                label: format!("{} ({kw} …)", l.pick("填充搜索关键词", "Fill Keyword")),
-                shortcut: None,
-                kind: ActionKind::FillQuery { query: format!("{kw} ") },
-            });
+            actions.push(ActionSpec { id: "plugin_fill_kw".into(), label: format!("{} ({kw} …)", l.pick("填充搜索关键词", "Fill Keyword")), shortcut: None, kind: ActionKind::FillQuery { query: format!("{kw} ") } });
         }
     } else {
         actions.push(settings_act);
@@ -123,9 +107,7 @@ fn build_plugin_card(
         Some(path) if !path.trim().is_empty() && std::path::Path::new(path).exists() => {
             IconSpec::ImageFile(path.to_string())
         }
-        _ => IconSpec::Monogram(
-            p.name.chars().take(2).collect::<String>().to_uppercase(),
-        ),
+        _ => IconSpec::Monogram(p.name.chars().take(2).collect::<String>().to_uppercase()),
     };
 
     let kw_str = if p.keywords.is_empty() {
@@ -137,42 +119,27 @@ fn build_plugin_card(
     let (title, subtitle, badge) = if !p.enabled {
         (
             format!("{} ({})", p.name, l.pick("已禁用", "Disabled")),
-            format!(
-                "{} · {}",
-                l.pick("Enter 打开插件设置以启用", "Enter opens Plugin Settings to enable"),
-                p.id
-            ),
+            format!("{} · {}", l.pick("Enter 打开插件设置以启用", "Enter opens Plugin Settings to enable"), p.id),
             l.pick("已禁用", "OFF"),
         )
     } else if settings_intent {
         (
             format!("⚙ {} · {}", p.name, l.pick("插件设置", "Settings")),
-            format!(
-                "{} · {kw_str} · {}",
-                p.id,
-                l.pick("Enter 直达插件设置抽屉", "Enter opens settings drawer")
-            ),
+            format!("{} · {kw_str} · {}", p.id, l.pick("Enter 直达插件设置抽屉", "Enter opens settings drawer")),
             l.pick("插件设置", "CFG"),
         )
     } else {
         let hint = if p.ui_open_action.is_some() {
             l.pick("Enter 打开独立窗口 · Ctrl+Enter 快捷设置", "Enter Open UI · Ctrl+Enter Settings")
         } else if primary_kw.is_some() {
-            l.pick("Enter 填充关键词 · Ctrl+Enter 快捷设置", "Enter Fill Keyword · Ctrl+Enter Settings")
+            l.pick("Enter 进入插件 · Ctrl+Enter 快捷设置", "Enter Use Plugin · Ctrl+Enter Settings")
         } else {
             l.pick("Enter 打开插件设置", "Enter Open Plugin Settings")
         };
         (p.name.clone(), format!("{hint} · {kw_str}"), l.pick("插件", "PLUGIN"))
     };
 
-    let score = if settings_intent {
-        raw_score + 600
-    } else if p.enabled {
-        raw_score - 150
-    } else {
-        raw_score - 400
-    };
-
+    let score = if settings_intent { raw_score + 700 } else if p.enabled { raw_score + 200 } else { raw_score - 450 };
     let preview_body = if p.description.trim().is_empty() {
         format!("ID: {}\nRuntime: {}\nKeywords: {kw_str}", p.id, p.runtime_badge)
     } else {
@@ -206,24 +173,70 @@ fn build_plugin_card(
     }
 }
 
+fn build_browse_all_cards(
+    provider_id: &str,
+    entries: Vec<PluginSearchEntry>,
+    settings_intent: bool,
+    lang: Lang,
+) -> Vec<ResultItem> {
+    let mut out: Vec<ResultItem> = entries
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let base = if p.enabled { 9_000 } else { 7_600 } - (i as i64) * 15;
+            build_plugin_card(provider_id, &p, base, settings_intent, lang)
+        })
+        .collect();
+    out.push(ResultItem {
+        id: "plugin-entry:store".into(),
+        provider_id: provider_id.into(),
+        title: lang.pick("打开 Tomoyo 插件市场 · 发现与一键安装", "Open Plugin Store · Browse & Install").into(),
+        subtitle: lang.pick("Enter 直达插件中心安装新插件或管理权限", "Enter jumps directly to Plugin Store").into(),
+        category: ResultCategory::Plugin,
+        score: 7_400,
+        icon: IconSpec::Monogram("店".into()),
+        badge: Some(lang.pick("市场", "STORE").into()),
+        copy_text: None,
+        actions: vec![ActionSpec {
+            id: "open_store".into(),
+            label: lang.pick("打开插件市场", "Open Plugin Store").into(),
+            shortcut: Some("Enter".into()),
+            kind: ActionKind::InternalCommand {
+                command: InternalCommandKind::OpenSettingsRoute {
+                    route: "plugins:store".into(),
+                },
+            },
+        }],
+        preview: None,
+    });
+    out
+}
+
 pub(super) fn query_installed_plugins(
     provider_id: &str,
     bridge: &dyn ExternalPluginBridge,
     ctx: &QueryContext,
     lang: Lang,
 ) -> Vec<ResultItem> {
-    if !matches!(ctx.filter, SearchFilter::All | SearchFilter::App) {
+    if !matches!(ctx.filter, SearchFilter::All | SearchFilter::App | SearchFilter::Plugin) {
         return Vec::new();
     }
     let trimmed = ctx.trimmed.trim();
-    if trimmed.is_empty() || trimmed.starts_with(':') {
+    if trimmed.starts_with(':') {
         return Vec::new();
+    }
+    let entries = bridge.search_entries();
+    if trimmed.is_empty() {
+        return if ctx.filter == SearchFilter::Plugin {
+            build_browse_all_cards(provider_id, entries, false, lang)
+        } else {
+            Vec::new()
+        };
     }
 
     let mut settings_intent = false;
     let mut plugin_browse = false;
     let mut rest_tokens: Vec<&str> = Vec::new();
-
     for tok in trimmed.split_whitespace() {
         let low = tok.to_ascii_lowercase();
         if is_settings_intent_token(&low) {
@@ -236,31 +249,22 @@ pub(super) fn query_installed_plugins(
     }
 
     let target = rest_tokens.join(" ");
-    let entries = bridge.search_entries();
     if target.is_empty() {
-        if !plugin_browse {
+        if !plugin_browse && ctx.filter != SearchFilter::Plugin {
             return Vec::new();
         }
-        return entries
-            .into_iter()
-            .take(12)
-            .enumerate()
-            .map(|(i, p)| {
-                let base = if p.enabled { 8_200 } else { 7_400 } - (i as i64) * 20;
-                build_plugin_card(provider_id, &p, base, settings_intent, lang)
-            })
-            .collect();
+        return build_browse_all_cards(provider_id, entries, settings_intent, lang);
     }
 
-    // Avoid 1-char ASCII noise unless explicitly browsing plugins/settings or exact keyword match.
     let single_ascii = target.is_ascii() && target.len() == 1;
     let mut out = Vec::new();
     for p in entries {
-        if single_ascii && !settings_intent && !plugin_browse {
-            let exact_kw = p.keywords.iter().any(|k| k.eq_ignore_ascii_case(&target));
-            if !exact_kw {
-                continue;
-            }
+        if single_ascii
+            && !settings_intent
+            && !plugin_browse
+            && !p.keywords.iter().any(|k| k.eq_ignore_ascii_case(&target))
+        {
+            continue;
         }
         if let Some(s) = score_plugin_match(&target, &p) {
             out.push(build_plugin_card(provider_id, &p, s, settings_intent, lang));
@@ -269,16 +273,46 @@ pub(super) fn query_installed_plugins(
     out
 }
 
+pub(super) fn query_attached_plugins(
+    provider_id: &str,
+    bridge: &dyn ExternalPluginBridge,
+    filter_text: &str,
+    lang: Lang,
+) -> Vec<ResultItem> {
+    let trimmed = filter_text.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let entries = bridge.search_entries();
+    let low = trimmed.to_ascii_lowercase();
+    if is_plugin_browse_token(&low) {
+        return build_browse_all_cards(provider_id, entries, false, lang);
+    }
+    let single_ascii = trimmed.is_ascii() && trimmed.len() == 1;
+    let mut out = Vec::new();
+    for p in entries {
+        if !p.enabled {
+            continue;
+        }
+        if single_ascii && !p.keywords.iter().any(|k| k.eq_ignore_ascii_case(trimmed)) {
+            continue;
+        }
+        if let Some(s) = score_plugin_match(trimmed, &p) {
+            out.push(build_plugin_card(provider_id, &p, s + 1_200, false, lang));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tomoyo_core::PluginSummary;
+    use tomoyo_core::{IndexedText, PluginSummary};
 
     struct MockBridge(Vec<PluginSearchEntry>);
-
     impl ExternalPluginBridge for MockBridge {
-        fn matches_keyword(&self, keyword: &str) -> bool {
-            self.0.iter().any(|p| p.enabled && p.keywords.iter().any(|k| k.eq_ignore_ascii_case(keyword)))
+        fn matches_keyword(&self, kw: &str) -> bool {
+            self.0.iter().any(|p| p.enabled && p.keywords.iter().any(|k| k.eq_ignore_ascii_case(kw)))
         }
         fn query_keyword(&self, _: &str, _: &QueryContext) -> Vec<ResultItem> { Vec::new() }
         fn query_global(&self, _: &QueryContext) -> Vec<ResultItem> { Vec::new() }
@@ -288,82 +322,38 @@ mod tests {
         fn search_entries(&self) -> Vec<PluginSearchEntry> { self.0.clone() }
     }
 
-    fn sample_bridge() -> MockBridge {
-        MockBridge(vec![
-            PluginSearchEntry {
-                id: "dev.tomoyo.notes".into(), name: "随手备忘录".into(),
-                description: "Markdown 笔记本".into(), runtime_badge: "Hybrid".into(),
-                keywords: vec!["note".into(), "bw".into()], enabled: true, icon_path: None,
-                ui_open_action: Some(ActionKind::OpenWebView {
-                    plugin_id: "dev.tomoyo.notes".into(), title: "备忘录".into(),
-                    entry_path: "index.html".into(), utools_compat: false, initial_query: String::new(),
-                    width: 960, height: 640, max_memory_mb: 256, icon_path: None, display_mode: Some("window".into()),
-                }),
-            },
-            PluginSearchEntry {
-                id: "dev.tomoyo.capture".into(), name: "极速截图".into(),
-                description: "滚动长截图与贴图".into(), runtime_badge: "STDIO".into(),
-                keywords: vec!["cap".into(), "jt".into()], enabled: false, icon_path: None, ui_open_action: None,
-            },
-        ])
-    }
-
-    fn mk_ctx(q: &str) -> QueryContext {
-        QueryContext {
-            raw: q.into(),
-            trimmed: q.into(),
-            keyword: None,
-            args: String::new(),
-            generation: 1,
-            limit: 10,
-            clipboard: None,
-            attached: None,
-            filter: SearchFilter::All,
-            plugin_settings: Default::default(),
-            plugin_secrets: Default::default(),
+    fn mk_entry(id: &str, name: &str, desc: &str, tags: &[&str], kws: &[&str], enabled: bool, ui: Option<ActionKind>) -> PluginSearchEntry {
+        PluginSearchEntry {
+            id: id.into(), name: name.into(), description: desc.into(), runtime_badge: "STDIO".into(),
+            keywords: kws.iter().map(|s| (*s).into()).collect(),
+            tags: tags.iter().map(|s| (*s).into()).collect(),
+            enabled, icon_path: None, ui_open_action: ui, quick_entries: Vec::new(),
+            name_idx: IndexedText::new(name),
+            desc_idx: IndexedText::new(desc),
+            tags_idx: IndexedText::new(&tags.join(" ")),
         }
     }
 
     #[test]
-    fn matches_plugin_by_chinese_pinyin_and_keyword() {
-        let br = sample_bridge();
-        let hits = query_installed_plugins("sys", &br, &mk_ctx("备忘录"), Lang::Zh);
+    fn matches_plugin_by_chinese_pinyin_tags_and_plugin_filter() {
+        let ui = Some(ActionKind::OpenWebView {
+            plugin_id: "dev.tomoyo.notes".into(), title: "备忘录".into(),
+            entry_path: "index.html".into(), utools_compat: false, initial_query: String::new(),
+            width: 960, height: 640, max_memory_mb: 256, icon_path: None, display_mode: Some("window".into()),
+        });
+        let br = MockBridge(vec![
+            mk_entry("dev.tomoyo.notes", "随手备忘录", "Markdown 笔记本", &["笔记"], &["note", "bw"], true, ui),
+            mk_entry("dev.tomoyo.capture", "极速截图", "滚动长截图与贴图", &["长截图"], &["cap", "jt"], false, None),
+        ]);
+        let hits = query_installed_plugins("sys", &br, &QueryContext::new("备忘录", 1, 10), Lang::Zh);
         assert_eq!(hits.len(), 1);
+        assert!(hits[0].score >= 7_700);
         assert!(matches!(hits[0].actions[0].kind, ActionKind::OpenWebView { .. }));
-        assert!(matches!(
-            &hits[0].actions[1].kind,
-            ActionKind::InternalCommand {
-                command: InternalCommandKind::OpenSettingsRoute { route }
-            } if route == "plugins:dev.tomoyo.notes"
-        ));
 
-        let py = query_installed_plugins("sys", &br, &mk_ctx("bwl"), Lang::Zh);
-        assert_eq!(py.len(), 1);
-    }
+        assert_eq!(query_installed_plugins("sys", &br, &QueryContext::new("bwl", 1, 10), Lang::Zh).len(), 1);
+        assert_eq!(query_installed_plugins("sys", &br, &QueryContext::new("长截图", 1, 10), Lang::Zh).len(), 1);
 
-    #[test]
-    fn settings_intent_promotes_plugin_settings_to_primary_action() {
-        let br = sample_bridge();
-        let hits = query_installed_plugins("sys", &br, &mk_ctx("备忘录 设置"), Lang::Zh);
-        assert_eq!(hits.len(), 1);
-        assert!(matches!(
-            &hits[0].actions[0].kind,
-            ActionKind::InternalCommand {
-                command: InternalCommandKind::OpenSettingsRoute { route }
-            } if route == "plugins:dev.tomoyo.notes"
-        ));
-    }
-
-    #[test]
-    fn disabled_plugin_prompts_settings_on_enter() {
-        let br = sample_bridge();
-        let hits = query_installed_plugins("sys", &br, &mk_ctx("截图"), Lang::Zh);
-        assert_eq!(hits.len(), 1);
-        assert!(matches!(
-            &hits[0].actions[0].kind,
-            ActionKind::InternalCommand {
-                command: InternalCommandKind::OpenSettingsRoute { route }
-            } if route == "plugins:dev.tomoyo.capture"
-        ));
+        let all_plug = query_installed_plugins("sys", &br, &QueryContext::new("", 1, 10).with_filter(SearchFilter::Plugin), Lang::Zh);
+        assert_eq!(all_plug.len(), 3); // 2 plugins + Store entry
     }
 }

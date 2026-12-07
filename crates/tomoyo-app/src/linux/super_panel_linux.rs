@@ -196,12 +196,17 @@ pub(super) fn build_linux_super_actions(
         let name = Path::new(first).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| first.clone());
         let hdr = if paths.len() > 1 { format!("文件 ({}): {name}", paths.len()) } else { format!("文件: {name}") };
         let dir = Path::new(first).parent().filter(|_| !Path::new(first).is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| first.clone());
-        let all_imgs = paths.iter().all(|p| matches!(Path::new(p).extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).as_deref(), Some("png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif" | "ico")));
+        let all_imgs = paths.iter().all(|p| tomoyo_core::image_decode::is_supported_image_path(Path::new(p)));
+        if all_imgs && paths.len() >= 2 && has_cap {
+            push(&mut actions, lang.pick("竖向拼长图", "Vertical Stitch"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_CAPTURE.into(), action_id: "merge_vertical".into(), payload: serde_json::json!({ "paths": paths, "layout": "vertical", "gap": 8, "padding": 12, "copy": true, "save": true }) }));
+            push(&mut actions, lang.pick("横向拼图", "Horizontal Stitch"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_CAPTURE.into(), action_id: "merge_horizontal".into(), payload: serde_json::json!({ "paths": paths, "layout": "horizontal", "gap": 8, "padding": 12, "copy": true, "save": true }) }));
+            push(&mut actions, lang.pick("拼图工作台", "Merge Studio"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_CAPTURE.into(), action_id: "open_merge_studio".into(), payload: serde_json::json!({ "paths": paths, "layout": "vertical" }) }));
+        }
         push(&mut actions, lang.pick("Tomoyo 智能匹配", "Tomoyo Match"), LinuxSuperKind::AttachFiles(paths.to_vec()));
         push(&mut actions, lang.pick("复制文件路径", "Copy Paths"), LinuxSuperKind::CopyText { text: paths.join("\n"), toast: lang.pick("✓ 已复制文件路径", "✓ Copied paths").into() });
         push(&mut actions, lang.pick("在此打开终端", "Open Terminal"), LinuxSuperKind::CoreAction(ActionKind::OpenTerminalAt { dir }));
-        if all_imgs && has_ocr { push(&mut actions, lang.pick("离线识图 OCR", "Offline OCR"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_OCR.into(), action_id: "ocr_file".into(), payload: serde_json::json!({ "path": first }) })); }
-        if all_imgs && has_cap { push(&mut actions, lang.pick("桌面贴图", "Pin Image"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_CAPTURE.into(), action_id: "pin_image".into(), payload: serde_json::json!({ "path": first }) })); }
+        if all_imgs && paths.len() == 1 && has_ocr { push(&mut actions, lang.pick("离线识图 OCR", "Offline OCR"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_OCR.into(), action_id: "ocr_file".into(), payload: serde_json::json!({ "path": first }) })); }
+        if all_imgs && paths.len() == 1 && has_cap { push(&mut actions, lang.pick("桌面贴图", "Pin Image"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_CAPTURE.into(), action_id: "pin_image".into(), payload: serde_json::json!({ "path": first }) })); }
         actions.truncate(6);
         return (hdr, actions);
     }
@@ -239,15 +244,11 @@ pub(super) fn pick_super_panel_source<'a>(
 
 impl AppCore {
     pub(super) fn open_super_panel(&mut self) {
-        let recent_rich_clip = self
-            .last_rich_clip_at
-            .is_some_and(|t| t.elapsed() <= Duration::from_secs(20));
+        let recent_rich_clip = self.last_rich_clip_at.is_some_and(|t| t.elapsed() <= Duration::from_secs(20));
         let sel = read_primary_selection_text();
         let files = if recent_rich_clip || sel.is_none() { read_clipboard_files() } else { None };
         let now_unix = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-        let recent_clip = self.last_clip_snapshot.as_ref()
-            .filter(|s| now_unix.saturating_sub(s.captured_at_unix) <= 30)
-            .map(|s| s.text.as_str());
+        let recent_clip = self.last_clip_snapshot.as_ref().filter(|s| now_unix.saturating_sub(s.captured_at_unix) <= 30).map(|s| s.text.as_str());
         let (eff_sel, eff_files) = pick_super_panel_source(sel.as_deref(), files.as_deref(), recent_clip, recent_rich_clip);
         let Ok(cfg) = self.config.read().map(|c| c.clone()) else { return; };
         let (header, actions) = build_linux_super_actions(eff_sel, eff_files, &cfg, &self.plugin_host, self.lang);
@@ -352,6 +353,8 @@ mod tests {
         assert!(acts.len() <= 6 && acts.iter().any(|a| matches!(a.kind, LinuxSuperKind::OpenUrl(_))));
         let (_h2, facts) = build_linux_super_actions(None, Some(&["/tmp/a.png".into()]), &cfg, &host, Lang::Zh);
         assert!(facts.len() <= 6 && facts.iter().any(|a| matches!(a.kind, LinuxSuperKind::AttachFiles(_))));
+        let (_h2m, mf) = build_linux_super_actions(None, Some(&["/tmp/a.png".into(), "/tmp/b.jpg".into()]), &cfg, &host, Lang::Zh);
+        assert!(mf.len() <= 6 && mf.iter().any(|a| a.label.contains("拼长图")));
         cfg.disabled_plugins.push(PLUGIN_TRANSLATE.into());
         let (_h3, eacts) = build_linux_super_actions(None, None, &cfg, &host, Lang::Zh);
         assert!(eacts.len() <= 6 && !eacts.iter().any(|a| matches!(a.kind, LinuxSuperKind::OpenTranslator(_))));

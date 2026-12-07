@@ -13,6 +13,7 @@ const BUNDLES = [
   'plugins/official-clipboard/ui/index.html',
   'plugins/official-notes/ui/index.html',
   'plugins/builtin-ocr/ui/index.html',
+  'plugins/official-capture/ui/merge.html',
 ];
 
 for (const file of BUNDLES) {
@@ -323,4 +324,40 @@ await runCompiledHtml(
   }
 );
 
-console.log(`[OK] All 5 compiled Svelte 5 WebView bundles booted in happy-dom (6 core tabs + in-plugin settings drawers + Flows + Hotkey Doctor verified, live hotkey conflict rendered, ${settingsPosted.length} IPC commands, 0 JS errors).`);
+await runCompiledHtml(
+  'plugins/official-capture/ui/merge.html',
+  null,
+  null,
+  async (win) => {
+    if (!win.document.body.textContent.includes('Tomoyo 拼图工作台')) {
+      throw new Error('plugins/official-capture/ui/merge.html: failed to mount header');
+    }
+    if (!win.document.body.textContent.includes('1096×3864 px')) {
+      throw new Error('plugins/official-capture/ui/merge.html: failed to render preview resolution');
+    }
+    const horzBtn = [...win.document.querySelectorAll('button')].find((b) => b.textContent?.includes('横向宽图'));
+    horzBtn?.click();
+    await new Promise((r) => setTimeout(r, 140));
+  },
+  (win) => {
+    win.tomoyo = {
+      theme: 'light',
+      initialQuery: JSON.stringify({ paths: ['/tmp/1.png', '/tmp/2.jpg'], layout: 'vertical' }),
+      callPlugin: async (method) => {
+        if (method === 'inspect_images') {
+          return {
+            ok: true,
+            items: [
+              { path: '/tmp/1.png', name: '1.png', width: 1080, height: 1920, bytes: 1000, mtime_secs: 1, thumb_data_url: '' },
+              { path: '/tmp/2.jpg', name: '2.jpg', width: 1080, height: 1920, bytes: 1000, mtime_secs: 2, thumb_data_url: '' },
+            ],
+          };
+        }
+        return { ok: true, width: 560, height: 980, full_width: 1096, full_height: 3864, count: 2, preview_data_url: 'data:image/png;base64,AA==' };
+      },
+      onEnter: () => {},
+    };
+  }
+);
+
+console.log(`[OK] All 6 compiled Svelte 5 WebView bundles booted in happy-dom (6 core tabs + in-plugin settings drawers + Flows + Hotkey Doctor verified, live hotkey conflict rendered, ${settingsPosted.length} IPC commands, 0 JS errors).`);

@@ -7,6 +7,7 @@ license = "MIT OR Apache-2.0"
 icon = "icon.png"
 category = "ai"
 display_mode = "window"
+tags = ["ocr", "winrt", "ppocr", "text", "识图", "取字", "文字识别", "图片转文字"]
 permissions = ["filesystem_read", "clipboard"]
 
 [runtime]
@@ -41,6 +42,14 @@ id = "quick_ocr"
 label = "快速识别最近剪贴板截图"
 default_hotkey = ""
 trigger_query = "ocr "
+
+[[quick_entries]]
+id = "open_ocr_studio"
+title = "离线识图取字 OCR (WinRT / PP-OCR)"
+subtitle = "支持图片转文字、多引擎对照审校与离线精准识别"
+keywords = ["ocr", "shitu", "识图", "文字识别", "图片转文字"]
+badge = "OCR"
+open_ui = true
 
 [[settings]]
 key = "engine"

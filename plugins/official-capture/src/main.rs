@@ -2,13 +2,15 @@
 //!
 //! Spawns the sibling ephemeral `tomoyo-capture` binary strictly on demand (0 idle RAM).
 
+mod merge_rpc;
+
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tomoyo_sdk::{
-    ActionKind, ActionSpec, ExecuteRequest, ExecuteResponse, IconSpec, PluginEventKind,
-    PluginEventPayload, PluginMeta, PreviewSpec, QueryContext, ResultCategory, ResultItem,
-    TomoyoPlugin,
+    ActionKind, ActionSpec, ExecuteRequest, ExecuteResponse, IconSpec, PluginCallRequest,
+    PluginEventKind, PluginEventPayload, PluginMeta, PreviewSpec, QueryContext, ResultCategory,
+    ResultItem, TomoyoPlugin,
 };
 
 const PLUGIN_ID: &str = "dev.tomoyo.capture";
@@ -96,6 +98,15 @@ const COMMANDS: &[CaptureCmd] = &[
         keywords: "隐藏贴图 恢复贴图 老板键 boss key hide show toggle pins",
         base_score: 9_660,
     },
+    CaptureCmd {
+        id: "capture:merge",
+        mode: "merge",
+        title: "合并图片 / 拼图工作台 (Stitch & Collage)",
+        subtitle: "多图竖拼长图、横向拼接与网格拼图 · 拖拽排序调间距 · 亦可粘贴图片进 Tomoyo 秒拼",
+        badge: "拼图",
+        keywords: "合并图片 拼图 拼长图 长图拼接 宫格拼图 merge stitch collage pt hb pintu",
+        base_score: 9_780,
+    },
 ];
 
 struct CapturePlugin;
@@ -108,6 +119,7 @@ impl TomoyoPlugin for CapturePlugin {
     fn query(&self, ctx: &QueryContext) -> Vec<ResultItem> {
         let kw = ctx.keyword.as_deref().unwrap_or("").to_ascii_lowercase();
         let arg = ctx.args.trim().to_lowercase();
+        let attached_imgs = merge_rpc::attached_image_paths(ctx.attached.as_ref());
         let mut out = Vec::new();
         for cmd in COMMANDS {
             let score = match (kw.as_str(), cmd.mode) {
@@ -116,12 +128,11 @@ impl TomoyoPlugin for CapturePlugin {
                 ("jtfy", "translate") => Some(cmd.base_score + 400),
                 ("rec" | "lp", "record") => Some(cmd.base_score + 400),
                 ("scroll" | "cjt", "scroll") => Some(cmd.base_score + 400),
+                ("merge" | "pt" | "hb" | "pintu", "merge") => Some(cmd.base_score + 450),
                 ("cap" | "shot" | "jt" | "", _) => {
                     if arg.is_empty() {
                         Some(cmd.base_score)
-                    } else if cmd.keywords.to_lowercase().contains(&arg)
-                        || cmd.title.to_lowercase().contains(&arg)
-                    {
+                    } else if cmd.keywords.to_lowercase().contains(&arg) || cmd.title.to_lowercase().contains(&arg) {
                         Some(cmd.base_score + 180)
                     } else {
                         None
@@ -129,36 +140,34 @@ impl TomoyoPlugin for CapturePlugin {
                 }
                 _ => None,
             };
-            let Some(final_score) = score else {
-                continue;
+            let Some(final_score) = score else { continue };
+            let (action_id, payload) = if cmd.mode == "merge" {
+                ("open_merge_studio".to_string(), json!({ "paths": attached_imgs, "layout": "vertical" }))
+            } else {
+                (format!("run_{}", cmd.mode), json!({ "mode": cmd.mode, "from_launcher": true }))
             };
+            let mut actions = vec![ActionSpec {
+                id: action_id.clone(), label: cmd.title.into(), shortcut: Some("Enter".into()),
+                kind: ActionKind::PluginExecute { plugin_id: PLUGIN_ID.into(), action_id, payload },
+            }];
+            if cmd.mode == "merge" {
+                let p_val = json!({ "paths": attached_imgs, "layout": "vertical", "gap": 8, "padding": 12, "copy": true, "save": true });
+                let lbl = if attached_imgs.len() >= 2 { "直接竖向拼长图并复制保存" } else { "一键竖向合并最近 2 张剪贴板截图" };
+                let aid = if attached_imgs.len() >= 2 { "merge_vertical" } else { "merge_recent_clipboard" };
+                actions.push(ActionSpec {
+                    id: aid.into(), label: lbl.into(), shortcut: None,
+                    kind: ActionKind::PluginExecute { plugin_id: PLUGIN_ID.into(), action_id: aid.into(), payload: p_val },
+                });
+            }
             out.push(ResultItem {
-                id: cmd.id.into(),
-                provider_id: PLUGIN_ID.into(),
-                title: cmd.title.into(),
-                subtitle: cmd.subtitle.into(),
-                category: ResultCategory::System,
-                score: final_score,
-                icon: IconSpec::Monogram(cmd.badge.into()),
-                badge: Some(cmd.badge.into()),
-                copy_text: None,
-                actions: vec![ActionSpec {
-                    id: format!("run_{}", cmd.mode),
-                    label: cmd.title.into(),
-                    shortcut: Some("Enter".into()),
-                    kind: ActionKind::PluginExecute {
-                        plugin_id: PLUGIN_ID.into(),
-                        action_id: format!("run_{}", cmd.mode),
-                        payload: json!({ "mode": cmd.mode, "from_launcher": true }),
-                    },
-                }],
+                id: cmd.id.into(), provider_id: PLUGIN_ID.into(), title: cmd.title.into(),
+                subtitle: cmd.subtitle.into(), category: ResultCategory::System, score: final_score,
+                icon: IconSpec::Monogram(cmd.badge.into()), badge: Some(cmd.badge.into()),
+                copy_text: None, actions,
                 preview: Some(PreviewSpec::KeyValue {
                     title: cmd.title.into(),
                     entries: vec![
-                        (
-                            "标注快捷键".into(),
-                            "R/E/A/B/H/M/N/X 标注 · C 取色 · V 录屏 · P 贴图 · O 识字 · T 翻译 · Ctrl+S 保存".into(),
-                        ),
+                        ("标注快捷键".into(), "R/E/A/B/H/M/N/X 标注 · C 取色 · V 录屏 · P 贴图 · O 识字 · T 翻译 · Ctrl+S 保存".into()),
                         ("内存原则".into(), "独立按需子进程，用完即退出（0 MB 常驻）".into()),
                     ],
                 }),
@@ -169,6 +178,9 @@ impl TomoyoPlugin for CapturePlugin {
     }
 
     fn execute(&self, req: &ExecuteRequest) -> ExecuteResponse {
+        if let Some(resp) = merge_rpc::handle_merge_execute(req) {
+            return resp;
+        }
         let path_arg = req.payload.get("path").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
         let text_arg = req.payload.get("text").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
 
@@ -207,6 +219,10 @@ impl TomoyoPlugin for CapturePlugin {
             return launch_capture_mode(mode, false);
         }
         ExecuteResponse::default()
+    }
+
+    fn call(&self, req: &PluginCallRequest) -> Result<serde_json::Value, String> {
+        merge_rpc::handle_merge_call(req)
     }
 }
 
@@ -284,27 +300,16 @@ fn spawn_detached(exe: &Path, args: &[String]) -> std::io::Result<std::process::
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         let mut cmd = build_cmd();
-        cmd.creation_flags(CREATE_BREAKAWAY_FROM_JOB | CREATE_NEW_PROCESS_GROUP);
-        match cmd.spawn() {
-            Ok(child) => Ok(child),
-            Err(_) => build_cmd().spawn(),
-        }
+        cmd.creation_flags(0x0100_0000 | 0x0000_0200);
+        cmd.spawn().or_else(|_| build_cmd().spawn())
     }
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
         let mut cmd = build_cmd();
         unsafe {
-            cmd.pre_exec(|| {
-                unsafe extern "C" {
-                    fn setsid() -> i32;
-                }
-                let _ = setsid();
-                Ok(())
-            });
+            cmd.pre_exec(|| { unsafe extern "C" { fn setsid() -> i32; } let _ = setsid(); Ok(()) });
         }
         cmd.spawn()
     }
@@ -318,16 +323,13 @@ fn spawn_capture_args(args: &[&str], delay_ms_75: bool) -> Result<(), String> {
     let exe = locate_capture_bin()?;
     let owned_args: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
     if delay_ms_75 {
-        let _ = std::thread::Builder::new()
-            .name("tomoyo-cap-delay".into())
-            .spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(75));
-                let _ = spawn_detached(&exe, &owned_args);
-            });
+        let _ = std::thread::Builder::new().name("tomoyo-cap-delay".into()).spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(75));
+            let _ = spawn_detached(&exe, &owned_args);
+        });
         return Ok(());
     }
-    let _child = spawn_detached(&exe, &owned_args)
-        .map_err(|e| format!("failed to spawn {}: {e}", exe.display()))?;
+    let _child = spawn_detached(&exe, &owned_args).map_err(|e| format!("failed to spawn {}: {e}", exe.display()))?;
     Ok(())
 }
 
@@ -337,7 +339,7 @@ fn main() {
         let mut ctx = QueryContext::new("cap", 1, 10);
         ctx.keyword = Some("cap".into());
         ctx.args.clear();
-        assert_eq!(p.query(&ctx).len(), 8);
+        assert_eq!(p.query(&ctx).len(), 9);
         println!("[OK] tomoyo-plugin-capture v{} self-test passed", env!("CARGO_PKG_VERSION"));
         return;
     }

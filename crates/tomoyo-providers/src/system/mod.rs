@@ -3,6 +3,8 @@
 mod command_hub;
 mod diagnostics;
 mod font_presets;
+mod plugins_catalog;
+mod plugins_quick;
 mod plugins_search;
 mod shortcuts;
 mod startup_items;
@@ -10,6 +12,7 @@ pub(crate) mod startup_os;
 #[cfg(test)]
 mod startup_tests;
 mod super_match;
+mod super_match_images;
 mod updates;
 
 pub use startup_os::set_startup_item_enabled;
@@ -22,7 +25,7 @@ use tomoyo_core::{
 };
 use tomoyo_protocol::{
     ActionKind, ActionSpec, IconSpec, InternalCommandKind, QueryContext, ResultCategory,
-    ResultItem, SystemCommandKind,
+    ResultItem, SearchFilter, SystemCommandKind,
 };
 
 struct SysEntry {
@@ -38,6 +41,7 @@ pub struct SystemProvider {
     commands: Vec<SysEntry>,
     shortcuts: Vec<shortcuts::SystemShortcut>,
     plugin_bridge: Option<Arc<dyn ExternalPluginBridge>>,
+    catalog: RwLock<plugins_catalog::CatalogIndex>,
     config: Arc<RwLock<TomoyoConfig>>,
     updater: Arc<UpdateManager>,
 }
@@ -198,6 +202,7 @@ impl SystemProvider {
             commands,
             shortcuts: shortcuts::build_system_shortcuts(),
             plugin_bridge,
+            catalog: RwLock::new(plugins_catalog::CatalogIndex::load_local()),
             config,
             updater,
         }
@@ -217,11 +222,41 @@ impl Provider for SystemProvider {
         &[":"]
     }
 
+    fn reload(&self) {
+        if let Ok(mut cat) = self.catalog.write() {
+            *cat = plugins_catalog::CatalogIndex::load_local();
+        }
+    }
+
     fn query(&self, ctx: &QueryContext) -> Vec<ResultItem> {
         let lang = self.config.read().map(|c| c.lang()).unwrap_or(Lang::Zh);
 
         if let Some(attached) = &ctx.attached {
-            return build_super_match_items(self.id(), attached, &ctx.trimmed, lang);
+            let mut out = build_super_match_items(
+                self.id(),
+                attached,
+                &ctx.trimmed,
+                self.plugin_bridge.as_deref(),
+                lang,
+            );
+            if !ctx.trimmed.trim().is_empty()
+                && let Some(bridge) = &self.plugin_bridge
+            {
+                out.extend(plugins_search::query_attached_plugins(
+                    self.id(),
+                    bridge.as_ref(),
+                    &ctx.trimmed,
+                    lang,
+                ));
+                out.extend(plugins_quick::query_attached_quick_entries(
+                    self.id(),
+                    bridge.as_ref(),
+                    &ctx.trimmed,
+                    attached,
+                    lang,
+                ));
+            }
+            return out;
         }
 
         let trimmed = ctx.trimmed.as_str();
@@ -242,6 +277,33 @@ impl Provider for SystemProvider {
         if command_hub::is_command_hub_query(trimmed) {
             return command_hub::build_command_hub_items(self.id(), trimmed, lang);
         }
+
+        if ctx.filter == SearchFilter::Plugin {
+            let mut out = Vec::new();
+            let mut installed_ids = std::collections::HashSet::new();
+            if let Some(bridge) = &self.plugin_bridge {
+                for p in bridge.search_entries() {
+                    installed_ids.insert(p.id.to_ascii_lowercase());
+                }
+                out.extend(plugins_search::query_installed_plugins(
+                    self.id(),
+                    bridge.as_ref(),
+                    ctx,
+                    lang,
+                ));
+                out.extend(plugins_quick::query_plugin_quick_entries(
+                    self.id(),
+                    bridge.as_ref(),
+                    ctx,
+                    lang,
+                ));
+            }
+            if let Ok(cat) = self.catalog.read() {
+                out.extend(cat.query_uninstalled(self.id(), &installed_ids, ctx, lang));
+            }
+            return out;
+        }
+
         if trimmed.is_empty() {
             return Vec::new();
         }
@@ -277,12 +339,25 @@ impl Provider for SystemProvider {
             lang,
         ));
         if let Some(bridge) = &self.plugin_bridge {
+            let mut installed_ids = std::collections::HashSet::new();
+            for p in bridge.search_entries() {
+                installed_ids.insert(p.id.to_ascii_lowercase());
+            }
             out.extend(plugins_search::query_installed_plugins(
                 self.id(),
                 bridge.as_ref(),
                 ctx,
                 lang,
             ));
+            out.extend(plugins_quick::query_plugin_quick_entries(
+                self.id(),
+                bridge.as_ref(),
+                ctx,
+                lang,
+            ));
+            if let Ok(cat) = self.catalog.read() {
+                out.extend(cat.query_uninstalled(self.id(), &installed_ids, ctx, lang));
+            }
         }
         out
     }

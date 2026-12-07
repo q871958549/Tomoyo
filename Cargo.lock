@@ -816,8 +816,10 @@ dependencies = [
 name = "tomoyo-capture"
 version = "4.0.1"
 dependencies = [
+ "base64",
  "chrono",
  "png",
+ "serde",
  "serde_json",
  "tomoyo-core",
  "windows",
@@ -883,6 +885,7 @@ dependencies = [
 name = "tomoyo-plugin-capture"
 version = "4.0.1"
 dependencies = [
+ "base64",
  "serde_json",
  "tomoyo-sdk",
 ]

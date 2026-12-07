@@ -20,6 +20,7 @@ pub mod fonts;
 pub mod frecency;
 pub mod http;
 pub mod i18n;
+pub mod image_decode;
 pub mod intent;
 #[cfg(target_os = "linux")]
 pub mod linux_launch;

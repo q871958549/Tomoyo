@@ -48,6 +48,22 @@ pub struct PluginSummary {
     pub max_memory_mb: u32,
 }
 
+/// Declarative quick sub-command metadata from a plugin's `[[quick_entries]]`.
+#[derive(Debug, Clone)]
+pub struct PluginQuickSearchEntry {
+    pub plugin_id: String,
+    pub plugin_name: String,
+    pub entry_id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub badge: String,
+    pub keywords: Vec<String>,
+    pub icon_path: Option<String>,
+    pub action: tomoyo_protocol::ActionKind,
+    pub title_idx: crate::IndexedText,
+    pub kw_idx: crate::IndexedText,
+}
+
 /// Lightweight searchable metadata for an installed plugin (used by global search & quick settings).
 #[derive(Debug, Clone)]
 pub struct PluginSearchEntry {
@@ -56,9 +72,14 @@ pub struct PluginSearchEntry {
     pub description: String,
     pub runtime_badge: String,
     pub keywords: Vec<String>,
+    pub tags: Vec<String>,
     pub enabled: bool,
     pub icon_path: Option<String>,
     pub ui_open_action: Option<tomoyo_protocol::ActionKind>,
+    pub quick_entries: Vec<PluginQuickSearchEntry>,
+    pub name_idx: crate::IndexedText,
+    pub desc_idx: crate::IndexedText,
+    pub tags_idx: crate::IndexedText,
 }
 
 /// Bridge trait allowing `tomoyo-plugin-host` to plug into `QueryRouter` without circular crates.
@@ -75,6 +96,10 @@ pub trait ExternalPluginBridge: Send + Sync {
     }
     /// Protocol v3: zero-I/O extension-aware file actions contributed by enabled plugins.
     fn file_actions_for(&self, _full_path: &str, _ext_lower: &str) -> Vec<tomoyo_protocol::ActionSpec> {
+        Vec::new()
+    }
+    /// Protocol v3.1: multi-file batch actions contributed by enabled plugins (`min_files >= 2`).
+    fn multi_file_actions_for(&self, _paths: &[String]) -> Vec<tomoyo_protocol::ActionSpec> {
         Vec::new()
     }
 }
@@ -326,7 +351,7 @@ impl QueryRouter {
             results.extend(p.query(&ctx));
         }
 
-        let run_slow_ipc = ctx.filter != SearchFilter::App
+        let run_slow_ipc = !matches!(ctx.filter, SearchFilter::App | SearchFilter::Plugin)
             && (!ctx.trimmed.is_empty() || ctx.filter.is_file_only());
         let ranked = self.rank_and_cap_for_query(&ctx.trimmed, results, limit);
         FastQueryBatch {

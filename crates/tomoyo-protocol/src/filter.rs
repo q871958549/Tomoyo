@@ -7,6 +7,7 @@ pub enum SearchFilter {
     #[default]
     All,
     App,
+    Plugin,
     Folder,
     Pdf,
     Excel,
@@ -123,9 +124,10 @@ pub fn build_visible_filter_tabs_ordered(
 }
 
 impl SearchFilter {
-    pub const ALL: [SearchFilter; 9] = [
+    pub const ALL: [SearchFilter; 10] = [
         Self::All,
         Self::App,
+        Self::Plugin,
         Self::Folder,
         Self::Pdf,
         Self::Excel,
@@ -139,6 +141,7 @@ impl SearchFilter {
         match self {
             Self::All => "all",
             Self::App => "app",
+            Self::Plugin => "plugin",
             Self::Folder => "folder",
             Self::Pdf => "pdf",
             Self::Excel => "excel",
@@ -166,6 +169,8 @@ impl SearchFilter {
             (Self::All, false) => "All",
             (Self::App, true) => "应用",
             (Self::App, false) => "Apps",
+            (Self::Plugin, true) => "插件",
+            (Self::Plugin, false) => "Plugins",
             (Self::Folder, true) => "文件夹",
             (Self::Folder, false) => "Folders",
             (Self::Pdf, _) => "PDF",
@@ -217,7 +222,7 @@ impl SearchFilter {
             Self::Ppt => Some("ext:pptx;ppt;ppsx;dps"),
             Self::Image => Some("ext:png;jpg;jpeg;webp;gif;bmp;svg;ico"),
             Self::Archive => Some("ext:zip;7z;rar;tar;gz"),
-            Self::All | Self::App | Self::Custom(_) => None,
+            Self::All | Self::App | Self::Plugin | Self::Custom(_) => None,
         }
     }
 
@@ -248,6 +253,7 @@ impl SearchFilter {
         match tag {
             "all" | "全部" => Some(Self::All),
             "app" | "apps" | "应用" => Some(Self::App),
+            "plugin" | "plugins" | "plug" | "插件" => Some(Self::Plugin),
             "dir" | "folder" | "folders" | "文件夹" => Some(Self::Folder),
             "pdf" => Some(Self::Pdf),
             "xls" | "xlsx" | "excel" | "表格" => Some(Self::Excel),
@@ -294,8 +300,11 @@ mod tests {
     #[test]
     fn cycles_and_parses_builtin_and_custom_tags() {
         assert_eq!(SearchFilter::All.cycle(true), SearchFilter::App);
+        assert_eq!(SearchFilter::App.cycle(true), SearchFilter::Plugin);
         assert_eq!(SearchFilter::All.cycle(false), SearchFilter::Archive);
         assert_eq!(SearchFilter::parse_inline_tag("@pdf"), Some(SearchFilter::Pdf));
+        assert_eq!(SearchFilter::parse_inline_tag("@plugin"), Some(SearchFilter::Plugin));
+        assert_eq!(SearchFilter::parse_inline_tag("@插件"), Some(SearchFilter::Plugin));
         let custom = vec![CustomFilterTab {
             id: "code".into(),
             label: "代码".into(),

@@ -153,6 +153,7 @@ mod tests {
                 tray_actions: vec![],
                 file_actions: vec![],
                 text_actions,
+                quick_entries: vec![],
             },
             live: None,
         }

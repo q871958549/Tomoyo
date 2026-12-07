@@ -27,6 +27,7 @@ pub(crate) struct HostState {
     pub(crate) disabled_ids: HashSet<String>,
     pub(crate) plugin_settings: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     pub(crate) perms: PermissionStore,
+    pub(crate) cached_search_entries: Vec<tomoyo_core::PluginSearchEntry>,
     pub(crate) shutting_down: bool,
 }
 
@@ -46,6 +47,7 @@ impl PluginHost {
                 disabled_ids: HashSet::new(),
                 plugin_settings: BTreeMap::new(),
                 perms: PermissionStore::load_default(),
+                cached_search_entries: Vec::new(),
                 shutting_down: false,
             }),
             Condvar::new(),
@@ -83,6 +85,7 @@ impl PluginHost {
             }
             st.plugins.insert(id, RegisteredPlugin { manifest: item.manifest, dir: item.dir, live: None });
         }
+        st.cached_search_entries = crate::search_meta::collect_plugin_search_entries(&st);
     }
 
     pub fn list_plugins(&self) -> Vec<PluginRuntimeInfo> {
@@ -155,7 +158,8 @@ impl PluginHost {
         }
         let trace_id = next_trace_id("EXE");
         let started = Instant::now();
-        let timeout = Duration::from_millis(plug.manifest.resources.query_timeout_ms.max(2000));
+        let min_ms = if req.action_id.starts_with("merge_") || req.action_id == "open_merge_studio" { 15_000 } else { 2_000 };
+        let timeout = Duration::from_millis(plug.manifest.resources.query_timeout_ms.max(min_ms));
         if ensure_live(plug, perms, interactive)? {
             cvar.notify_one();
         }

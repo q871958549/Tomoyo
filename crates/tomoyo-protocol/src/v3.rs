@@ -61,6 +61,46 @@ pub struct PluginFileActionDecl {
     /// Optional launcher query template supporting `{path}` placeholder; when empty, dispatches `PluginExecute`.
     #[serde(default)]
     pub query_template: String,
+    /// Minimum attached/selected files required to expose this action (`1` by default; `>= 2` for multi-file batches).
+    #[serde(default = "default_min_files")]
+    pub min_files: usize,
+    /// Optional maximum attached/selected files supported by this action.
+    #[serde(default)]
+    pub max_files: Option<usize>,
+    /// Explicitly marks this action as a multi-file batch action (`payload.paths`).
+    #[serde(default)]
+    pub multi: bool,
+}
+
+fn default_min_files() -> usize {
+    1
+}
+
+impl PluginFileActionDecl {
+    pub fn is_multi_file(&self) -> bool {
+        self.multi || self.min_files >= 2
+    }
+}
+
+/// Declarative quick sub-command indexed directly in Tomoyo's main search (zero idle RAM).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PluginQuickEntryDecl {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    #[serde(default)]
+    pub badge: String,
+    #[serde(default)]
+    pub action_id: String,
+    #[serde(default)]
+    pub payload: Value,
+    #[serde(default)]
+    pub trigger_query: String,
+    #[serde(default)]
+    pub open_ui: bool,
 }
 
 /// Declarative Super Panel text/selection action exposed when matching text is selected anywhere on screen.
@@ -161,6 +201,22 @@ id = "open_md"
 label = "使用 Hybrid 打开"
 extensions = ["md", "markdown"]
 
+[[file_actions]]
+id = "merge_batch"
+label = "批量处理图片"
+extensions = ["png", "jpg"]
+min_files = 2
+max_files = 16
+multi = true
+
+[[quick_entries]]
+id = "quick_tr_entry"
+title = "划词对照翻译"
+subtitle = "一键打开对照翻译面板"
+keywords = ["fanyi", "fy"]
+badge = "TR"
+open_ui = true
+
 [[text_actions]]
 id = "quick_tr"
 label = "多源对照翻译"
@@ -200,8 +256,15 @@ visible_if = { key = "enable_extra", equals = true }
         assert!(m.hotkeys[0].capture_selection);
         assert_eq!(m.tray_actions.len(), 1);
         assert!(m.tray_actions[0].open_ui);
-        assert_eq!(m.file_actions.len(), 1);
+        assert_eq!(m.file_actions.len(), 2);
         assert_eq!(m.file_actions[0].extensions, vec!["md", "markdown"]);
+        assert!(!m.file_actions[0].is_multi_file());
+        assert!(m.file_actions[1].is_multi_file());
+        assert_eq!(m.file_actions[1].min_files, 2);
+        assert_eq!(m.file_actions[1].max_files, Some(16));
+        assert_eq!(m.quick_entries.len(), 1);
+        assert_eq!(m.quick_entries[0].id, "quick_tr_entry");
+        assert!(m.quick_entries[0].open_ui);
         assert_eq!(m.text_actions.len(), 1);
         assert_eq!(m.text_actions[0].match_kinds, vec!["text", "any"]);
         assert_eq!(m.triggers.file_extensions, vec!["md", "txt"]);

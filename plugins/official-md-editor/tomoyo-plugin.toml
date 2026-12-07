@@ -8,7 +8,7 @@ homepage = "https://github.com/s1dashu/quiet-md"
 icon = "icon.png"
 category = "docs"
 display_mode = "window"
-tags = ["markdown", "editor", "quiet-md", "docs", "gpui"]
+tags = ["markdown", "editor", "quiet-md", "docs", "gpui", "Markdown编辑器", "文档编辑"]
 permissions = ["filesystem_read", "filesystem_write", "network", "shell_exec"]
 
 [runtime]

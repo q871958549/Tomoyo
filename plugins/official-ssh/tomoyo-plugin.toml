@@ -8,7 +8,7 @@ homepage = "https://github.com/q871958549/Tomoyo"
 icon = "icon.png"
 category = "dev"
 display_mode = "inline"
-tags = ["ssh", "terminal", "remote", "devops", "server"]
+tags = ["ssh", "terminal", "remote", "devops", "server", "远程", "服务器", "终端"]
 permissions = ["filesystem_read", "shell_exec"]
 
 [runtime]

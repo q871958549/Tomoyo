@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "name": "Tomoyo Registry Shard (official)",
-  "updated_at": "2026-12-02",
+  "updated_at": "2026-12-07",
   "total_count": null,
   "shards": [],
   "plugins": [
@@ -16,7 +16,16 @@
       "category": "ai",
       "icon": "icon.png",
       "display_mode": "window",
-      "tags": [],
+      "tags": [
+        "ocr",
+        "winrt",
+        "ppocr",
+        "text",
+        "识图",
+        "取字",
+        "文字识别",
+        "图片转文字"
+      ],
       "keywords": [
         "ocr"
       ],
@@ -25,7 +34,7 @@
         "clipboard"
       ],
       "source": "plugins/builtin-ocr",
-      "sha256": "347cd6f56a3c2597d62467dfe54545c0851f138f2a60477421dff2180ddb133e",
+      "sha256": "1dccef475820fb093a7c1ed9759edd60b6290bd574f05912bfe1cfa36d576a92",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": null,
@@ -52,12 +61,16 @@
         "semantic",
         "regex",
         "debug",
-        "summary"
+        "summary",
+        "AI助手",
+        "大模型",
+        "问答"
       ],
       "keywords": [
         "ai",
         "ask",
-        "mcp"
+        "mcp",
+        "kb"
       ],
       "permissions": [
         "network",
@@ -66,7 +79,7 @@
         "filesystem_read"
       ],
       "source": "plugins/official-ai",
-      "sha256": "9f0cdb95ac3a70bb23da3e12c6e204874a06fddfe6b83776d6251abf36636cc6",
+      "sha256": "f90fec869968fab72156f939403cc6d2fadffda56c3c8247ab611ddeb90e7b7c",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",
@@ -91,7 +104,16 @@
         "record",
         "gif",
         "annotate",
-        "color-picker"
+        "color-picker",
+        "merge",
+        "collage",
+        "截图",
+        "贴图",
+        "录屏",
+        "长截图",
+        "拼图",
+        "合并图片",
+        "长图"
       ],
       "keywords": [
         "cap",
@@ -103,7 +125,10 @@
         "rec",
         "lp",
         "scroll",
-        "cjt"
+        "cjt",
+        "merge",
+        "pt",
+        "hb"
       ],
       "permissions": [
         "clipboard",
@@ -112,7 +137,7 @@
         "shell_exec"
       ],
       "source": "plugins/official-capture",
-      "sha256": "e845a0aeed295f68ef28b984c0cc37779d362250b6779bd1c3ccbe583cb785a9",
+      "sha256": "91035ee6614b74de45726aaa26b348f701de14afba2d9489377bb5dca4581e84",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",
@@ -136,7 +161,10 @@
         "sqlite",
         "images",
         "snippets",
-        "privacy"
+        "privacy",
+        "剪贴板",
+        "粘贴",
+        "复制历史"
       ],
       "keywords": [
         "cb",
@@ -148,7 +176,7 @@
         "filesystem_write"
       ],
       "source": "plugins/official-clipboard",
-      "sha256": "256016682f3d3f6c45d4a82e9f9d8839da6a43e9b17af5f07ee1cd4c45206200",
+      "sha256": "18c0af5cee7fe25a1de610a93cb81ba0ea870931c22e241b227df29a4dd87391",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",
@@ -174,7 +202,10 @@
         "url",
         "jwt",
         "cron",
-        "uuid"
+        "uuid",
+        "开发工具",
+        "时间戳",
+        "编解码"
       ],
       "keywords": [
         "dev",
@@ -186,7 +217,7 @@
       ],
       "permissions": [],
       "source": "plugins/official-devtools-wasm",
-      "sha256": "73122080cdaad8695a7179683278478f1e2860feaececf1a9e0e8a50f1bdfe02",
+      "sha256": "0168d53a20e722d72ff91fe7fc2f4da7732bfbf283bc159864c2f3fe32052d62",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",
@@ -209,7 +240,9 @@
         "editor",
         "quiet-md",
         "docs",
-        "gpui"
+        "gpui",
+        "Markdown编辑器",
+        "文档编辑"
       ],
       "keywords": [
         "md",
@@ -224,7 +257,7 @@
         "shell_exec"
       ],
       "source": "plugins/official-md-editor",
-      "sha256": "b2994a202fa82bca4c64e66610eb7c9cd1c2cd47e628502cfba31418150eef08",
+      "sha256": "06875aa76340c9d5be5f583fb1e1e22af49b7d63d1683451c01f6da331dec718",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/s1dashu/quiet-md",
@@ -248,7 +281,11 @@
         "memo",
         "todo",
         "wiki",
-        "local-first"
+        "local-first",
+        "备忘录",
+        "笔记",
+        "速记",
+        "待办"
       ],
       "keywords": [
         "note",
@@ -260,7 +297,7 @@
         "filesystem_write"
       ],
       "source": "plugins/official-notes",
-      "sha256": "0dbfaa3970ccc2c235797aff22b7664a1f4c37c07eb4e589b570b9a32c120291",
+      "sha256": "04f8b79055763e6a2989f8244f3fa092f8753a4dd438b8ea8386beea3f3c5d80",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": null,
@@ -284,7 +321,10 @@
         "projects",
         "code",
         "workspace",
-        "editor"
+        "editor",
+        "代码仓",
+        "项目",
+        "仓库"
       ],
       "keywords": [
         "proj",
@@ -296,7 +336,7 @@
         "shell_exec"
       ],
       "source": "plugins/official-projects",
-      "sha256": "832e3ab95c44bf83ac8dfc43057046d6053257b9d3331dfb8872f3595a24eaa6",
+      "sha256": "3c30784b40b30d0623c78481e3768934328e1ee5752c82eee0e720ae2e090488",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",
@@ -319,7 +359,9 @@
         "regex",
         "devtools",
         "match",
-        "groups"
+        "groups",
+        "正则",
+        "正则表达式"
       ],
       "keywords": [
         "re",
@@ -327,7 +369,7 @@
       ],
       "permissions": [],
       "source": "plugins/official-regex-wasm",
-      "sha256": "99c510440bf1f73a996029f74368fac3a87ce6c864ea41364cb5c32bf4451cf0",
+      "sha256": "2e8d93d7e7413ac7d02335335337cbc5fae3972d3ae011e923e6e0ab1c0c38a1",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",
@@ -350,7 +392,10 @@
         "terminal",
         "remote",
         "devops",
-        "server"
+        "server",
+        "远程",
+        "服务器",
+        "终端"
       ],
       "keywords": [
         "ssh",
@@ -361,7 +406,7 @@
         "shell_exec"
       ],
       "source": "plugins/official-ssh",
-      "sha256": "ebf51082e0d17a0f0b1da65a07a31d370b4e07041b5710611a96f06553fe5672",
+      "sha256": "f7acb2eb2b9f68bdd36c31b0df656790caab6ec372d1e2e86f2b10d88f78e28b",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",
@@ -385,7 +430,11 @@
         "deepl",
         "openai",
         "ollama",
-        "wordbook"
+        "wordbook",
+        "翻译",
+        "词典",
+        "划词翻译",
+        "生词本"
       ],
       "keywords": [
         "tr",
@@ -397,7 +446,7 @@
         "selection_read"
       ],
       "source": "plugins/official-translate",
-      "sha256": "6309a834ef1e1c95cfe82a802de28102f1a4eba5d9771669ca0bd33c20d1ba17",
+      "sha256": "d42af5f7c8ed09f14027b31cd3ae43b59be147ee6bf7172a99a370c6d7344c9d",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",
@@ -421,7 +470,10 @@
         "layout",
         "kwin",
         "wayland",
-        "context"
+        "context",
+        "分屏",
+        "窗口布局",
+        "平铺"
       ],
       "keywords": [
         "win",
@@ -432,7 +484,7 @@
         "shell_exec"
       ],
       "source": "plugins/official-winlayout",
-      "sha256": "958a2fc4f702e883d276c02b33928bd96d46026a8c9053ced922248496acd399",
+      "sha256": "e55aca4d5ac455b16fa9c9a6a3540ca213ba6a115423dcd08bf3481cf8182859",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": null,
