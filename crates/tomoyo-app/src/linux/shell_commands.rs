@@ -70,6 +70,13 @@ impl AppCore {
                 Err(e) => self.show_toast(&e),
             },
             InternalCommandKind::ToggleAutostart => { let next = !is_autostart_enabled(); let _ = set_autostart_enabled(next); self.dispatch_query(); }
+            InternalCommandKind::ToggleStartupItem { source, name, enable } => {
+                match tomoyo_providers::system::set_startup_item_enabled(&source, &name, enable) {
+                    Ok(()) => self.show_toast(&format!("{}: {name}", if enable { "已启用开机启动项" } else { "已禁用开机启动项" })),
+                    Err(e) => self.show_toast(&e),
+                }
+                self.dispatch_query();
+            }
             InternalCommandKind::TogglePreviewPane => { self.preview_enabled = !self.preview_enabled; self.resize_to_fit(); }
             InternalCommandKind::ExtractZipHere { path } => { match crate::actions::extract_zip_into_sibling_dir(&path) { Ok(d) => self.show_toast(&format!("已解压至 {d}")), Err(e) => self.show_toast(&e) } }
             InternalCommandKind::CopyFileContents { path } => { match crate::actions::copy_file_contents_bounded(&path) { Ok(n) => self.show_toast(&format!("已复制文件文本 ({n} B)")), Err(e) => self.show_toast(&e) } }

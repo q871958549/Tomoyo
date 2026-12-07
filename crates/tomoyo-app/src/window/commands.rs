@@ -292,6 +292,17 @@ impl AppShell {
                 }
                 self.dispatch_query();
             }
+            InternalCommandKind::ToggleStartupItem { source, name, enable } => {
+                match tomoyo_providers::system::set_startup_item_enabled(&source, &name, enable) {
+                    Ok(()) => self.show_toast(&if enable {
+                        format!("{}：{name}", self.lang.pick("已启用开机启动项", "Enabled startup item"))
+                    } else {
+                        format!("{}：{name}", self.lang.pick("已禁用开机启动项", "Disabled startup item"))
+                    }),
+                    Err(e) => self.show_toast(&e),
+                }
+                self.dispatch_query();
+            }
             InternalCommandKind::TogglePreviewPane => {
                 self.preview_enabled = !self.preview_enabled;
                 self.cached_preview_id = None;

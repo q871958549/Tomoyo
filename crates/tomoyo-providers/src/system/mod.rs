@@ -4,8 +4,15 @@ mod command_hub;
 mod diagnostics;
 mod font_presets;
 mod plugins_search;
+mod shortcuts;
+mod startup_items;
+pub(crate) mod startup_os;
+#[cfg(test)]
+mod startup_tests;
 mod super_match;
 mod updates;
+
+pub use startup_os::set_startup_item_enabled;
 
 use diagnostics::build_diagnostics_items;
 use std::sync::{Arc, RwLock};
@@ -29,6 +36,7 @@ struct SysEntry {
 
 pub struct SystemProvider {
     commands: Vec<SysEntry>,
+    shortcuts: Vec<shortcuts::SystemShortcut>,
     plugin_bridge: Option<Arc<dyn ExternalPluginBridge>>,
     config: Arc<RwLock<TomoyoConfig>>,
     updater: Arc<UpdateManager>,
@@ -188,6 +196,7 @@ impl SystemProvider {
 
         Self {
             commands,
+            shortcuts: shortcuts::build_system_shortcuts(),
             plugin_bridge,
             config,
             updater,
@@ -217,9 +226,14 @@ impl Provider for SystemProvider {
 
         let trimmed = ctx.trimmed.as_str();
         if trimmed.starts_with(':') {
+            let lower = trimmed.to_lowercase();
+            if lower == ":startup" || lower.starts_with(":startup ") {
+                let tail = trimmed.get(":startup".len()..).unwrap_or("").trim();
+                return startup_items::build_startup_list_items(self.id(), tail, lang);
+            }
             return build_diagnostics_items(
                 self.id(),
-                &trimmed.to_lowercase(),
+                &lower,
                 self.plugin_bridge.as_ref(),
                 &self.config,
                 &self.updater,
@@ -256,6 +270,12 @@ impl Provider for SystemProvider {
                 })
             })
             .collect();
+        out.extend(shortcuts::query_system_shortcuts(
+            self.id(),
+            &self.shortcuts,
+            trimmed,
+            lang,
+        ));
         if let Some(bridge) = &self.plugin_bridge {
             out.extend(plugins_search::query_installed_plugins(
                 self.id(),

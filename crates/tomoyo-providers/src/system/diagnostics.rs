@@ -305,13 +305,49 @@ pub fn build_diagnostics_items(
         items.push(it);
     }
 
+    if cmd == ":startup" || cmd == ":" || ":startup".starts_with(cmd) {
+        items.push(ResultItem {
+            id: "diag:startup".into(),
+            provider_id: provider_id.into(),
+            title: lang
+                .pick(
+                    ":startup — 本机开机启动项列表与状态检视",
+                    ":startup — Inspect Local Startup Items & State",
+                )
+                .into(),
+            subtitle: lang
+                .pick(
+                    "查看 Run / StartupApproved / 启动文件夹条目，支持关键词筛选、切换启用状态与打开目录",
+                    "List Run, StartupApproved & Startup Folder entries with status filtering & toggle",
+                )
+                .into(),
+            category: ResultCategory::System,
+            score: 9_630,
+            icon: IconSpec::Monogram("BOOT".into()),
+            badge: Some("LIST".into()),
+            copy_text: None,
+            actions: vec![ActionSpec {
+                id: "diag:startup".into(),
+                label: lang.pick("进入启动项列表", "Open Startup List").into(),
+                shortcut: Some("Enter".into()),
+                kind: ActionKind::FillQuery { query: ":startup ".into() },
+            }],
+            preview: None,
+        });
+    }
+
     if cmd == ":autostart" || cmd == ":" || ":autostart".starts_with(cmd) {
         let enabled = is_autostart_enabled();
+        let sub = if cfg!(target_os = "linux") {
+            "Toggles Tomoyo autostart (~/.config/autostart)"
+        } else {
+            "Toggles Tomoyo launcher login autostart (Task Scheduler TomoyoAutostart / HKCU Run)"
+        };
         items.push(diag_action(
             provider_id,
             "diag:autostart",
-            format!(":autostart — Launch at Windows Login ({})", if enabled { "Enabled" } else { "Disabled" }),
-            "Toggles HKCU\\...\\Run\\Tomoyo (--silent background start)".into(),
+            format!(":autostart — Tomoyo 开机自启 ({})", if enabled { "已开启" } else { "未开启" }),
+            sub.into(),
             9_620,
             "RUN",
             if enabled { "ON" } else { "OFF" },

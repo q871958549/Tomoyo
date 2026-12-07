@@ -128,6 +128,11 @@ pub enum InternalCommandKind {
     CopyImageAsBase64 { path: String },
     KillProcess { pid: u32, name: String },
     ToggleAutostart,
+    ToggleStartupItem {
+        source: String,
+        name: String,
+        enable: bool,
+    },
     TogglePreviewPane,
     ExtractZipHere { path: String },
     CopyFileContents { path: String },

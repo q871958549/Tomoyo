@@ -151,6 +151,16 @@ pub(super) fn build_command_hub_items(
             action: ActionKind::InternalCommand { command: InternalCommandKind::OpenSettingsWindow },
         },
         HubEntry {
+            id: "hub:startup",
+            title_zh: ":startup  ·  开机启动项管理与状态检视",
+            title_en: ":startup  ·  Startup Items & Autostart Inspector",
+            sub_zh: "直搜「开机启动项」直达系统设置，或输入 :startup 实时列出全部自启项并切换状态",
+            sub_en: "Search 'startup' for System Settings or type :startup to list & toggle startup items",
+            badge: "BOOT",
+            aliases: "startup autostart boot 开机 启动项 自启",
+            action: ActionKind::FillQuery { query: ":startup ".into() },
+        },
+        HubEntry {
             id: "hub:stats",
             title_zh: ":stats  ·  系统诊断与内存预算",
             title_en: ":stats  ·  Diagnostics & Memory Budget",
