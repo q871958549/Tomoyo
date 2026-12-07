@@ -21,8 +21,14 @@
   let previewLoading = $state(false);
   let lastSavedPath = $state('');
   let toast = $state('拖入、粘贴 (Ctrl+V) 或添加至少 2 张图片开始拼接');
+  let toastError = $state(false);
   let previewTimer: ReturnType<typeof setTimeout> | null = null;
   let previewSeq = 0;
+
+  function setToast(msg: string, err = false) {
+    toast = msg;
+    toastError = err;
+  }
 
   async function inspectAndAppend(paths: string[]) {
     const clean = paths.map((p) => p.trim()).filter(Boolean);
@@ -40,10 +46,10 @@
         if (items.length >= 2) schedulePreview(0);
         else { previewUrl = ''; outDims = [0, 0]; }
       } else if (res?.error) {
-        toast = `加载图片失败：${res.error}`;
+        setToast(`加载图片失败：${res.error}`, true);
       }
     } catch (err) {
-      toast = `加载图片失败：${String(err)}`;
+      setToast(`加载图片失败：${String(err)}`, true);
     } finally {
       busy = false;
     }
@@ -67,12 +73,12 @@
       if (res?.ok && res.preview_data_url) {
         previewUrl = res.preview_data_url;
         outDims = [res.full_width, res.full_height];
-        toast = `实时预览就绪 · 输出预计 ${res.full_width}×${res.full_height} (${res.count} 张)`;
+        setToast(`实时预览就绪 · 输出预计 ${res.full_width}×${res.full_height} (${res.count} 张)`);
       } else if (res?.error) {
-        toast = `预览失败：${res.error}`;
+        setToast(`预览失败：${res.error}`, true);
       }
     } catch (err) {
-      if (seq === previewSeq) toast = `预览异常：${String(err)}`;
+      if (seq === previewSeq) setToast(`预览异常：${String(err)}`, true);
     } finally {
       if (seq === previewSeq) previewLoading = false;
     }
@@ -81,7 +87,7 @@
   async function runExport(mode: 'copy_save' | 'copy_only' | 'save_reveal' | 'pin') {
     if (items.length < 2 || !window.tomoyo?.callPlugin || busy) return;
     busy = true;
-    toast = '正在全分辨率合成图片…';
+    setToast('正在全分辨率合成图片…');
     try {
       const res = await window.tomoyo.callPlugin<MergeExportResult>('execute_merge', {
         paths: items.map((x) => x.path),
@@ -94,16 +100,18 @@
       if (res?.ok) {
         if (res.path) lastSavedPath = res.path;
         const kb = res.bytes ? ` · ${Math.max(1, Math.round(res.bytes / 1024))} KB` : '';
-        toast = mode === 'copy_only'
-          ? `✓ 已复制拼接图 (${res.width}×${res.height}) 到剪贴板`
-          : mode === 'pin'
-            ? `✓ 已桌面贴图置顶并保存 (${res.width}×${res.height}${kb})`
-            : `✓ 拼接完成 (${res.width}×${res.height}${kb}) · 已复制剪贴板并保存`;
+        setToast(
+          mode === 'copy_only'
+            ? `✓ 已复制拼接图 (${res.width}×${res.height}) 到剪贴板`
+            : mode === 'pin'
+              ? `✓ 已桌面贴图置顶并保存 (${res.width}×${res.height}${kb})`
+              : `✓ 拼接完成 (${res.width}×${res.height}${kb}) · 已复制剪贴板并保存`
+        );
       } else {
-        toast = `导出失败：${res?.error || '未知错误'}`;
+        setToast(`导出失败：${res?.error || '未知错误'}`, true);
       }
     } catch (err) {
-      toast = `导出异常：${String(err)}`;
+      setToast(`导出异常：${String(err)}`, true);
     } finally {
       busy = false;
     }
@@ -153,7 +161,7 @@
     if (!window.tomoyo?.callPlugin) return;
     const res = await window.tomoyo.callPlugin<{ ok: boolean; items?: RecentClipboardImage[] }>('recent_clipboard_images', { limit: 4 });
     const paths = (res?.items || []).slice().reverse().map((x) => x.path);
-    if (paths.length === 0) { toast = '暂无最近剪贴板截图记录'; return; }
+    if (paths.length === 0) { setToast('暂无最近剪贴板截图记录'); return; }
     await inspectAndAppend(paths);
   }
 
@@ -224,7 +232,7 @@
       onSort={sortItems}
       onPickFiles={(fl) => void stageBrowserFiles(fl)}
       onImportRecent={() => void importRecentScreenshots()}
-      onClearAll={() => { items = []; previewUrl = ''; outDims = [0, 0]; }}
+      onClearAll={() => { items = []; previewUrl = ''; outDims = [0, 0]; setToast('拖入、粘贴 (Ctrl+V) 或添加至少 2 张图片开始拼接'); }}
       onUpdateOpts={(patch) => { opts = { ...opts, ...patch }; schedulePreview(90); }}
     />
     <section class="mcanvas" class:checker={opts.bg === 'transparent'}>
@@ -240,7 +248,7 @@
   </main>
 
   <footer class="wb-foot">
-    <span class="wb-foot-toast">{toast}</span>
+    <span class="wb-foot-toast" class:is-err={toastError}>{toast}</span>
     <span style="display:flex;align-items:center;gap:8px;">
       {#if lastSavedPath}
         <button type="button" class="mopen" onclick={() => postHost({ cmd: 'open_path', path: lastSavedPath })}>打开上次成品</button>
@@ -260,4 +268,5 @@
   .mpill { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
   .mbadge { position: absolute; top: 10px; right: 12px; font-size: 11px; padding: 3px 9px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); color: var(--muted); }
   .mopen { border: none; background: transparent; color: var(--accent); cursor: pointer; font-size: 11.5px; text-decoration: underline; }
+  .wb-foot-toast.is-err { color: #ef4444; }
 </style>

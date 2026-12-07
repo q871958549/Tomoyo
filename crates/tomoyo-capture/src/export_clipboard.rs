@@ -1,11 +1,25 @@
 //! Win32 clipboard (`CF_DIB` / `CF_UNICODETEXT`) read & write helpers for `tomoyo-capture`.
 
 #[cfg(windows)]
+fn open_clipboard_with_retry() -> Result<(), String> {
+    use windows::Win32::System::DataExchange::OpenClipboard;
+    for attempt in 0..8 {
+        if unsafe { OpenClipboard(None) }.is_ok() {
+            return Ok(());
+        }
+        if attempt < 7 {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+    }
+    Err("OpenClipboard failed".into())
+}
+
+#[cfg(windows)]
 pub fn copy_bgra_to_clipboard(width: u32, height: u32, bgra: &[u8]) -> Result<(), String> {
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Graphics::Gdi::{BITMAPINFOHEADER, BI_RGB};
     use windows::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+        CloseClipboard, EmptyClipboard, SetClipboardData,
     };
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 
@@ -23,10 +37,8 @@ pub fn copy_bgra_to_clipboard(width: u32, height: u32, bgra: &[u8]) -> Result<()
         ..Default::default()
     };
 
+    open_clipboard_with_retry()?;
     unsafe {
-        if OpenClipboard(None).is_err() {
-            return Err("OpenClipboard failed".into());
-        }
         let _ = EmptyClipboard();
         let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, total) else {
             let _ = CloseClipboard();
@@ -54,17 +66,15 @@ pub fn copy_bgra_to_clipboard(width: u32, height: u32, bgra: &[u8]) -> Result<()
 #[cfg(windows)]
 pub fn copy_text_to_clipboard(text: &str) {
     use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
-    };
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, SetClipboardData};
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let bytes = wide.len() * 2;
+    if open_clipboard_with_retry().is_err() {
+        return;
+    }
     unsafe {
-        if OpenClipboard(None).is_err() {
-            return;
-        }
         let _ = EmptyClipboard();
         if let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes) {
             let ptr = GlobalLock(hmem) as *mut u16;
@@ -83,7 +93,7 @@ pub fn read_clipboard_image_bgra() -> Option<(u32, u32, Vec<u8>)> {
     use windows::Win32::Foundation::HGLOBAL;
     use windows::Win32::Graphics::Gdi::BITMAPINFOHEADER;
     use windows::Win32::System::DataExchange::{
-        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable,
     };
     use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 
@@ -91,17 +101,7 @@ pub fn read_clipboard_image_bgra() -> Option<(u32, u32, Vec<u8>)> {
         if IsClipboardFormatAvailable(8).is_err() {
             return None;
         }
-        let mut opened = false;
-        for attempt in 0..6 {
-            if OpenClipboard(None).is_ok() {
-                opened = true;
-                break;
-            }
-            if attempt < 5 {
-                std::thread::sleep(std::time::Duration::from_millis(15));
-            }
-        }
-        if !opened {
+        if open_clipboard_with_retry().is_err() {
             return None;
         }
         let res = (|| -> Option<(u32, u32, Vec<u8>)> {

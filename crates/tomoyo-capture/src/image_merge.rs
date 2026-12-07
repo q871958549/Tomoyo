@@ -231,8 +231,12 @@ pub fn compose_merged_image(spec: &MergeSpec) -> Result<ComposedImage, String> {
     for s in &slots {
         let dec_max = s.w.max(s.h).max(64);
         let decoded = decode_image_rgba_bounded(&s.path, dec_max)?;
-        let fitted = resize_rgba_bilinear(&decoded, s.w, s.h);
-        blit_rgba_onto_bgra(&mut canvas, out_w, out_h, s, &fitted.rgba, eff_radius);
+        if decoded.width == s.w && decoded.height == s.h {
+            blit_rgba_onto_bgra(&mut canvas, out_w, out_h, s, &decoded.rgba, eff_radius);
+        } else {
+            let fitted = resize_rgba_bilinear(&decoded, s.w, s.h);
+            blit_rgba_onto_bgra(&mut canvas, out_w, out_h, s, &fitted.rgba, eff_radius);
+        }
     }
 
     Ok(ComposedImage {

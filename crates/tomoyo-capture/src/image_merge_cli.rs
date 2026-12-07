@@ -17,33 +17,50 @@ struct InspectReq {
     paths: Vec<String>,
 }
 
+fn write_bgra_png_streaming<W: std::io::Write>(
+    w: W,
+    width: u32,
+    height: u32,
+    bgra: &[u8],
+    preserve_alpha: bool,
+) -> Result<(), String> {
+    use std::io::Write;
+    let mut enc = png::Encoder::new(w, width, height);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().map_err(|e| format!("png header: {e}"))?;
+    let mut stream = writer.stream_writer().map_err(|e| format!("png stream: {e}"))?;
+    let row_bytes = (width as usize) * 4;
+    let mut row = vec![0u8; row_bytes];
+    for y in 0..(height as usize) {
+        let src_row = &bgra[y * row_bytes..(y + 1) * row_bytes];
+        for (src, dst) in src_row.chunks_exact(4).zip(row.chunks_exact_mut(4)) {
+            dst[0] = src[2];
+            dst[1] = src[1];
+            dst[2] = src[0];
+            dst[3] = if preserve_alpha { src[3] } else { 255 };
+        }
+        stream.write_all(&row).map_err(|e| format!("png row: {e}"))?;
+    }
+    stream.finish().map_err(|e| format!("png finish: {e}"))
+}
+
 fn encode_bgra_png_bytes(width: u32, height: u32, bgra: &[u8], preserve_alpha: bool) -> Result<Vec<u8>, String> {
-    let mut rgba = Vec::with_capacity((width as usize) * (height as usize) * 4);
-    for px in bgra.as_chunks::<4>().0 {
-        rgba.push(px[2]);
-        rgba.push(px[1]);
-        rgba.push(px[0]);
-        rgba.push(if preserve_alpha { px[3] } else { 255 });
-    }
     let mut out = Vec::new();
-    {
-        let mut enc = png::Encoder::new(&mut out, width, height);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        let mut writer = enc.write_header().map_err(|e| format!("png header: {e}"))?;
-        writer.write_image_data(&rgba).map_err(|e| format!("png data: {e}"))?;
-    }
+    write_bgra_png_streaming(&mut out, width, height, bgra, preserve_alpha)?;
     Ok(out)
 }
 
 fn save_composed_image(dest: &Path, img: &ComposedImage) -> Result<(), String> {
     let ext = dest.extension().and_then(|e| e.to_str()).unwrap_or("png").to_ascii_lowercase();
-    if ext == "png" && img.transparent_bg {
+    if ext == "png" {
         if let Some(parent) = dest.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let bytes = encode_bgra_png_bytes(img.width, img.height, &img.bgra, true)?;
-        return std::fs::write(dest, bytes).map_err(|e| format!("写 PNG 失败: {e}"));
+        let file = std::fs::File::create(dest).map_err(|e| format!("创建 PNG 失败: {e}"))?;
+        let mut buf = std::io::BufWriter::new(file);
+        write_bgra_png_streaming(&mut buf, img.width, img.height, &img.bgra, img.transparent_bg)?;
+        return std::io::Write::flush(&mut buf).map_err(|e| format!("写 PNG 失败: {e}"));
     }
     save_bgra_by_path(dest, img.width, img.height, &img.bgra)
 }
@@ -81,7 +98,13 @@ fn run_merge_spec(spec_path: &Path) -> serde_json::Value {
         }
 
         let copied = if spec.copy {
-            copy_bgra_to_clipboard(composed.width, composed.height, &composed.bgra).is_ok()
+            match copy_bgra_to_clipboard(composed.width, composed.height, &composed.bgra) {
+                Ok(()) => true,
+                Err(e) => {
+                    eprintln!("[tomoyo-capture] clipboard copy warning: {e}");
+                    false
+                }
+            }
         } else {
             false
         };

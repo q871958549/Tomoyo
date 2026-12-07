@@ -46,19 +46,46 @@ fn run_capture_cli_json(flag: &str, payload: &Value) -> Result<Value, String> {
     std::fs::write(&tmp_path, payload.to_string()).map_err(|e| format!("写临时参数失败: {e}"))?;
     let _guard = TempSpecFile(tmp_path.clone());
 
-    let mut cmd = Command::new(&exe);
-    cmd.args([flag, &tmp_path.to_string_lossy()]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let out = cmd.output().map_err(|e| format!("执行合并进程失败: {e}"))?;
+    let spec_arg = tmp_path.to_string_lossy().into_owned();
+    let run_with_flags = |flags: u32| -> std::io::Result<std::process::Output> {
+        let mut cmd = Command::new(&exe);
+        cmd.args([flag, &spec_arg]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(flags);
+        }
+        #[cfg(not(windows))]
+        let _ = flags;
+        cmd.output()
+    };
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+    let out = match run_with_flags(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB) {
+        Ok(o) => o,
+        Err(_) => run_with_flags(CREATE_NO_WINDOW).map_err(|e| format!("执行合并进程失败: {e}"))?,
+    };
     let stdout = String::from_utf8_lossy(&out.stdout);
     let last_line = stdout.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
-    let val: Value = serde_json::from_str(last_line)
-        .map_err(|e| format!("解析合并输出失败 ({e}): {last_line}"))?;
+    if last_line.is_empty() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let err_tail = stderr.trim();
+        return Err(format!(
+            "合并进程未返回输出 (exit={}{}{})",
+            out.status,
+            if err_tail.is_empty() { "" } else { ", stderr=" },
+            err_tail
+        ));
+    }
+    let val: Value = serde_json::from_str(last_line).map_err(|e| {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let err_tail = stderr.trim();
+        if err_tail.is_empty() {
+            format!("解析合并输出失败 ({e}): {last_line}")
+        } else {
+            format!("解析合并输出失败 ({e}): {last_line} | stderr={err_tail}")
+        }
+    })?;
     if val.get("ok").and_then(|v| v.as_bool()) == Some(true) {
         Ok(val)
     } else {
