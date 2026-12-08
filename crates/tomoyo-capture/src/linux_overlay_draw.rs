@@ -56,11 +56,19 @@ pub(super) unsafe extern "C" fn on_draw(ctx: *mut c_void, cr: *mut c_void, ww: c
     let rec_first_hint = st.record_open && !st.has_monitor_token && st.layout.sub_bar.is_some();
     let vis_snap = st.snap_motion.visual_rect();
     let target_snap = st.snap_motion.target();
+    let sel_ann = (!matches!(st.drag, Drag::MoveAnnot(..) | Drag::EditControl(..)))
+        .then_some(st.ann_stack.selected).flatten();
     compose_overlay_pixels_ex(
         &mut st.frame_buf, &st.snap, &st.dimmed, &st.hover_dimmed, st.sel, vis_snap,
-        st.ann_stack.items(), st.ann_stack.selected, st.hovered_annot, st.live_ann.as_ref(),
+        st.ann_stack.items(), sel_ann, st.hovered_annot.or(st.hovered_arrow_preview), st.live_ann.as_ref(),
         st.cursor, show_loupe, st.snap_motion.fast_moving, &st.layout, st.hovered_cmd, hud_str, rec_first_hint,
     );
+    if st.sel.is_some() && st.drag == Drag::None
+        && let Some((idx, h_idx)) = st.hovered_ctrl
+        && let Some(ann) = st.ann_stack.items().get(idx)
+    {
+        crate::annotate_interact::draw_hot_handle_halo(&mut st.frame_buf, st.snap.width, st.snap.height, ann, h_idx);
+    }
     unsafe { tomoyo_cap_cairo_blit_bgra(cr, st.frame_buf.as_ptr(), st.snap.width, st.snap.height, ww, wh); }
     let sx = ww as f64 / st.snap.width.max(1) as f64;
     let sy = wh as f64 / st.snap.height.max(1) as f64;

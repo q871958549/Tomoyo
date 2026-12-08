@@ -116,13 +116,18 @@ impl Annotation {
     }
 
     pub fn hit_test_control(&self, px: i32, py: i32) -> Option<usize> {
-        let r = match self {
+        let base_r = match self {
             Self::Rect { rect, .. } | Self::Ellipse { rect, .. } | Self::Mosaic { rect, .. } => (rect.w.min(rect.h) / 4).clamp(4, 6),
-            Self::Arrow { .. } => 6,
+            Self::Arrow { .. } => crate::annotate_interact::ARROW_END_HIT_RADIUS,
             _ => return None,
         };
+        let is_arrow = matches!(self, Self::Arrow { .. });
         self.active_control_points().into_iter()
-            .filter_map(|(i, hx, hy)| { let d2 = (px - hx).pow(2) + (py - hy).pow(2); (d2 <= r * r).then_some((d2, i)) })
+            .filter_map(|(i, hx, hy)| {
+                let r = if is_arrow && i == 1 { crate::annotate_interact::ARROW_BEND_HIT_RADIUS } else { base_r };
+                let d2 = (px - hx).pow(2) + (py - hy).pow(2);
+                (d2 <= r * r).then_some((d2, i))
+            })
             .min_by_key(|&(d2, _)| d2).map(|(_, i)| i)
     }
 
@@ -154,7 +159,7 @@ impl Annotation {
                 }
             }
             Self::Arrow { x0, y0, cx, cy, x1, y1, thickness, .. } => {
-                let tol = (*thickness as f32 * 0.9 + 10.0).max(12.0);
+                let tol = (*thickness as f32 * 0.6 + 6.0).max(8.0);
                 let p0 = (*x0 as f32, *y0 as f32);
                 let p1 = (*x1 as f32, *y1 as f32);
                 let pc = bezier_ctrl_from_midpoint(p0, (*cx as f32, *cy as f32), p1);
@@ -214,7 +219,11 @@ impl Annotation {
                 let (off_x, off_y) = (*cx - (*x0 + *x1) / 2, *cy - (*y0 + *y1) / 2);
                 match idx {
                     0 => { *x0 = nx; *y0 = ny; *cx = (*x0 + *x1) / 2 + off_x; *cy = (*y0 + *y1) / 2 + off_y; }
-                    1 => { *cx = nx; *cy = ny; }
+                    1 => {
+                        let (sx, sy) = crate::annotate_interact::snap_arrow_midpoint_to_straight(*x0, *y0, *x1, *y1, nx, ny);
+                        *cx = sx;
+                        *cy = sy;
+                    }
                     2 => { *x1 = nx; *y1 = ny; *cx = (*x0 + *x1) / 2 + off_x; *cy = (*y0 + *y1) / 2 + off_y; }
                     _ => {}
                 }
@@ -305,9 +314,16 @@ impl AnnotationStack {
     }
 
     pub fn hit_test_any_control(&self, px: i32, py: i32) -> Option<(usize, usize)> {
-        self.selected
-            .filter(|&i| i < self.items.len())
-            .and_then(|sel| self.items[sel].hit_test_control(px, py).map(|h| (sel, h)))
+        if let Some(sel) = self.selected.filter(|&i| i < self.items.len())
+            && let Some(h) = self.items[sel].hit_test_control(px, py)
+        {
+            return Some((sel, h));
+        }
+        (0..self.items.len()).rev().find_map(|i| {
+            matches!(self.items[i], Annotation::Arrow { .. })
+                .then(|| self.items[i].hit_test_control(px, py).map(|h| (i, h)))
+                .flatten()
+        })
     }
 
     pub fn next_step_number(&self) -> u32 { self.next_step + 1 }

@@ -54,6 +54,8 @@ pub(super) enum Drag {
     Resizing(usize, ScreenRect),
     Annotating(i32, i32),
     MoveAnnot(usize, i32, i32),
+    PendingMoveAnnot(usize, i32, i32),
+    PendingDrawOrSelect(i32, i32, Option<usize>),
     EditControl(usize, usize),
 }
 
@@ -89,6 +91,7 @@ pub(super) struct OverlayState {
     pub live_ann: Option<Annotation>,
     pub pen_pts: Vec<(i32, i32)>,
     pub hovered_annot: Option<usize>,
+    pub hovered_arrow_preview: Option<usize>,
     pub hovered_ctrl: Option<(usize, usize)>,
     pub wheel_hud: Option<(String, std::time::Instant)>,
     pub layout: ToolbarLayout,
@@ -156,9 +159,18 @@ impl OverlayState {
     }
 
     pub(super) fn update_hover_cursor(&self) {
+        let handle_kind = |idx: usize, h_idx: usize| match self.ann_stack.items().get(idx) {
+            Some(Annotation::Rect { .. } | Annotation::Ellipse { .. } | Annotation::Mosaic { .. }) => cursor_kind_for_handle(h_idx),
+            Some(Annotation::Arrow { .. }) => 1,
+            _ => 2,
+        };
         let kind = if self.hovered_cmd.is_some() { 1 }
-        else if matches!(self.drag, Drag::Moving(..) | Drag::MoveAnnot(..)) || self.hovered_annot.is_some() { 2 }
+        else if let Drag::EditControl(idx, h_idx) = self.drag { handle_kind(idx, h_idx) }
+        else if matches!(self.drag, Drag::PendingDrawOrSelect(..)) { 0 }
+        else if matches!(self.drag, Drag::Moving(..) | Drag::MoveAnnot(..) | Drag::PendingMoveAnnot(..)) { 2 }
         else if let Drag::Resizing(h, _) = self.drag { cursor_kind_for_handle(h) }
+        else if self.drag == Drag::None && let Some((idx, h_idx)) = self.hovered_ctrl { handle_kind(idx, h_idx) }
+        else if self.hovered_annot.is_some() { 2 }
         else if let Some(s) = self.sel.filter(|_| self.drag == Drag::None && self.tool == ToolKind::Select) {
             if let Some(h) = crate::overlay_draw::hit_test_handle(s, self.cursor.0, self.cursor.1) { cursor_kind_for_handle(h) }
             else if s.contains(self.cursor.0, self.cursor.1) { 2 } else { 0 }
@@ -326,6 +338,7 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
         live_ann: None,
         pen_pts: Vec::new(),
         hovered_annot: None,
+        hovered_arrow_preview: None,
         hovered_ctrl: None,
         wheel_hud: None,
         layout: ToolbarLayout::default(),

@@ -9,7 +9,7 @@ use crate::overlay_hud_labels::paint_overlay_window;
 use crate::overlay_ime::{activate_overlay_window, disable_ime_for_window, resolve_physical_vk};
 use crate::overlay_input::{
     cursor_for_hover, handle_lbutton_dblclk, handle_lbutton_down, handle_mouse_move,
-    handle_mouse_wheel,
+    handle_mouse_wheel, refresh_hover_at_cursor,
 };
 use crate::overlay_keys::handle_key_down;
 use crate::overlay_text::TextMaskCache;
@@ -31,7 +31,7 @@ use windows::Win32::Graphics::Gdi::{
     BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, VK_F4, VK_MENU};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, VK_CONTROL, VK_F4, VK_MENU};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetMessageW, GetWindowLongPtrW,
     KillTimer, PostQuitMessage, RegisterClassW, SetCursor, SetTimer, SetWindowLongPtrW, ShowWindow,
@@ -69,6 +69,8 @@ pub(crate) enum DragMode {
     Resizing(usize, ScreenRect),
     Drawing(i32, i32),
     MoveAnnot(usize, i32, i32),
+    PendingMoveAnnot(usize, i32, i32),
+    PendingDrawOrSelect(i32, i32, Option<usize>),
     EditControl(usize, usize),
     PendingTextDrag(i32, i32, i32, i32),
     MoveTextEditor(i32, i32, i32, i32),
@@ -109,6 +111,7 @@ pub(crate) struct OverlayState {
     pub cursor: (i32, i32),
     pub hovered_cmd: Option<ToolbarCmd>,
     pub hovered_annot: Option<usize>,
+    pub hovered_arrow_preview: Option<usize>,
     pub hovered_ctrl: Option<(usize, usize)>,
     pub wheel_hud: Option<String>,
     pub text_editor: Option<InlineTextEditor>,
@@ -207,7 +210,7 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
             record_open: mode == CaptureMode::Record, rec_is_gif, rec_fps, rec_audio, rec_cursor,
             stack: AnnotationStack::default(), live_ann: None, pen_pts: Vec::new(),
             drag: DragMode::None, cursor: init_cursor, hovered_cmd: None, hovered_annot: None,
-            hovered_ctrl: None, wheel_hud: None,
+            hovered_arrow_preview: None, hovered_ctrl: None, wheel_hud: None,
             text_editor: None, text_cache: TextMaskCache::default(),
             layout: ToolbarLayout::default(), cursors: OverlayCursors::new(), mem_dc, dib_bmp,
             dib_bits: bits as *mut u8, outcome: None,
@@ -352,9 +355,17 @@ unsafe extern "system" fn overlay_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, 
             }
             if msg == WM_SYSKEYUP { LRESULT(0) } else { unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) } }
         }
+        WM_KEYUP if wparam.0 as u16 == VK_CONTROL.0 => {
+            if st.sel.is_some() && st.drag == DragMode::None { refresh_hover_at_cursor(st, hwnd); }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_IME_SETCONTEXT | WM_IME_STARTCOMPOSITION | WM_IME_COMPOSITION | WM_IME_ENDCOMPOSITION | WM_CHAR => LRESULT(0),
         WM_KEYDOWN => {
-            let vk = resolve_physical_vk(hwnd, wparam.0 as u16, lparam);
+            let raw_vk = wparam.0 as u16;
+            if raw_vk == VK_CONTROL.0 && (lparam.0 & (1 << 30)) == 0 && st.sel.is_some() && st.drag == DragMode::None {
+                refresh_hover_at_cursor(st, hwnd);
+            }
+            let vk = resolve_physical_vk(hwnd, raw_vk, lparam);
             handle_key_down(st, hwnd, vk);
             LRESULT(0)
         }

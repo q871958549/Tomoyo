@@ -40,15 +40,13 @@ impl OverlayState {
                 }
             }
             DragMode::Drawing(_, _) => {
-                if let Some(a) = self.live_ann.take() {
-                    let keep = match &a {
-                        Annotation::Rect { rect, .. } | Annotation::Ellipse { rect, .. } | Annotation::Mosaic { rect, .. } => rect.w >= 4 || rect.h >= 4,
-                        Annotation::Arrow { x0, y0, x1, y1, .. } => (x1 - x0).abs() + (y1 - y0).abs() >= 6,
-                        _ => true,
-                    };
-                    if keep { self.stack.push(a); }
+                if let Some(a) = self.live_ann.take() && crate::annotate_interact::should_keep_drawn_annotation(&a) {
+                    self.stack.push(a);
                 }
                 self.pen_pts.clear();
+            }
+            DragMode::PendingDrawOrSelect(_, _, hit_annot) => {
+                self.stack.selected = hit_annot;
             }
             DragMode::PendingTextDrag(dx, dy, ..) => {
                 if let Some(ed) = self.text_editor.as_mut() {

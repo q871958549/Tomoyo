@@ -2,8 +2,10 @@
 
 #![cfg(windows)]
 
-use crate::annotate::{
-    constrain_shift_line, constrain_shift_point_rect, Annotation, ToolKind, COLOR_PRESETS,
+use crate::annotate::{Annotation, ToolKind, COLOR_PRESETS};
+use crate::annotate_interact::{
+    build_live_annotation, decide_annotation_press, exceeded_deadzone, resolve_hover,
+    snap_point_to_box_edge, LiveDrawOpts, PressAction,
 };
 use crate::overlay::{DragMode, OverlayState, TIMER_SNAP_MOTION};
 use crate::overlay_cursor::{CursorKind, ToolReticle};
@@ -13,10 +15,34 @@ use crate::screen::ScreenRect;
 use crate::snap_motion::SnapTickRequest;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetCapture, VK_MENU, VK_SHIFT};
-use windows::Win32::UI::WindowsAndMessaging::{
-    KillTimer, IDC_HAND, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE,
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, SetCapture, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
+use windows::Win32::UI::WindowsAndMessaging::{
+    KillTimer, SetCursor, IDC_HAND, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE,
+};
+
+fn key_down(vk: u16) -> bool {
+    unsafe { (GetKeyState(vk as i32) as u16 & 0x8000) != 0 }
+}
+
+fn handle_cursor(st: &OverlayState, idx: usize, h_idx: usize) -> CursorKind {
+    match st.stack.items().get(idx) {
+        Some(Annotation::Rect { .. } | Annotation::Ellipse { .. } | Annotation::Mosaic { .. }) => box_handle_cursor(h_idx),
+        Some(Annotation::Arrow { .. }) => CursorKind::System(IDC_HAND),
+        _ => CursorKind::System(IDC_SIZEALL),
+    }
+}
+
+pub(crate) fn refresh_hover_at_cursor(st: &mut OverlayState, hwnd: HWND) {
+    let (x, y) = st.cursor;
+    let h = resolve_hover(&st.stack, st.tool, key_down(VK_CONTROL.0), x, y);
+    st.hovered_ctrl = h.ctrl;
+    st.hovered_annot = h.annot;
+    st.hovered_arrow_preview = h.preview_arrow;
+    if let Some(cur) = st.cursors.resolve(cursor_for_hover(st)) { unsafe { SetCursor(Some(cur)); } }
+    unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+}
 
 fn box_handle_cursor(h_idx: usize) -> CursorKind {
     let id = match h_idx {
@@ -30,27 +56,13 @@ fn box_handle_cursor(h_idx: usize) -> CursorKind {
 }
 
 pub fn cursor_for_hover(st: &OverlayState) -> CursorKind {
-    if st.hovered_cmd.is_some() {
-        return CursorKind::System(IDC_HAND);
-    }
-    if let DragMode::EditControl(idx, h_idx) = st.drag {
-        return match st.stack.items().get(idx) {
-            Some(Annotation::Rect { .. } | Annotation::Ellipse { .. } | Annotation::Mosaic { .. }) => {
-                box_handle_cursor(h_idx)
-            }
-            Some(Annotation::Arrow { .. }) => CursorKind::System(IDC_HAND),
-            _ => CursorKind::System(IDC_SIZEALL),
-        };
-    }
-    if matches!(st.drag, DragMode::MoveAnnot(..) | DragMode::MoveTextEditor(..)) {
+    if st.hovered_cmd.is_some() { return CursorKind::System(IDC_HAND); }
+    if let DragMode::EditControl(idx, h_idx) = st.drag { return handle_cursor(st, idx, h_idx); }
+    if matches!(st.drag, DragMode::PendingDrawOrSelect(..)) { return CursorKind::Crosshair; }
+    if matches!(st.drag, DragMode::MoveAnnot(..) | DragMode::PendingMoveAnnot(..) | DragMode::MoveTextEditor(..) | DragMode::Moving(..)) {
         return CursorKind::System(IDC_SIZEALL);
     }
-    if let DragMode::Resizing(h_idx, _) = st.drag {
-        return box_handle_cursor(h_idx);
-    }
-    if matches!(st.drag, DragMode::Moving(..)) {
-        return CursorKind::System(IDC_SIZEALL);
-    }
+    if let DragMode::Resizing(h_idx, _) = st.drag { return box_handle_cursor(h_idx); }
     if let Some(ed) = &st.text_editor {
         match ed.hit_test(st.cursor.0, st.cursor.1) {
             TextHitZone::FrameDrag => return CursorKind::System(IDC_SIZEALL),
@@ -59,30 +71,15 @@ pub fn cursor_for_hover(st: &OverlayState) -> CursorKind {
         }
     }
     if st.drag == DragMode::None && st.sel.is_some() {
-        if let Some((idx, h_idx)) = st.hovered_ctrl {
-            return match st.stack.items().get(idx) {
-                Some(Annotation::Rect { .. } | Annotation::Ellipse { .. } | Annotation::Mosaic { .. }) => {
-                    box_handle_cursor(h_idx)
-                }
-                Some(Annotation::Arrow { .. }) => CursorKind::System(IDC_HAND),
-                _ => CursorKind::System(IDC_SIZEALL),
-            };
-        }
-        if st.hovered_annot.is_some() {
-            return CursorKind::System(IDC_SIZEALL);
-        }
+        if let Some((idx, h_idx)) = st.hovered_ctrl { return handle_cursor(st, idx, h_idx); }
+        if st.hovered_annot.is_some() { return CursorKind::System(IDC_SIZEALL); }
         if st.tool == ToolKind::Text && st.sel.is_some_and(|s| s.contains(st.cursor.0, st.cursor.1)) {
             return CursorKind::IBeam;
         }
-        if st.tool == ToolKind::Select
-            && let Some(s) = st.sel {
-                if let Some(h_idx) = hit_test_handle(s, st.cursor.0, st.cursor.1) {
-                    return box_handle_cursor(h_idx);
-                }
-                if s.contains(st.cursor.0, st.cursor.1) {
-                    return CursorKind::System(IDC_SIZEALL);
-                }
-            }
+        if st.tool == ToolKind::Select && let Some(s) = st.sel {
+            if let Some(h_idx) = hit_test_handle(s, st.cursor.0, st.cursor.1) { return box_handle_cursor(h_idx); }
+            if s.contains(st.cursor.0, st.cursor.1) { return CursorKind::System(IDC_SIZEALL); }
+        }
     }
     CursorKind::Crosshair
 }
@@ -171,51 +168,50 @@ pub fn handle_lbutton_down(st: &mut OverlayState, hwnd: HWND, x: i32, y: i32) {
             }
         }
     }
-    // Always-on direct manipulation: grab ANY existing annotation's control handle or body directly
-    // without needing to switch back to a separate Select tool!
     if st.sel.is_some() {
-        if let Some((idx, h_idx)) = st.stack.hit_test_any_control(x, y) {
-            st.stack.selected = Some(idx);
-            st.stack.save_undo_snapshot();
-            st.drag = DragMode::EditControl(idx, h_idx);
-            unsafe { SetCapture(hwnd); let _ = InvalidateRect(Some(hwnd), None, false); }
-            return;
+        match decide_annotation_press(&st.stack, st.tool, key_down(VK_CONTROL.0), x, y) {
+            PressAction::EditControl(idx, h_idx) => {
+                st.stack.selected = Some(idx);
+                st.stack.save_undo_snapshot();
+                st.drag = DragMode::EditControl(idx, h_idx);
+                unsafe { SetCapture(hwnd); let _ = InvalidateRect(Some(hwnd), None, false); }
+                return;
+            }
+            PressAction::PendingMove(hit_idx) => {
+                st.stack.selected = Some(hit_idx);
+                st.drag = DragMode::PendingMoveAnnot(hit_idx, x, y);
+                unsafe { SetCapture(hwnd); let _ = InvalidateRect(Some(hwnd), None, false); }
+                return;
+            }
+            PressAction::PendingDrawOrSelect { hit_annot } => {
+                if committed_open_editor && hit_annot.is_none() {
+                    st.stack.selected = None;
+                    unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+                    return;
+                }
+                st.drag = DragMode::PendingDrawOrSelect(x, y, hit_annot);
+                unsafe { SetCapture(hwnd); let _ = InvalidateRect(Some(hwnd), None, false); }
+                return;
+            }
+            PressAction::StartToolImmediate => {
+                if !committed_open_editor {
+                    st.stack.selected = None;
+                    if st.tool == ToolKind::StepNumber {
+                        let n = st.stack.next_step_number();
+                        st.stack.push(Annotation::StepNumber { cx: x, cy: y, number: n, radius: st.step_radius, color: COLOR_PRESETS[st.color_idx] });
+                    } else if st.tool == ToolKind::Text {
+                        st.text_editor = InlineTextEditor::spawn(hwnd, x, y, st.text_size, COLOR_PRESETS[st.color_idx], st.text_bold, st.font_face);
+                        st.restart_text_caret_timer(hwnd);
+                    }
+                }
+                unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+                return;
+            }
+            PressAction::FallthroughToRegion => {
+                st.stack.selected = None;
+                if committed_open_editor { unsafe { let _ = InvalidateRect(Some(hwnd), None, false); } return; }
+            }
         }
-        if let Some(hit_idx) = st.stack.hit_test_top(x, y) {
-            st.stack.selected = Some(hit_idx);
-            st.stack.save_undo_snapshot();
-            st.drag = DragMode::MoveAnnot(hit_idx, x, y);
-            unsafe { SetCapture(hwnd); let _ = InvalidateRect(Some(hwnd), None, false); }
-            return;
-        }
-        if committed_open_editor {
-            unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
-            return;
-        }
-        st.stack.selected = None;
-    }
-    if st.sel.is_some() && st.tool != ToolKind::Select {
-        if st.tool == ToolKind::StepNumber {
-            let n = st.stack.next_step_number();
-            st.stack.push(Annotation::StepNumber {
-                cx: x, cy: y, number: n, radius: st.step_radius, color: COLOR_PRESETS[st.color_idx],
-            });
-            unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
-            return;
-        }
-        if st.tool == ToolKind::Text {
-            st.text_editor = InlineTextEditor::spawn(
-                hwnd, x, y, st.text_size, COLOR_PRESETS[st.color_idx], st.text_bold, st.font_face,
-            );
-            st.restart_text_caret_timer(hwnd);
-            unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
-            return;
-        }
-        st.pen_pts.clear();
-        st.pen_pts.push((x, y));
-        st.drag = DragMode::Drawing(x, y);
-        unsafe { SetCapture(hwnd); }
-        return;
     }
     if let Some((h_idx, s)) = st.sel.and_then(|s| hit_test_handle(s, x, y).map(|i| (i, s))) {
         st.drag = DragMode::Resizing(h_idx, s);
@@ -276,19 +272,22 @@ pub fn handle_mouse_move(st: &mut OverlayState, hwnd: HWND, x: i32, y: i32) {
     if st.drag == DragMode::None {
         st.hovered_cmd = st.layout.hits.iter().find(|h| h.rect.contains(x, y)).map(|h| h.cmd);
         if st.hovered_cmd.is_none() && st.sel.is_some() {
-            st.hovered_ctrl = st.stack.hit_test_any_control(x, y);
-            st.hovered_annot = st.hovered_ctrl.map(|(i, _)| i).or_else(|| st.stack.hit_test_top(x, y));
+            let h = resolve_hover(&st.stack, st.tool, key_down(VK_CONTROL.0), x, y);
+            st.hovered_ctrl = h.ctrl;
+            st.hovered_annot = h.annot;
+            st.hovered_arrow_preview = h.preview_arrow;
         } else {
             st.hovered_ctrl = None;
             st.hovered_annot = None;
+            st.hovered_arrow_preview = None;
         }
     } else {
         st.hovered_cmd = None;
         st.hovered_ctrl = None;
         st.hovered_annot = None;
+        st.hovered_arrow_preview = None;
     }
-    let shift = unsafe { (GetKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0 };
-    let alt = unsafe { (GetKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0 };
+    let (shift, alt) = (key_down(VK_SHIFT.0), key_down(VK_MENU.0));
     match st.drag {
         DragMode::None => {
             if st.sel.is_none() {
@@ -304,6 +303,13 @@ pub fn handle_mouse_move(st: &mut OverlayState, hwnd: HWND, x: i32, y: i32) {
             st.sel = Some(ScreenRect { x: nx, y: ny, w: orig.w, h: orig.h });
         }
         DragMode::Resizing(idx, orig) => st.sel = Some(resize_rect_by_handle(orig, idx, x, y)),
+        DragMode::PendingMoveAnnot(idx, sx, sy) => {
+            if exceeded_deadzone(sx, sy, x, y) && idx < st.stack.items().len() {
+                st.stack.save_undo_snapshot();
+                st.stack.items_mut()[idx].translate(x - sx, y - sy);
+                st.drag = DragMode::MoveAnnot(idx, x, y);
+            }
+        }
         DragMode::MoveAnnot(idx, lx, ly) => {
             if idx < st.stack.items().len() {
                 st.stack.items_mut()[idx].translate(x - lx, y - ly);
@@ -312,59 +318,42 @@ pub fn handle_mouse_move(st: &mut OverlayState, hwnd: HWND, x: i32, y: i32) {
         }
         DragMode::EditControl(idx, h_idx) => {
             if idx < st.stack.items().len() {
-                st.stack.items_mut()[idx].move_control(h_idx, x, y);
+                let (tx, ty) = if matches!(st.stack.items()[idx], Annotation::Arrow { .. }) && matches!(h_idx, 0 | 2) {
+                    snap_point_to_box_edge(&st.stack, Some(idx), x, y, alt || shift)
+                } else { (x, y) };
+                st.stack.items_mut()[idx].move_control(h_idx, tx, ty);
             }
         }
-        DragMode::PendingTextDrag(sx, sy, ox, oy) => {
-            if (x - sx).abs() > 4 || (y - sy).abs() > 4 {
-                st.drag = DragMode::MoveTextEditor(sx, sy, ox, oy);
-                if let Some(ed) = st.text_editor.as_mut() {
-                    ed.x = (ox + x - sx).clamp(4, (st.snap.width - 24).max(4));
-                    ed.y = (oy + y - sy).clamp(4, (st.snap.height - 24).max(4));
-                    ed.update_layout_and_ime_anchor(st.font_face);
-                }
-            }
+        DragMode::PendingTextDrag(sx, sy, ox, oy) => if (x - sx).abs() > 4 || (y - sy).abs() > 4 {
+            st.drag = DragMode::MoveTextEditor(sx, sy, ox, oy);
+            move_text_editor_to(st, sx, sy, ox, oy, x, y);
         }
-        DragMode::MoveTextEditor(sx, sy, ox, oy) => {
-            if let Some(ed) = st.text_editor.as_mut() {
-                ed.x = (ox + x - sx).clamp(4, (st.snap.width - 24).max(4));
-                ed.y = (oy + y - sy).clamp(4, (st.snap.height - 24).max(4));
-                ed.update_layout_and_ime_anchor(st.font_face);
-            }
+        DragMode::MoveTextEditor(sx, sy, ox, oy) => move_text_editor_to(st, sx, sy, ox, oy, x, y),
+        DragMode::PendingDrawOrSelect(sx, sy, _) => if exceeded_deadzone(sx, sy, x, y) {
+            st.stack.selected = None;
+            let (ox, oy) = if st.tool == ToolKind::Arrow { snap_point_to_box_edge(&st.stack, None, sx, sy, alt || shift) } else { (sx, sy) };
+            st.pen_pts.clear();
+            st.pen_pts.push((ox, oy));
+            st.drag = DragMode::Drawing(ox, oy);
+            update_live_drawing(st, ox, oy, x, y, shift, alt);
         }
-        DragMode::Drawing(sx, sy) => {
-            let col = COLOR_PRESETS[st.color_idx];
-            let (ex, ey) = if shift && matches!(st.tool, ToolKind::Rect | ToolKind::Ellipse) {
-                constrain_shift_point_rect(sx, sy, x, y)
-            } else if shift && st.tool == ToolKind::Arrow {
-                constrain_shift_line(sx, sy, x, y)
-            } else {
-                (x, y)
-            };
-            let mosaic_blk = (st.thickness * 3).clamp(6, 36);
-            st.live_ann = match st.tool {
-                ToolKind::Rect => Some(Annotation::Rect {
-                    rect: ScreenRect::from_points(sx, sy, ex, ey),
-                    color: col, thickness: st.thickness, filled: st.shape_filled,
-                }),
-                ToolKind::Ellipse => Some(Annotation::Ellipse {
-                    rect: ScreenRect::from_points(sx, sy, ex, ey),
-                    color: col, thickness: st.thickness, filled: st.shape_filled,
-                }),
-                ToolKind::Arrow => Some(Annotation::arrow(sx, sy, ex, ey, col, st.thickness)),
-                ToolKind::Mosaic => Some(Annotation::Mosaic {
-                    rect: ScreenRect::from_points(sx, sy, ex, ey),
-                    block: mosaic_blk, blur: st.mosaic_blur,
-                }),
-                ToolKind::Pen | ToolKind::Highlighter => {
-                    st.pen_pts.push((x, y));
-                    let hl = st.tool == ToolKind::Highlighter;
-                    let t = if hl { (st.thickness * 3).clamp(12, 36) } else { st.thickness };
-                    Some(Annotation::Pen { points: st.pen_pts.clone(), color: col, thickness: t, highlighter: hl })
-                }
-                _ => None,
-            };
-        }
+        DragMode::Drawing(sx, sy) => update_live_drawing(st, sx, sy, x, y, shift, alt),
     }
     unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+}
+
+fn move_text_editor_to(st: &mut OverlayState, sx: i32, sy: i32, ox: i32, oy: i32, x: i32, y: i32) {
+    if let Some(ed) = st.text_editor.as_mut() {
+        ed.x = (ox + x - sx).clamp(4, (st.snap.width - 24).max(4));
+        ed.y = (oy + y - sy).clamp(4, (st.snap.height - 24).max(4));
+        ed.update_layout_and_ime_anchor(st.font_face);
+    }
+}
+
+fn update_live_drawing(st: &mut OverlayState, sx: i32, sy: i32, x: i32, y: i32, shift: bool, alt: bool) {
+    let opts = LiveDrawOpts {
+        tool: st.tool, color: COLOR_PRESETS[st.color_idx], thickness: st.thickness,
+        shape_filled: st.shape_filled, mosaic_blur: st.mosaic_blur, shift, alt,
+    };
+    st.live_ann = build_live_annotation(&st.stack, &mut st.pen_pts, sx, sy, x, y, opts);
 }

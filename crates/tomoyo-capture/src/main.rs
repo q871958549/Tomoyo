@@ -9,6 +9,7 @@
 mod annotate;
 mod annotate_arrow;
 mod annotate_geom;
+mod annotate_interact;
 mod annotate_render;
 #[cfg(windows)]
 mod capture_selftest;

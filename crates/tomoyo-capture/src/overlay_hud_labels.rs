@@ -47,9 +47,15 @@ pub(crate) fn paint_overlay_window(st: &mut OverlayState, hwnd: HWND) {
         dst, &st.snap, &st.dimmed, &st.hover_dimmed, st.sel,
         st.snap_motion.visual_rect(), st.stack.items(),
         (!matches!(st.drag, DragMode::MoveAnnot(..) | DragMode::EditControl(..))).then_some(st.stack.selected).flatten(),
-        st.hovered_annot, st.live_ann.as_ref(), st.cursor, show_loupe,
+        st.hovered_annot.or(st.hovered_arrow_preview), st.live_ann.as_ref(), st.cursor, show_loupe,
         st.snap_motion.fast_moving, &st.layout, st.hovered_cmd, st.wheel_hud.as_deref(),
     );
+    if st.sel.is_some() && st.drag == DragMode::None
+        && let Some((idx, h_idx)) = st.hovered_ctrl
+        && let Some(ann) = st.stack.items().get(idx)
+    {
+        crate::annotate_interact::draw_hot_handle_halo(dst, st.snap.width, st.snap.height, ann, h_idx);
+    }
     if st.sel.is_some() {
         render_text_annotations_bgra(
             dst, st.snap.width, st.snap.height, 0, 0, st.stack.items(), st.font_face,
