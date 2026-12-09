@@ -68,7 +68,7 @@ impl StitchCanvas {
     pub fn prev_frame_slice(&self) -> &[u8] { &self.prev_frame }
     pub fn last_match_diag(&self) -> &str { &self.last_diag }
 
-    #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn is_reverse_scroll(&self, frame: &[u8], fw: u32, fh: u32) -> bool {
         if self.frames <= 1 || frame.len() < (fw as usize) * (fh as usize) * 4 {
             return false;
