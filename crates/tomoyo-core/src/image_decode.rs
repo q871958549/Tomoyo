@@ -6,6 +6,7 @@ use std::io::Read;
 use std::path::Path;
 
 const MAX_IMAGE_FILE_BYTES: u64 = 64 * 1024 * 1024;
+#[cfg(windows)]
 const MAX_PIXEL_COUNT: u64 = 64_000_000;
 
 #[derive(Debug, Clone)]

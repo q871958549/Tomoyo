@@ -354,7 +354,8 @@ fn handle_move(st: &mut OverlayState, x: i32, y: i32, mod_state: c_int) {
         Drag::None => {
             st.hovered_cmd = st.layout.hits.iter().find(|h| h.rect.contains(x, y)).map(|h| h.cmd);
             if st.sel.is_none() {
-                let tick = st.snap_motion.on_pointer_move(&mut st.snap_ctx, &st.snap, x, y, alt, st.now_ms());
+                let now_ms = st.now_ms();
+                let tick = st.snap_motion.on_pointer_move(&mut st.snap_ctx, &st.snap, x, y, alt, now_ms);
                 st.schedule_snap_tick(tick);
             } else if st.hovered_cmd.is_none() { refresh_hover_linux(st, ctrl); return; }
             else { st.hovered_ctrl = None; st.hovered_annot = None; st.hovered_arrow_preview = None; }

@@ -81,8 +81,8 @@ pub fn build_system_shortcuts() -> Vec<SystemShortcut> {
     let mut out = vec![
         entry(
             "sys:startup_apps",
-            if cfg!(target_os = "linux") { "开机启动项 · Autostart Settings" } else { "开机启动项 · Windows Startup Apps" },
-            if cfg!(target_os = "linux") { "Autostart Settings" } else { "Windows Startup Apps" },
+            if cfg!(target_os = "linux") { "开机启动项 · Startup & Autostart Settings" } else { "开机启动项 · Windows Startup Apps" },
+            if cfg!(target_os = "linux") { "Startup & Autostart Settings" } else { "Windows Startup Apps" },
             if cfg!(target_os = "linux") { "打开桌面环境开机自启设置 (kcm_autostart) · Tab 查看本机启动项" } else { "直达 Windows 设置「应用 → 启动」(ms-settings:startupapps) · Tab 查看列表/目录" },
             if cfg!(target_os = "linux") { "Open desktop autostart settings · Tab for item inspector" } else { "Open Windows Startup Apps (ms-settings:startupapps) · Tab for list/folders" },
             "BOOT",

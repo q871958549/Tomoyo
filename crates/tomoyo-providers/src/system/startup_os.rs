@@ -4,16 +4,24 @@ use std::collections::HashSet;
 use std::path::Path;
 use tomoyo_core::Lang;
 
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
 const UNIX_EPOCH_IN_FILETIME_TICKS: u64 = 116_444_736_000_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartupSource {
+    #[cfg_attr(not(windows), allow(dead_code))]
     HkcuRun,
+    #[cfg_attr(not(windows), allow(dead_code))]
     HkcuRunOnce,
+    #[cfg_attr(not(windows), allow(dead_code))]
     HklmRun,
+    #[cfg_attr(not(windows), allow(dead_code))]
     HklmRun32,
+    #[cfg_attr(not(windows), allow(dead_code))]
     UserStartupFolder,
+    #[cfg_attr(not(windows), allow(dead_code))]
     CommonStartupFolder,
+    #[cfg_attr(not(windows), allow(dead_code))]
     TomoyoTask,
     #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
     LinuxUserAutostart,
@@ -51,6 +59,7 @@ impl StartupSource {
         }
     }
 
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
     pub fn location(self) -> String {
         match self {
             Self::HkcuRun => r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run".into(),
@@ -127,6 +136,7 @@ impl StartupEntry {
     }
 }
 
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub fn decode_startup_approved(bytes: &[u8]) -> StartupStatus {
     if bytes.is_empty() || (bytes[0] & 1) == 0 {
         return StartupStatus::Enabled;
@@ -143,6 +153,7 @@ pub fn decode_startup_approved(bytes: &[u8]) -> StartupStatus {
     StartupStatus::Disabled { since_utc_secs }
 }
 
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub fn encode_startup_approved(enable: bool, unix_secs: u64) -> [u8; 12] {
     let mut buf = [0u8; 12];
     if enable {
@@ -287,6 +298,7 @@ fn command_exists_basic(bin: &str) -> bool {
         })
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn entry_exists_check(exe_path: Option<&str>, fallback_path: Option<&str>) -> bool {
     exe_path.is_some_and(|p| Path::new(p).is_file() || command_exists_basic(p))
         || fallback_path.is_some_and(|p| Path::new(p).is_file())

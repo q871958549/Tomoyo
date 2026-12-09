@@ -34,7 +34,7 @@ fn write_bgra_png_streaming<W: std::io::Write>(
     let mut row = vec![0u8; row_bytes];
     for y in 0..(height as usize) {
         let src_row = &bgra[y * row_bytes..(y + 1) * row_bytes];
-        for (src, dst) in src_row.chunks_exact(4).zip(row.chunks_exact_mut(4)) {
+        for (src, dst) in src_row.as_chunks::<4>().0.iter().zip(row.as_chunks_mut::<4>().0.iter_mut()) {
             dst[0] = src[2];
             dst[1] = src[1];
             dst[2] = src[0];
