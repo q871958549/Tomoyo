@@ -11,36 +11,16 @@
 
 static const struct wl_interface zwlr_layer_surface_v1_iface;
 static const struct wl_interface zwlr_layer_shell_v1_iface;
-
-static const struct wl_interface *g_ls_types[] = {
-    NULL, NULL, NULL, NULL, NULL,
-    &zwlr_layer_surface_v1_iface, &wl_surface_interface, &wl_output_interface, NULL, NULL
-};
-static const struct wl_message g_ls_shell_reqs[] = {
-    { "get_layer_surface", "no?ous", g_ls_types + 5 },
-    { "destroy", "3", g_ls_types }
-};
-static const struct wl_interface zwlr_layer_shell_v1_iface = {
-    "zwlr_layer_shell_v1", 4, 2, g_ls_shell_reqs, 0, NULL
-};
+static const struct wl_interface *g_ls_types[] = { NULL, NULL, NULL, NULL, NULL, &zwlr_layer_surface_v1_iface, &wl_surface_interface, &wl_output_interface, NULL, NULL };
+static const struct wl_message g_ls_shell_reqs[] = { { "get_layer_surface", "no?ous", g_ls_types + 5 }, { "destroy", "3", g_ls_types } };
+static const struct wl_interface zwlr_layer_shell_v1_iface = { "zwlr_layer_shell_v1", 4, 2, g_ls_shell_reqs, 0, NULL };
 static const struct wl_message g_ls_surf_reqs[] = {
-    { "set_size", "uu", g_ls_types },
-    { "set_anchor", "u", g_ls_types },
-    { "set_exclusive_zone", "i", g_ls_types },
-    { "set_margin", "iiii", g_ls_types },
-    { "set_keyboard_interactivity", "u", g_ls_types },
-    { "get_popup", "o", g_ls_types },
-    { "ack_configure", "u", g_ls_types },
-    { "destroy", "", g_ls_types },
-    { "set_layer", "2u", g_ls_types }
+    { "set_size", "uu", g_ls_types }, { "set_anchor", "u", g_ls_types }, { "set_exclusive_zone", "i", g_ls_types },
+    { "set_margin", "iiii", g_ls_types }, { "set_keyboard_interactivity", "u", g_ls_types }, { "get_popup", "o", g_ls_types },
+    { "ack_configure", "u", g_ls_types }, { "destroy", "", g_ls_types }, { "set_layer", "2u", g_ls_types }
 };
-static const struct wl_message g_ls_surf_evts[] = {
-    { "configure", "uuu", g_ls_types },
-    { "closed", "", g_ls_types }
-};
-static const struct wl_interface zwlr_layer_surface_v1_iface = {
-    "zwlr_layer_surface_v1", 4, 9, g_ls_surf_reqs, 2, g_ls_surf_evts
-};
+static const struct wl_message g_ls_surf_evts[] = { { "configure", "uuu", g_ls_types }, { "closed", "", g_ls_types } };
+static const struct wl_interface zwlr_layer_surface_v1_iface = { "zwlr_layer_surface_v1", 4, 9, g_ls_surf_reqs, 2, g_ls_surf_evts };
 
 static struct wl_proxy *g_wl_shell = NULL;
 static struct wl_compositor *g_wl_comp = NULL;
@@ -144,12 +124,11 @@ GdkMonitor *tomoyo_cap_find_monitor_for_rect(
     }
     int ux0 = 1 << 28, uy0 = 1 << 28, ux1 = -(1 << 28), uy1 = -(1 << 28);
     for (int i = 0; i < n; i++) {
-        GdkRectangle g;
-        gdk_monitor_get_geometry(gdk_display_get_monitor(gd, i), &g);
-        if (g.x < ux0) ux0 = g.x;
-        if (g.y < uy0) uy0 = g.y;
-        if (g.x + g.width > ux1) ux1 = g.x + g.width;
-        if (g.y + g.height > uy1) uy1 = g.y + g.height;
+        GdkRectangle g; gdk_monitor_get_geometry(gdk_display_get_monitor(gd, i), &g);
+        ux0 = g.x < ux0 ? g.x : ux0;
+        uy0 = g.y < uy0 ? g.y : uy0;
+        ux1 = (g.x + g.width > ux1) ? (g.x + g.width) : ux1;
+        uy1 = (g.y + g.height > uy1) ? (g.y + g.height) : uy1;
     }
     int uw = (ux1 > ux0) ? (ux1 - ux0) : fallback.width;
     int uh = (uy1 > uy0) ? (uy1 - uy0) : fallback.height;
@@ -288,10 +267,26 @@ void tomoyo_cap_rec_borders_hide(void) {
         g_x_dpy = NULL;
     }
     if (gtk_init_check(NULL, NULL)) {
-        for (int i = 0; i < 12 && gtk_events_pending(); i++) gtk_main_iteration_do(FALSE);
         GdkDisplay *gd = gdk_display_get_default();
         if (gd) gdk_display_flush(gd);
     }
+}
+
+static unsigned long border_x_pixel(int tone) {
+    return (tone == 1) ? 0xFF3B82F6UL : (tone == 2) ? 0xFF60A5FAUL : (tone == 3) ? 0xFFF59E0BUL : 0xFFEF4444UL;
+}
+
+void tomoyo_cap_scroll_borders_set_tone(int horiz, int alert) {
+    int accent_idx = horiz ? 3 : 1;
+    for (int i = 0; i < 4; i++) {
+        g_border_tones[i] = alert ? 3 : (i == accent_idx ? 2 : 1);
+        if (g_wl_borders[i]) gtk_widget_queue_draw(g_wl_borders[i]);
+        if (g_x_dpy && g_x_strips[i]) {
+            XSetWindowBackground(g_x_dpy, g_x_strips[i], border_x_pixel(g_border_tones[i]));
+            XClearWindow(g_x_dpy, g_x_strips[i]);
+        }
+    }
+    if (g_x_dpy) XFlush(g_x_dpy);
 }
 
 static void show_edge_borders(int x, int y, int w, int h, int snap_w, int snap_h, int is_scroll, int horiz, int alert) {
@@ -351,8 +346,7 @@ static void show_edge_borders(int x, int y, int w, int h, int snap_w, int snap_h
     for (int i = 0; i < 4; i++) {
         int rx = rects[i][0], ry = rects[i][1], rw = rects[i][2], rh = rects[i][3];
         if (rx < 0 || ry < 0 || rx + rw > sw || ry + rh > sh || rw < 2 || rh < 2) continue;
-        int t = g_border_tones[i];
-        attr.background_pixel = (t == 1) ? 0xFF3B82F6UL : (t == 2) ? 0xFF60A5FAUL : (t == 3) ? 0xFFF59E0BUL : 0xFFEF4444UL;
+        attr.background_pixel = border_x_pixel(g_border_tones[i]);
         Window win = XCreateWindow(g_x_dpy, root, rx, ry, (unsigned)rw, (unsigned)rh,
                                    0, CopyFromParent, InputOutput, CopyFromParent, CWOverrideRedirect | CWBackPixel, &attr);
         XShapeCombineRectangles(g_x_dpy, win, ShapeInput, 0, 0, NULL, 0, ShapeSet, Unsorted);

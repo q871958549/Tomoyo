@@ -171,5 +171,10 @@ mod tests {
         let (sub_crop, sub_border, sub_save) = resolve_portal_crop(sel, 2560, 1440, 458, 212, &mons);
         assert!(!sub_save && sub_border.is_none());
         assert_eq!(sub_crop, ScreenRect { x: 0, y: 0, w: 458, h: 212 });
+
+        let log_sel = ScreenRect { x: 200, y: 100, w: 600, h: 400 };
+        let (hidpi_crop, hidpi_border, hidpi_save) = resolve_portal_crop(log_sel, 1707, 960, 2560, 1440, &[]);
+        assert!(hidpi_save && hidpi_border == Some(log_sel));
+        assert_eq!(hidpi_crop, ScreenRect { x: 300, y: 150, w: 900, h: 600 });
     }
 }

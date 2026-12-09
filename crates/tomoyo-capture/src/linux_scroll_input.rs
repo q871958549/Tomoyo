@@ -7,7 +7,10 @@ use crate::screen::ScreenRect;
 use crate::stitch::ScrollAxis;
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tomoyo_core::logs_dir;
+
+static NEXT_GEN: AtomicU64 = AtomicU64::new(1);
 
 unsafe extern "C" {
     fn tomoyo_cap_portal_screencast(cursor_mode: c_int, restore_tok: *const c_char, out_node: *mut u32, out_w: *mut c_int, out_h: *mut c_int, out_tok: *mut *mut c_char, out_err: *mut *mut c_char) -> c_int;
@@ -29,7 +32,21 @@ unsafe extern "C" {
     fn tomoyo_cap_free(p: *mut c_void);
 }
 
+pub(crate) fn log_scroll_event(msg: &str) {
+    let _ = std::fs::create_dir_all(logs_dir());
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(logs_dir().join("capture_scroll.log"))
+    {
+        use std::io::Write;
+        let ts = chrono::Local::now().format("%H:%M:%S");
+        let _ = writeln!(f, "[{ts}] {msg}");
+    }
+}
+
 pub(crate) struct CaptureSource {
+    pub session_gen: u64,
     pub has_wayland: bool,
     pub pw: *mut c_void,
     pub rd_active: bool,
@@ -56,7 +73,11 @@ impl CaptureSource {
     }
 
     pub fn wait_next_frame(&self, last_seq: &mut u64, scratch: &mut Vec<u8>) -> bool {
-        if self.has_wayland && !self.pw.is_null() {
+        if self.has_wayland {
+            if self.pw.is_null() {
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                return false;
+            }
             scratch.resize((self.fw as usize) * (self.fh as usize) * 4, 255);
             let mut nseq = *last_seq;
             let rc = unsafe {
@@ -121,6 +142,7 @@ pub(crate) fn open_pipewire_source(req: &ScrollRequest, prefer_rd: bool, rd_tok_
         if f >= 0 && node != 0 {
             if (devs & 2) == 0 {
                 unsafe { tomoyo_cap_portal_rd_close(); }
+                log_scroll_event("RemoteDesktop started without pointer device bit");
                 return Err("未授予指针控制权限".into());
             }
             let _ = take_cstr(err_p);
@@ -128,14 +150,20 @@ pub(crate) fn open_pipewire_source(req: &ScrollRequest, prefer_rd: bool, rd_tok_
             if let Some(t) = nt { let _ = std::fs::write(rd_token_path(), format!("v2:{sw}x{sh}:{t}")); }
             (f, true)
         } else {
-            return Err(take_cstr(err_p).unwrap_or_else(|| "RemoteDesktop 启动失败".into()));
+            let err = take_cstr(err_p).unwrap_or_else(|| "RemoteDesktop 启动失败".into());
+            log_scroll_event(&format!("RemoteDesktop start failed: {err}"));
+            return Err(err);
         }
     } else {
         let sc_tok = load_matching_token(req.snap_w, req.snap_h, &req.monitors);
         let c_tok = CString::new(sc_tok.as_str()).unwrap_or_default();
         let f = unsafe { tomoyo_cap_portal_screencast(0, if sc_tok.is_empty() { std::ptr::null() } else { c_tok.as_ptr() }, &mut node, &mut sw, &mut sh, &mut new_tok, &mut err_p) };
         let nt = take_cstr(new_tok).filter(|s| !s.is_empty());
-        if f < 0 || node == 0 { return Err(take_cstr(err_p).unwrap_or_else(|| "Wayland ScreenCast 启动失败".into())); }
+        if f < 0 || node == 0 {
+            let err = take_cstr(err_p).unwrap_or_else(|| "Wayland ScreenCast 启动失败".into());
+            log_scroll_event(&format!("ScreenCast start failed: {err}"));
+            return Err(err);
+        }
         let _ = take_cstr(err_p);
         let (_, _, save_sc) = resolve_portal_crop(req.rect, req.snap_w, req.snap_h, sw.max(16), sh.max(16), &req.monitors);
         let _ = std::fs::create_dir_all(logs_dir());
@@ -154,22 +182,53 @@ pub(crate) fn open_pipewire_source(req: &ScrollRequest, prefer_rd: bool, rd_tok_
         let ep = unsafe { tomoyo_pw_rec_error(pw) };
         let msg = if ep.is_null() { "未收到桌面画面帧".into() } else { unsafe { std::ffi::CStr::from_ptr(ep) }.to_string_lossy().into_owned() };
         unsafe { tomoyo_pw_rec_stop(pw); if rd_ok { tomoyo_cap_portal_rd_close(); } else { tomoyo_cap_portal_close_session(); } }
+        log_scroll_event(&format!("PipeWire wait_first failed: {msg}"));
         return Err(msg);
     }
     let mut first = vec![255u8; (aw as usize) * (ah as usize) * 4];
     if unsafe { tomoyo_pw_rec_copy_latest(pw, first.as_mut_ptr(), first.len()) } == 0 {
-        unsafe { tomoyo_pw_rec_stop(pw); }
+        unsafe { tomoyo_pw_rec_stop(pw); if rd_ok { tomoyo_cap_portal_rd_close(); } else { tomoyo_cap_portal_close_session(); } }
         return Err("读取首帧画面失败".into());
     }
     normalize_frame_bgra(&mut first, rgb0 != 0);
-    Ok((CaptureSource { has_wayland: true, pw, rd_active: rd_ok, is_rgb0: rgb0 != 0, crop, border: br_opt.unwrap_or(crop), fw: aw as u32, fh: ah as u32 }, first))
+    let session_gen = NEXT_GEN.fetch_add(1, Ordering::Relaxed);
+    Ok((CaptureSource { session_gen, has_wayland: true, pw, rd_active: rd_ok, is_rgb0: rgb0 != 0, crop, border: br_opt.unwrap_or(crop), fw: aw as u32, fh: ah as u32 }, first))
+}
+
+pub(crate) struct ReopenOutcome {
+    pub rd_ok: bool,
+    pub dims: Option<(u32, u32)>,
+    pub first: Option<Vec<u8>>,
+    pub rd_err: Option<String>,
+    pub err: Option<String>,
+}
+
+pub(crate) fn reopen_rd_or_screencast(src: &mut CaptureSource, req: &ScrollRequest) -> ReopenOutcome {
+    src.close();
+    let mut tok = load_rd_token(req.snap_w, req.snap_h, &req.monitors);
+    let mut rd_err: Option<String> = None;
+    let res = open_pipewire_source(req, true, &tok).or_else(|e| {
+        log_scroll_event(&format!("upgrade_to_remote_desktop failed: {e}"));
+        rd_err = Some(e);
+        if !tok.is_empty() { let _ = std::fs::remove_file(rd_token_path()); tok.clear(); }
+        open_pipewire_source(req, false, "")
+    });
+    match res {
+        Ok((ns, first)) => {
+            let (rd_ok, dims) = (ns.rd_active, (ns.fw, ns.fh));
+            *src = ns;
+            ReopenOutcome { rd_ok, dims: Some(dims), first: Some(first), rd_err, err: None }
+        }
+        Err(e) => ReopenOutcome { rd_ok: false, dims: None, first: None, rd_err, err: Some(e) },
+    }
 }
 
 pub(crate) fn open_initial_source(req: &ScrollRequest) -> Result<(CaptureSource, Vec<u8>), String> {
     if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) {
         let tok = load_rd_token(req.snap_w, req.snap_h, &req.monitors);
         if !tok.is_empty() {
-            return open_pipewire_source(req, true, &tok).or_else(|_| {
+            return open_pipewire_source(req, true, &tok).or_else(|e| {
+                log_scroll_event(&format!("initial rd token fallback to screencast: {e}"));
                 let _ = std::fs::remove_file(rd_token_path());
                 open_pipewire_source(req, false, "")
             });
@@ -179,7 +238,8 @@ pub(crate) fn open_initial_source(req: &ScrollRequest) -> Result<(CaptureSource,
         let cr = req.rect.clamp_to(req.snap_w, req.snap_h);
         let mut first = Vec::new();
         let (fw, fh) = grab_x11_crop(cr, &mut first).ok_or_else(|| "X11 长截图抓帧失败".to_string())?;
-        Ok((CaptureSource { has_wayland: false, pw: std::ptr::null_mut(), rd_active: true, is_rgb0: false, crop: cr, border: cr, fw, fh }, first))
+        let session_gen = NEXT_GEN.fetch_add(1, Ordering::Relaxed);
+        Ok((CaptureSource { session_gen, has_wayland: false, pw: std::ptr::null_mut(), rd_active: true, is_rgb0: false, crop: cr, border: cr, fw, fh }, first))
     }
 }
 

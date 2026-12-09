@@ -70,6 +70,7 @@ static gboolean panel_btn(GtkWidget *w, GdkEventButton *ev, gpointer ud) {
     (void)w;
     panel_win_t *p = (panel_win_t *)ud;
     if (!p || !p->on_mouse) return FALSE;
+    if (ev->type != GDK_BUTTON_PRESS && ev->type != GDK_BUTTON_RELEASE) return TRUE;
     int k = (ev->type == GDK_BUTTON_RELEASE) ? 4 : 1;
     if (k == 4) {
         p->dragging = 0;
@@ -244,7 +245,6 @@ void tomoyo_cap_scroll_ui_set_visible(int hud_vis, int prev_vis) {
         if (prev_vis) create_panel(&g_ui->prev);
         else destroy_panel(&g_ui->prev);
     }
-    for (int i = 0; i < 12 && gtk_events_pending(); i++) gtk_main_iteration_do(FALSE);
     GdkDisplay *gd = gdk_display_get_default();
     if (gd) gdk_display_flush(gd);
 }
@@ -295,7 +295,7 @@ void tomoyo_cap_scroll_ui_run(
     base.on_draw = on_draw;
     base.on_mouse = on_mouse;
     ui.hud = base;
-    ui.hud.win_id = 0; ui.hud.lx = hx; ui.hud.ly = hy; ui.hud.w = hw; ui.hud.h = hh; ui.hud.accept_focus = 1;
+    ui.hud.win_id = 0; ui.hud.lx = hx; ui.hud.ly = hy; ui.hud.w = hw; ui.hud.h = hh; ui.hud.accept_focus = 0;
     ui.prev = base;
     ui.prev.win_id = 1; ui.prev.lx = px; ui.prev.ly = py; ui.prev.w = pw; ui.prev.h = ph;
     ui.prev.visible = pvis; ui.prev.accept_focus = 0;

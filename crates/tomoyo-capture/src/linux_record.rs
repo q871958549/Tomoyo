@@ -125,6 +125,18 @@ pub(crate) fn resolve_portal_crop(
         let local = ScreenRect { x: rect.x - m.x, y: rect.y - m.y, w: rect.w, h: rect.h };
         return (clamp_even_crop(local, sw, sh), Some(rect), true);
     }
+    if snap_w > 0 && snap_h > 0
+        && ((sw as i64 * snap_h as i64) - (sh as i64 * snap_w as i64)).abs() <= (sw.max(sh) as i64) * 4
+    {
+        let (fx, fy) = (sw as f64 / snap_w as f64, sh as f64 / snap_h as f64);
+        let scaled = ScreenRect {
+            x: (rect.x as f64 * fx).round() as i32,
+            y: (rect.y as f64 * fy).round() as i32,
+            w: (rect.w as f64 * fx).round() as i32,
+            h: (rect.h as f64 * fy).round() as i32,
+        };
+        return (clamp_even_crop(scaled, sw, sh), Some(rect), true);
+    }
     let full = ScreenRect { x: 0, y: 0, w: (sw & !1).max(16), h: (sh & !1).max(16) };
     (full, None, false)
 }

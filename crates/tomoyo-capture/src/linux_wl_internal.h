@@ -26,5 +26,6 @@ GdkMonitor *tomoyo_cap_find_monitor_for_rect(
 void tomoyo_cap_wl_update_layer_geom(GtkWidget *win, struct wl_proxy *ls, int w, int h, int x, int y);
 void tomoyo_cap_wl_destroy_layer_surface(struct wl_proxy **ls);
 void tomoyo_cap_rec_borders_hide(void);
+void tomoyo_cap_scroll_borders_set_tone(int horiz, int alert);
 
 #endif

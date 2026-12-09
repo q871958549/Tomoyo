@@ -32,10 +32,7 @@ char *tomoyo_cap_monitors_json(void) {
     return out;
 }
 
-typedef struct {
-    GMainLoop *loop;
-    char *json;
-} kwin_probe_t;
+typedef struct { GMainLoop *loop; char *json; } kwin_probe_t;
 
 static void on_kwin_call(
     GDBusConnection *c, const gchar *s, const gchar *p, const gchar *i,
@@ -52,22 +49,17 @@ static void on_kwin_call(
     if (kp->loop && g_main_loop_is_running(kp->loop)) g_main_loop_quit(kp->loop);
 }
 
-typedef struct {
-    GMainLoop *lp;
-    guint tid;
-} loop_to_t;
+typedef struct { GMainLoop *lp; guint tid; } loop_to_t;
 
 static gboolean on_loop_timeout(gpointer ud) {
     loop_to_t *t = (loop_to_t *)ud;
-    if (t) {
-        t->tid = 0;
-        if (t->lp && g_main_loop_is_running(t->lp)) g_main_loop_quit(t->lp);
-    }
+    if (t) { t->tid = 0; if (t->lp && g_main_loop_is_running(t->lp)) g_main_loop_quit(t->lp); }
     return G_SOURCE_REMOVE;
 }
 
 static GDBusConnection *g_sc_bus = NULL;
 static char *g_sc_sess = NULL;
+static unsigned int g_sc_seq = 0;
 
 static GDBusConnection *get_session_bus(void) {
     if (!g_sc_bus) g_sc_bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
@@ -220,12 +212,7 @@ char *tomoyo_cap_x11_windows_json(int *out_cx, int *out_cy) {
     return out;
 }
 
-typedef struct {
-    GMainLoop *loop;
-    const char *suffix;
-    uint32_t code;
-    GVariant *results;
-} portal_wait_t;
+typedef struct { GMainLoop *loop; const char *suffix; uint32_t code; GVariant *results; } portal_wait_t;
 
 static void on_portal_resp(
     GDBusConnection *c, const gchar *s, const gchar *p, const gchar *i,
@@ -277,14 +264,16 @@ static int portal_step(
     return 0;
 }
 
+static void sc_close_path(GDBusConnection *bus, const char *sess) {
+    if (!bus || !sess) return;
+    GVariant *r = g_dbus_connection_call_sync(
+        bus, "org.freedesktop.portal.Desktop", sess,
+        "org.freedesktop.portal.Session", "Close", NULL, NULL, G_DBUS_CALL_FLAGS_NONE, 500, NULL, NULL);
+    if (r) g_variant_unref(r);
+}
+
 void tomoyo_cap_portal_close_session(void) {
-    if (g_sc_bus && g_sc_sess) {
-        GVariant *r = g_dbus_connection_call_sync(
-            g_sc_bus, "org.freedesktop.portal.Desktop", g_sc_sess,
-            "org.freedesktop.portal.Session", "Close",
-            NULL, NULL, G_DBUS_CALL_FLAGS_NONE, 500, NULL, NULL);
-        if (r) g_variant_unref(r);
-    }
+    sc_close_path(g_sc_bus, g_sc_sess);
     if (g_sc_sess) { free(g_sc_sess); g_sc_sess = NULL; }
 }
 
@@ -294,9 +283,10 @@ int tomoyo_cap_portal_screencast(
     tomoyo_cap_portal_close_session();
     if (!get_session_bus()) { if (out_err) *out_err = strdup("无法连接 Session D-Bus"); return -1; }
     int pid = (int)getpid();
+    unsigned int seq = __atomic_add_fetch(&g_sc_seq, 1u, __ATOMIC_RELAXED);
     char t1[48], s1[48], t2[48], t3[48];
-    snprintf(t1, sizeof(t1), "tomoyo_r1_%d", pid); snprintf(s1, sizeof(s1), "tomoyo_s_%d", pid);
-    snprintf(t2, sizeof(t2), "tomoyo_r2_%d", pid); snprintf(t3, sizeof(t3), "tomoyo_r3_%d", pid);
+    snprintf(t1, sizeof(t1), "tomoyo_r1_%d_%u", pid, seq); snprintf(s1, sizeof(s1), "tomoyo_s_%d_%u", pid, seq);
+    snprintf(t2, sizeof(t2), "tomoyo_r2_%d_%u", pid, seq); snprintf(t3, sizeof(t3), "tomoyo_r3_%d_%u", pid, seq);
 
     GVariantBuilder b1; g_variant_builder_init(&b1, G_VARIANT_TYPE("a{sv}"));
     g_variant_builder_add(&b1, "{sv}", "handle_token", g_variant_new_string(t1));
@@ -317,35 +307,35 @@ int tomoyo_cap_portal_screencast(
     g_variant_builder_add(&b2, "{sv}", "persist_mode", g_variant_new_uint32(2));
     if (restore_tok && restore_tok[0]) g_variant_builder_add(&b2, "{sv}", "restore_token", g_variant_new_string(restore_tok));
     GVariant *d2 = NULL;
-    if (portal_step(g_sc_bus, "SelectSources", g_variant_new("(oa{sv})", sess, &b2), t2, 5000, &d2, out_err) != 0) { free(sess); return -1; }
+    if (portal_step(g_sc_bus, "SelectSources", g_variant_new("(oa{sv})", sess, &b2), t2, 5000, &d2, out_err) != 0) goto fail;
     if (d2) g_variant_unref(d2);
 
     GVariantBuilder b3; g_variant_builder_init(&b3, G_VARIANT_TYPE("a{sv}"));
     g_variant_builder_add(&b3, "{sv}", "handle_token", g_variant_new_string(t3));
     GVariant *d3 = NULL;
-    if (portal_step(g_sc_bus, "Start", g_variant_new("(osa{sv})", sess, "", &b3), t3, 120000, &d3, out_err) != 0) { free(sess); return -1; }
+    if (portal_step(g_sc_bus, "Start", g_variant_new("(osa{sv})", sess, "", &b3), t3, 120000, &d3, out_err) != 0) goto fail;
+    guint32 nid = 0;
     if (d3) {
         const gchar *rtok = NULL;
         if (g_variant_lookup(d3, "restore_token", "&s", &rtok) && rtok && out_tok) *out_tok = strdup(rtok);
         GVariant *streams = g_variant_lookup_value(d3, "streams", G_VARIANT_TYPE("a(ua{sv})"));
-        if (streams) {
-            if (g_variant_n_children(streams) > 0) {
-                guint32 nid = 0; GVariant *props = NULL;
-                g_variant_get_child(streams, 0, "(u@a{sv})", &nid, &props);
-                if (out_node) *out_node = nid;
-                if (props) {
-                    gint32 sw = 0, sh = 0;
-                    if (g_variant_lookup(props, "size", "(ii)", &sw, &sh)) {
-                        if (out_w) *out_w = sw;
-                        if (out_h) *out_h = sh;
-                    }
-                    g_variant_unref(props);
+        if (streams && g_variant_n_children(streams) > 0) {
+            GVariant *props = NULL;
+            g_variant_get_child(streams, 0, "(u@a{sv})", &nid, &props);
+            if (props) {
+                gint32 sw = 0, sh = 0;
+                if (g_variant_lookup(props, "size", "(ii)", &sw, &sh)) {
+                    if (out_w) *out_w = sw;
+                    if (out_h) *out_h = sh;
                 }
+                g_variant_unref(props);
             }
-            g_variant_unref(streams);
         }
+        if (streams) g_variant_unref(streams);
         g_variant_unref(d3);
     }
+    if (out_node) *out_node = nid;
+    if (nid == 0) { if (out_err) *out_err = strdup("ScreenCast 未返回有效视频流"); goto fail; }
 
     GVariantBuilder b4; g_variant_builder_init(&b4, G_VARIANT_TYPE("a{sv}"));
     GUnixFDList *fd_list = NULL; GError *err = NULL;
@@ -355,20 +345,23 @@ int tomoyo_cap_portal_screencast(
         g_variant_new("(oa{sv})", sess, &b4), G_VARIANT_TYPE("(h)"),
         G_DBUS_CALL_FLAGS_NONE, 4000, NULL, &fd_list, NULL, &err);
     if (!r4) {
-        free(sess);
         if (out_err) *out_err = strdup(err ? err->message : "OpenPipeWireRemote 失败");
         if (err) g_error_free(err);
-        return -1;
+        goto fail;
     }
     gint32 idx = 0; g_variant_get(r4, "(h)", &idx); g_variant_unref(r4);
     int fd = fd_list ? g_unix_fd_list_get(fd_list, idx, &err) : -1;
     if (fd_list) g_object_unref(fd_list);
     if (fd < 0) {
-        free(sess);
         if (out_err) *out_err = strdup(err ? err->message : "获取 PipeWire FD 失败");
-    } else {
-        g_sc_sess = sess;
+        if (err) g_error_free(err);
+        goto fail;
     }
     if (err) g_error_free(err);
+    g_sc_sess = sess;
     return fd;
+fail:
+    sc_close_path(g_sc_bus, sess);
+    free(sess);
+    return -1;
 }

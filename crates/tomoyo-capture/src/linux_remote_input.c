@@ -4,31 +4,28 @@
 #include <X11/Xlib.h>
 #include <X11/extensions/XTest.h>
 #include <X11/keysym.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-typedef struct {
-    GMainLoop *loop;
-    const char *suffix;
-    uint32_t code;
-    GVariant *results;
-} rd_wait_t;
+typedef struct { GMainLoop *loop; const char *suffix; uint32_t code; GVariant *results; } rd_wait_t;
+typedef struct { GMainLoop *lp; guint tid; } rd_to_t;
 
-typedef struct {
-    GMainLoop *lp;
-    guint tid;
-} rd_to_t;
-
+static pthread_mutex_t g_rd_mu = PTHREAD_MUTEX_INITIALIZER;
+static unsigned int g_rd_seq = 0;
 static GDBusConnection *g_rd_bus = NULL;
 static char *g_rd_sess = NULL;
 static uint32_t g_rd_stream = 0;
 
 static GDBusConnection *rd_bus(void) {
+    pthread_mutex_lock(&g_rd_mu);
     if (!g_rd_bus) g_rd_bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
-    return g_rd_bus;
+    GDBusConnection *bus = g_rd_bus;
+    pthread_mutex_unlock(&g_rd_mu);
+    return bus;
 }
 
 static gboolean on_rd_timeout(gpointer ud) {
@@ -91,23 +88,31 @@ static int rd_step(
     return 0;
 }
 
-void tomoyo_cap_portal_rd_close(void) {
-    if (g_rd_bus && g_rd_sess) {
-        GVariant *r = g_dbus_connection_call_sync(
-            g_rd_bus, "org.freedesktop.portal.Desktop", g_rd_sess,
-            "org.freedesktop.portal.Session", "Close",
-            NULL, NULL, G_DBUS_CALL_FLAGS_NONE, 400, NULL, NULL);
-        if (r) g_variant_unref(r);
-    }
-    if (g_rd_sess) { free(g_rd_sess); g_rd_sess = NULL; }
-    g_rd_stream = 0;
+static void rd_close_session_path(GDBusConnection *bus, const char *sess) {
+    if (!bus || !sess) return;
+    GVariant *r = g_dbus_connection_call_sync(
+        bus, "org.freedesktop.portal.Desktop", sess,
+        "org.freedesktop.portal.Session", "Close",
+        NULL, NULL, G_DBUS_CALL_FLAGS_NONE, 400, NULL, NULL);
+    if (r) g_variant_unref(r);
 }
 
-static int rd_open_pw_remote(const char *sess, char **out_err) {
+void tomoyo_cap_portal_rd_close(void) {
+    pthread_mutex_lock(&g_rd_mu);
+    GDBusConnection *bus = g_rd_bus;
+    char *sess = g_rd_sess;
+    g_rd_sess = NULL;
+    g_rd_stream = 0;
+    pthread_mutex_unlock(&g_rd_mu);
+    rd_close_session_path(bus, sess);
+    free(sess);
+}
+
+static int rd_open_pw_remote(GDBusConnection *bus, const char *sess, char **out_err) {
     GVariantBuilder b5; g_variant_builder_init(&b5, G_VARIANT_TYPE("a{sv}"));
     GUnixFDList *fd_list = NULL; GError *err = NULL;
     GVariant *r5 = g_dbus_connection_call_with_unix_fd_list_sync(
-        g_rd_bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+        bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
         "org.freedesktop.portal.ScreenCast", "OpenPipeWireRemote",
         g_variant_new("(oa{sv})", sess, &b5), G_VARIANT_TYPE("(h)"),
         G_DBUS_CALL_FLAGS_NONE, 4000, NULL, &fd_list, NULL, &err);
@@ -129,18 +134,20 @@ int tomoyo_cap_portal_remotedesktop_start(
     uint32_t *out_devices, char **out_tok, char **out_err
 ) {
     tomoyo_cap_portal_rd_close();
-    if (!rd_bus()) { if (out_err) *out_err = strdup("无法连接 Session D-Bus"); return -1; }
+    GDBusConnection *bus = rd_bus();
+    if (!bus) { if (out_err) *out_err = strdup("无法连接 Session D-Bus"); return -1; }
     int pid = (int)getpid();
+    unsigned int seq = __atomic_add_fetch(&g_rd_seq, 1u, __ATOMIC_RELAXED);
     char r1[48], s1[48], r2[48], r3[48], r4[48];
-    snprintf(r1, sizeof(r1), "trd1_%d", pid); snprintf(s1, sizeof(s1), "trds_%d", pid);
-    snprintf(r2, sizeof(r2), "trd2_%d", pid); snprintf(r3, sizeof(r3), "trd3_%d", pid);
-    snprintf(r4, sizeof(r4), "trd4_%d", pid);
+    snprintf(r1, sizeof(r1), "trd1_%d_%u", pid, seq); snprintf(s1, sizeof(s1), "trds_%d_%u", pid, seq);
+    snprintf(r2, sizeof(r2), "trd2_%d_%u", pid, seq); snprintf(r3, sizeof(r3), "trd3_%d_%u", pid, seq);
+    snprintf(r4, sizeof(r4), "trd4_%d_%u", pid, seq);
 
     GVariantBuilder b1; g_variant_builder_init(&b1, G_VARIANT_TYPE("a{sv}"));
     g_variant_builder_add(&b1, "{sv}", "handle_token", g_variant_new_string(r1));
     g_variant_builder_add(&b1, "{sv}", "session_handle_token", g_variant_new_string(s1));
     GVariant *d1 = NULL;
-    if (rd_step(g_rd_bus, "org.freedesktop.portal.RemoteDesktop", "CreateSession",
+    if (rd_step(bus, "org.freedesktop.portal.RemoteDesktop", "CreateSession",
                 g_variant_new("(a{sv})", &b1), r1, 5000, &d1, out_err) != 0) return -1;
     const gchar *sp = NULL;
     if (d1) g_variant_lookup(d1, "session_handle", "&s", &sp);
@@ -150,14 +157,12 @@ int tomoyo_cap_portal_remotedesktop_start(
 
     GVariantBuilder b2; g_variant_builder_init(&b2, G_VARIANT_TYPE("a{sv}"));
     g_variant_builder_add(&b2, "{sv}", "handle_token", g_variant_new_string(r2));
-    g_variant_builder_add(&b2, "{sv}", "types", g_variant_new_uint32(3u)); /* KEYBOARD | POINTER */
+    g_variant_builder_add(&b2, "{sv}", "types", g_variant_new_uint32(3u));
     g_variant_builder_add(&b2, "{sv}", "persist_mode", g_variant_new_uint32(2u));
-    if (restore_tok && restore_tok[0]) {
-        g_variant_builder_add(&b2, "{sv}", "restore_token", g_variant_new_string(restore_tok));
-    }
+    if (restore_tok && restore_tok[0]) g_variant_builder_add(&b2, "{sv}", "restore_token", g_variant_new_string(restore_tok));
     GVariant *d2 = NULL;
-    if (rd_step(g_rd_bus, "org.freedesktop.portal.RemoteDesktop", "SelectDevices",
-                g_variant_new("(oa{sv})", sess, &b2), r2, 5000, &d2, out_err) != 0) { free(sess); return -1; }
+    if (rd_step(bus, "org.freedesktop.portal.RemoteDesktop", "SelectDevices",
+                g_variant_new("(oa{sv})", sess, &b2), r2, 5000, &d2, out_err) != 0) goto fail;
     if (d2) g_variant_unref(d2);
 
     GVariantBuilder b3; g_variant_builder_init(&b3, G_VARIANT_TYPE("a{sv}"));
@@ -166,52 +171,57 @@ int tomoyo_cap_portal_remotedesktop_start(
     g_variant_builder_add(&b3, "{sv}", "multiple", g_variant_new_boolean(FALSE));
     g_variant_builder_add(&b3, "{sv}", "cursor_mode", g_variant_new_uint32(1u));
     GVariant *d3 = NULL;
-    if (rd_step(g_rd_bus, "org.freedesktop.portal.ScreenCast", "SelectSources",
-                g_variant_new("(oa{sv})", sess, &b3), r3, 5000, &d3, out_err) != 0) { free(sess); return -1; }
+    if (rd_step(bus, "org.freedesktop.portal.ScreenCast", "SelectSources",
+                g_variant_new("(oa{sv})", sess, &b3), r3, 5000, &d3, out_err) != 0) goto fail;
     if (d3) g_variant_unref(d3);
 
     GVariantBuilder b4; g_variant_builder_init(&b4, G_VARIANT_TYPE("a{sv}"));
     g_variant_builder_add(&b4, "{sv}", "handle_token", g_variant_new_string(r4));
     GVariant *d4 = NULL;
-    if (rd_step(g_rd_bus, "org.freedesktop.portal.RemoteDesktop", "Start",
-                g_variant_new("(osa{sv})", sess, "", &b4), r4, 120000, &d4, out_err) != 0) { free(sess); return -1; }
+    if (rd_step(bus, "org.freedesktop.portal.RemoteDesktop", "Start",
+                g_variant_new("(osa{sv})", sess, "", &b4), r4, 120000, &d4, out_err) != 0) goto fail;
     uint32_t nid = 0, devs = 0;
     if (d4) {
         g_variant_lookup(d4, "devices", "u", &devs);
         const gchar *rtok = NULL;
         if (g_variant_lookup(d4, "restore_token", "&s", &rtok) && rtok && out_tok) *out_tok = strdup(rtok);
         GVariant *streams = g_variant_lookup_value(d4, "streams", G_VARIANT_TYPE("a(ua{sv})"));
-        if (streams) {
-            if (g_variant_n_children(streams) > 0) {
-                GVariant *props = NULL;
-                g_variant_get_child(streams, 0, "(u@a{sv})", &nid, &props);
-                if (props) {
-                    gint32 sw = 0, sh = 0;
-                    if (g_variant_lookup(props, "size", "(ii)", &sw, &sh)) {
-                        if (out_w) *out_w = sw;
-                        if (out_h) *out_h = sh;
-                    }
-                    g_variant_unref(props);
+        if (streams && g_variant_n_children(streams) > 0) {
+            GVariant *props = NULL;
+            g_variant_get_child(streams, 0, "(u@a{sv})", &nid, &props);
+            if (props) {
+                gint32 sw = 0, sh = 0;
+                if (g_variant_lookup(props, "size", "(ii)", &sw, &sh)) {
+                    if (out_w) *out_w = sw;
+                    if (out_h) *out_h = sh;
                 }
+                g_variant_unref(props);
             }
-            g_variant_unref(streams);
         }
+        if (streams) g_variant_unref(streams);
         g_variant_unref(d4);
     }
     if (out_node) *out_node = nid;
     if (out_devices) *out_devices = devs;
+    if (nid == 0) { if (out_err) *out_err = strdup("RemoteDesktop 未返回视频流"); goto fail; }
 
-    int fd = rd_open_pw_remote(sess, out_err);
-    if (fd < 0) { free(sess); return -1; }
+    int fd = rd_open_pw_remote(bus, sess, out_err);
+    if (fd < 0) goto fail;
+    pthread_mutex_lock(&g_rd_mu);
     g_rd_sess = sess;
     g_rd_stream = nid;
+    pthread_mutex_unlock(&g_rd_mu);
     return fd;
+fail:
+    rd_close_session_path(bus, sess);
+    free(sess);
+    return -1;
 }
 
-static void rd_call(const char *method, GVariant *params) {
-    if (!g_rd_bus || !g_rd_sess) { if (params) g_variant_unref(params); return; }
+static void rd_call(GDBusConnection *bus, const char *method, GVariant *params) {
+    if (!bus) { if (params) g_variant_unref(params); return; }
     GVariant *r = g_dbus_connection_call_sync(
-        g_rd_bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+        bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
         "org.freedesktop.portal.RemoteDesktop", method, params, NULL,
         G_DBUS_CALL_FLAGS_NONE, 300, NULL, NULL);
     if (r) g_variant_unref(r);
@@ -223,32 +233,49 @@ static GVariant *empty_opts(void) {
 }
 
 int tomoyo_cap_rd_scroll_wheel(double x, double y, int horiz, int steps, int shift_mode) {
-    if (!g_rd_bus || !g_rd_sess || g_rd_stream == 0) return 0;
-    rd_call("NotifyPointerMotionAbsolute",
-            g_variant_new("(o@a{sv}udd)", g_rd_sess, empty_opts(), g_rd_stream, x, y));
+    char sess[256];
+    uint32_t stream = 0;
+    GDBusConnection *bus = NULL;
+    pthread_mutex_lock(&g_rd_mu);
+    if (g_rd_bus && g_rd_sess && g_rd_stream != 0 && strlen(g_rd_sess) < sizeof(sess)) {
+        bus = g_rd_bus; strcpy(sess, g_rd_sess); stream = g_rd_stream;
+    }
+    pthread_mutex_unlock(&g_rd_mu);
+    if (!bus || stream == 0) return 0;
+
+    rd_call(bus, "NotifyPointerMotionAbsolute",
+            g_variant_new("(o@a{sv}udd)", sess, empty_opts(), stream, x, y));
     usleep(16000);
     int n = steps < 1 ? 1 : (steps > 4 ? 4 : steps);
     if (horiz && shift_mode) {
-        rd_call("NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", g_rd_sess, empty_opts(), 42, 1u));
+        rd_call(bus, "NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", sess, empty_opts(), 42, 1u));
         for (int i = 0; i < n; i++) {
-            rd_call("NotifyPointerAxisDiscrete", g_variant_new("(o@a{sv}ui)", g_rd_sess, empty_opts(), 0u, 1));
+            rd_call(bus, "NotifyPointerAxisDiscrete", g_variant_new("(o@a{sv}ui)", sess, empty_opts(), 0u, 1));
             if (i + 1 < n) usleep(14000);
         }
         usleep(8000);
-        rd_call("NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", g_rd_sess, empty_opts(), 42, 0u));
+        rd_call(bus, "NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", sess, empty_opts(), 42, 0u));
     } else {
-        rd_call("NotifyPointerAxisDiscrete",
-                g_variant_new("(o@a{sv}ui)", g_rd_sess, empty_opts(), horiz ? 1u : 0u, n));
+        rd_call(bus, "NotifyPointerAxisDiscrete",
+                g_variant_new("(o@a{sv}ui)", sess, empty_opts(), horiz ? 1u : 0u, n));
     }
     return 1;
 }
 
 int tomoyo_cap_rd_scroll_key(int horiz) {
-    if (!g_rd_bus || !g_rd_sess) return 0;
+    char sess[256];
+    GDBusConnection *bus = NULL;
+    pthread_mutex_lock(&g_rd_mu);
+    if (g_rd_bus && g_rd_sess && strlen(g_rd_sess) < sizeof(sess)) {
+        bus = g_rd_bus; strcpy(sess, g_rd_sess);
+    }
+    pthread_mutex_unlock(&g_rd_mu);
+    if (!bus) return 0;
+
     int kc = horiz ? 106 : 108; /* KEY_RIGHT : KEY_DOWN */
     for (int i = 0; i < 4; i++) {
-        rd_call("NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", g_rd_sess, empty_opts(), kc, 1u));
-        rd_call("NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", g_rd_sess, empty_opts(), kc, 0u));
+        rd_call(bus, "NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", sess, empty_opts(), kc, 1u));
+        rd_call(bus, "NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", sess, empty_opts(), kc, 0u));
         if (i < 3) usleep(12000);
     }
     return 1;
