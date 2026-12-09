@@ -84,6 +84,7 @@ impl StartupSource {
         !matches!(self, Self::HkcuRunOnce | Self::TomoyoTask)
     }
 
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     pub(crate) fn sort_tier(self) -> u8 {
         match self {
             Self::TomoyoTask => 0,
@@ -304,6 +305,7 @@ pub(crate) fn entry_exists_check(exe_path: Option<&str>, fallback_path: Option<&
         || fallback_path.is_some_and(|p| Path::new(p).is_file())
 }
 
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub(crate) fn dedup_and_sort(entries: &mut Vec<StartupEntry>) {
     let mut seen = HashSet::new();
     entries.retain(|e| seen.insert((e.source.code(), e.toggle_key().to_lowercase())));

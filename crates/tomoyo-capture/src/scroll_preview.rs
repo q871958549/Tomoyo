@@ -8,7 +8,7 @@
 
 use crate::screen::ScreenRect;
 use crate::scroll_hud::{apply_scroll_dwm, pill_colors, surface_colors, theme_palette};
-pub(crate) use crate::scroll_preview_core::{compute_preview_layout, draw_box_filtered, PreviewLayout};
+use crate::scroll_preview_core::{compute_preview_layout, draw_box_filtered};
 use crate::stitch::{ScrollAxis, StitchCanvas};
 use std::ffi::c_void;
 use tomoyo_core::dwrite::{draw_text, DWriteAlign, DWriteFont};
