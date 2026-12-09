@@ -19,6 +19,10 @@ int tomoyo_cap_wl_ensure_shell(void);
 int tomoyo_cap_wl_shell_version(void);
 struct wl_proxy *tomoyo_cap_wl_attach_layer_surface(
     GtkWidget *win, int layer, int w, int h, int x, int y, int kb, const char *ns, wl_ls_t *state);
+struct wl_proxy *tomoyo_cap_wl_attach_layer_surface_on(
+    GtkWidget *win, struct wl_output *out, int layer, int w, int h, int x, int y, int kb, const char *ns, wl_ls_t *state);
+GdkMonitor *tomoyo_cap_find_monitor_for_rect(
+    int x, int y, int w, int h, int snap_w, int snap_h, GdkRectangle *out_geom, double *out_sx, double *out_sy);
 void tomoyo_cap_wl_update_layer_geom(GtkWidget *win, struct wl_proxy *ls, int w, int h, int x, int y);
 void tomoyo_cap_wl_destroy_layer_surface(struct wl_proxy **ls);
 void tomoyo_cap_rec_borders_hide(void);

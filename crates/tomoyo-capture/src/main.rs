@@ -39,6 +39,10 @@ mod linux_record_export;
 #[cfg(target_os = "linux")]
 mod linux_scroll;
 #[cfg(target_os = "linux")]
+mod linux_scroll_input;
+#[cfg(target_os = "linux")]
+mod linux_scroll_render;
+#[cfg(target_os = "linux")]
 mod linux_scroll_session;
 #[cfg(windows)]
 mod overlay;
@@ -81,6 +85,7 @@ mod scroll_capture;
 mod scroll_hud;
 #[cfg(windows)]
 mod scroll_preview;
+mod scroll_preview_core;
 mod stitch;
 mod stitch_match;
 #[cfg(windows)]
@@ -214,6 +219,14 @@ fn run_windows_main() {
 }
 
 #[cfg(target_os = "linux")]
+fn save_and_copy_dialog(save_dir: &str, width: u32, height: u32, bgra: &[u8]) {
+    if let Some(dest) = save_dialog::prompt_save_image_path(save_dir) {
+        let _ = export::save_bgra_by_path(&dest, width, height, bgra);
+        let _ = export::copy_bgra_to_clipboard(width, height, bgra);
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn run_windows_main() {
     use annotate::{AnnotColor, Annotation, AnnotationStack};
     use annotate_render::render_annotations;
@@ -337,23 +350,11 @@ fn run_windows_main() {
     };
 
     match run_capture_overlay(mode) {
-        Ok(CaptureOutcome::SaveAs { width, height, bgra, save_dir }) => {
-            if let Some(dest) = save_dialog::prompt_save_image_path(&save_dir) {
-                let _ = export::save_bgra_by_path(&dest, width, height, &bgra);
-                let _ = export::copy_bgra_to_clipboard(width, height, &bgra);
-            }
-        }
-        Ok(CaptureOutcome::Pin { width, height, bgra, screen_x, screen_y }) => {
-            run_pin_window(width, height, bgra, screen_x, screen_y);
-        }
+        Ok(CaptureOutcome::SaveAs { width, height, bgra, save_dir }) => save_and_copy_dialog(&save_dir, width, height, &bgra),
+        Ok(CaptureOutcome::Pin { width, height, bgra, screen_x, screen_y }) => run_pin_window(width, height, bgra, screen_x, screen_y),
         Ok(CaptureOutcome::ScrollLong(req)) => match linux_scroll::run_scroll_capture(req) {
             Ok(linux_scroll::ScrollOutcome::Pin { width, height, bgra, screen_x, screen_y }) => run_pin_window(width, height, bgra, screen_x, screen_y),
-            Ok(linux_scroll::ScrollOutcome::SaveAs { width, height, bgra, save_dir }) => {
-                if let Some(dest) = save_dialog::prompt_save_image_path(&save_dir) {
-                    let _ = export::save_bgra_by_path(&dest, width, height, &bgra);
-                    let _ = export::copy_bgra_to_clipboard(width, height, &bgra);
-                }
-            }
+            Ok(linux_scroll::ScrollOutcome::SaveAs { width, height, bgra, save_dir }) => save_and_copy_dialog(&save_dir, width, height, &bgra),
             Ok(linux_scroll::ScrollOutcome::Done) => {}
             Err(e) => { let _ = std::process::Command::new("notify-send").args(["Tomoyo 长截图提示", &e]).spawn(); }
         },

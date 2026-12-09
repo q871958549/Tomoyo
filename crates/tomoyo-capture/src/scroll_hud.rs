@@ -5,6 +5,9 @@
 
 use crate::annotate::AnnotColor;
 use crate::screen::ScreenRect;
+pub(crate) use crate::scroll_preview_core::{
+    pick_scroll_target, pill_colors, surface_colors, theme_palette,
+};
 use crate::stitch::{ScrollAxis, StitchCanvas};
 use std::ffi::c_void;
 use std::io::Write;
@@ -77,37 +80,6 @@ pub(crate) fn apply_scroll_dwm(hwnd: HWND, is_dark: bool) {
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as *const c_void, std::mem::size_of_val(&round) as u32);
         let border = if is_dark { COLORREF(0x0046_3832) } else { COLORREF(0x00E9_DED8) };
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border as *const _ as *const c_void, std::mem::size_of::<COLORREF>() as u32);
-    }
-}
-
-pub(crate) struct ThemePalette {
-    pub bg: AnnotColor,
-    pub border: AnnotColor,
-    pub text: (u8, u8, u8),
-    pub muted: (u8, u8, u8),
-    pub accent: AnnotColor,
-}
-
-pub(crate) fn theme_palette(is_light: bool) -> ThemePalette {
-    if is_light {
-        ThemePalette { bg: AnnotColor(250, 251, 253), border: AnnotColor(216, 222, 233), text: (24, 32, 48), muted: (100, 116, 139), accent: AnnotColor(37, 99, 235) }
-    } else {
-        ThemePalette { bg: AnnotColor(25, 28, 36), border: AnnotColor(50, 56, 70), text: (241, 245, 249), muted: (148, 163, 184), accent: AnnotColor(96, 165, 250) }
-    }
-}
-
-pub(crate) fn pill_colors(is_light: bool) -> AnnotColor {
-    if is_light { AnnotColor(241, 245, 249) } else { AnnotColor(40, 46, 62) }
-}
-
-pub(crate) fn surface_colors(dst: &mut [u8], stride: i32, w: i32, h: i32, bg: AnnotColor, border: AnnotColor) {
-    for y in 0..h {
-        let row = (y as usize) * (stride as usize) * 4;
-        for x in 0..w {
-            let o = row + (x as usize) * 4;
-            let c = if x == 0 || y == 0 || x + 1 == w || y + 1 == h { border } else { bg };
-            dst[o] = c.2; dst[o + 1] = c.1; dst[o + 2] = c.0; dst[o + 3] = 255;
-        }
     }
 }
 
@@ -201,27 +173,6 @@ pub(crate) fn paint_hud_canvas(
 pub(crate) fn cursor_pos() -> Option<(i32, i32)> {
     let mut pt = POINT::default();
     unsafe { GetCursorPos(&mut pt).ok().map(|()| (pt.x, pt.y)) }
-}
-
-pub(crate) fn pick_scroll_target(
-    region: ScreenRect,
-    attempt: u8,
-    avoid_a: ScreenRect,
-    avoid_b: Option<ScreenRect>,
-) -> (i32, i32) {
-    const ANCHORS: [(i32, i32, i32, i32); 5] = [
-        (1, 2, 11, 20), (1, 2, 7, 10), (3, 5, 11, 20), (2, 5, 11, 20), (1, 2, 2, 5),
-    ];
-    let start = (attempt as usize) % ANCHORS.len();
-    for step in 0..ANCHORS.len() {
-        let (nx, dx, ny, dy) = ANCHORS[(start + step) % ANCHORS.len()];
-        let x = (region.x + region.w * nx / dx).clamp(region.x + 8, (region.right() - 8).max(region.x + 8));
-        let y = (region.y + region.h * ny / dy).clamp(region.y + 8, (region.bottom() - 8).max(region.y + 8));
-        if !avoid_a.contains(x, y) && !avoid_b.is_some_and(|b| b.contains(x, y)) {
-            return (x, y);
-        }
-    }
-    (region.x + region.w / 2, region.y + region.h * 11 / 20)
 }
 
 pub(crate) fn send_scroll_step(cx: i32, cy: i32, axis: ScrollAxis, wheel_delta: i32, horiz_shift_mode: bool) {

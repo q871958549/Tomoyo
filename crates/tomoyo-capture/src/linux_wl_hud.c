@@ -92,7 +92,9 @@ static void ls_on_conf(void *d, struct wl_proxy *ls, uint32_t serial, uint32_t w
 static void ls_on_closed(void *d, struct wl_proxy *ls) { (void)d; (void)ls; }
 static const void *g_ls_cbs[2] = { (void *)ls_on_conf, (void *)ls_on_closed };
 
-struct wl_proxy *tomoyo_cap_wl_attach_layer_surface(GtkWidget *win, int layer, int w, int h, int x, int y, int kb, const char *ns, wl_ls_t *state) {
+struct wl_proxy *tomoyo_cap_wl_attach_layer_surface_on(
+    GtkWidget *win, struct wl_output *out, int layer, int w, int h, int x, int y, int kb, const char *ns, wl_ls_t *state
+) {
     GdkScreen *scr = gdk_screen_get_default();
     GdkVisual *vis = scr ? gdk_screen_get_rgba_visual(scr) : NULL;
     if (vis) gtk_widget_set_visual(win, vis);
@@ -108,7 +110,7 @@ struct wl_proxy *tomoyo_cap_wl_attach_layer_surface(GtkWidget *win, int layer, i
     if (!ws) return NULL;
     struct wl_proxy *ls = wl_proxy_marshal_flags(
         g_wl_shell, 0, &zwlr_layer_surface_v1_iface, wl_proxy_get_version(g_wl_shell),
-        0, NULL, ws, NULL, (uint32_t)layer, ns);
+        0, NULL, ws, out, (uint32_t)layer, ns);
     if (!ls) return NULL;
     state->ls = ls;
     state->configured = 0;
@@ -122,6 +124,51 @@ struct wl_proxy *tomoyo_cap_wl_attach_layer_surface(GtkWidget *win, int layer, i
     struct wl_display *wd = gdk_wayland_display_get_wl_display(gdk_display_get_default());
     if (wd) wl_display_roundtrip(wd);
     return ls;
+}
+
+struct wl_proxy *tomoyo_cap_wl_attach_layer_surface(GtkWidget *win, int layer, int w, int h, int x, int y, int kb, const char *ns, wl_ls_t *state) {
+    return tomoyo_cap_wl_attach_layer_surface_on(win, NULL, layer, w, h, x, y, kb, ns, state);
+}
+
+GdkMonitor *tomoyo_cap_find_monitor_for_rect(
+    int x, int y, int w, int h, int snap_w, int snap_h, GdkRectangle *out_geom, double *out_sx, double *out_sy
+) {
+    GdkRectangle fallback = {0, 0, snap_w > 0 ? snap_w : 1920, snap_h > 0 ? snap_h : 1080};
+    GdkDisplay *gd = gdk_display_get_default();
+    int n = gd ? gdk_display_get_n_monitors(gd) : 0;
+    if (n <= 0) {
+        if (out_geom) *out_geom = fallback;
+        if (out_sx) *out_sx = 1.0;
+        if (out_sy) *out_sy = 1.0;
+        return NULL;
+    }
+    int ux0 = 1 << 28, uy0 = 1 << 28, ux1 = -(1 << 28), uy1 = -(1 << 28);
+    for (int i = 0; i < n; i++) {
+        GdkRectangle g;
+        gdk_monitor_get_geometry(gdk_display_get_monitor(gd, i), &g);
+        if (g.x < ux0) ux0 = g.x;
+        if (g.y < uy0) uy0 = g.y;
+        if (g.x + g.width > ux1) ux1 = g.x + g.width;
+        if (g.y + g.height > uy1) uy1 = g.y + g.height;
+    }
+    int uw = (ux1 > ux0) ? (ux1 - ux0) : fallback.width;
+    int uh = (uy1 > uy0) ? (uy1 - uy0) : fallback.height;
+    double sx = (snap_w > 0) ? (double)uw / (double)snap_w : 1.0;
+    double sy = (snap_h > 0) ? (double)uh / (double)snap_h : 1.0;
+    double cx = ux0 + (x + w * 0.5) * sx;
+    double cy = uy0 + (y + h * 0.5) * sy;
+    GdkMonitor *best = gdk_display_get_primary_monitor(gd);
+    if (!best) best = gdk_display_get_monitor(gd, 0);
+    for (int i = 0; i < n; i++) {
+        GdkMonitor *m = gdk_display_get_monitor(gd, i);
+        GdkRectangle g;
+        gdk_monitor_get_geometry(m, &g);
+        if (cx >= g.x && cx < g.x + g.width && cy >= g.y && cy < g.y + g.height) { best = m; break; }
+    }
+    if (out_geom && best) gdk_monitor_get_geometry(best, out_geom);
+    if (out_sx) *out_sx = sx;
+    if (out_sy) *out_sy = sy;
+    return best;
 }
 
 static void make_click_through(GtkWidget *win) {
@@ -209,16 +256,22 @@ void tomoyo_cap_detach_fullscreen_overlay(void **p) {
     *p = NULL;
 }
 
-/* --- Recording Borders (Wayland Layer-Shell TOP or X11 fallback) --- */
+/* --- Recording & Scroll Borders (Wayland Layer-Shell TOP or X11 fallback) --- */
 static GtkWidget *g_wl_borders[4] = {0};
 static wl_ls_t g_wl_border_ls[4];
+static int g_border_tones[4] = {0}; /* 0=rec red, 1=scroll blue, 2=scroll accent, 3=scroll alert */
 static Display *g_x_dpy = NULL;
 static Window g_x_strips[4] = {0};
 
 static gboolean draw_border_strip(GtkWidget *w, cairo_t *cr, gpointer ud) {
-    (void)w; (void)ud;
+    (void)w;
+    int idx = (int)(intptr_t)ud;
+    int tone = (idx >= 0 && idx < 4) ? g_border_tones[idx] : 0;
     cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-    cairo_set_source_rgba(cr, 0.937, 0.267, 0.267, 0.96);
+    if (tone == 1) cairo_set_source_rgba(cr, 0.231, 0.510, 0.965, 0.96);
+    else if (tone == 2) cairo_set_source_rgba(cr, 0.376, 0.647, 0.980, 0.98);
+    else if (tone == 3) cairo_set_source_rgba(cr, 0.961, 0.620, 0.043, 0.98);
+    else cairo_set_source_rgba(cr, 0.937, 0.267, 0.267, 0.96);
     cairo_paint(cr);
     return TRUE;
 }
@@ -241,36 +294,44 @@ void tomoyo_cap_rec_borders_hide(void) {
     }
 }
 
-void tomoyo_cap_rec_borders_show(int x, int y, int w, int h, int snap_w, int snap_h) {
+static void show_edge_borders(int x, int y, int w, int h, int snap_w, int snap_h, int is_scroll, int horiz, int alert) {
     tomoyo_cap_rec_borders_hide();
     if (w < 8 || h < 8) return;
-    int sw = snap_w > 0 ? snap_w : w;
-    int sh = snap_h > 0 ? snap_h : h;
+    int accent_idx = horiz ? 3 : 1;
+    for (int i = 0; i < 4; i++) {
+        g_border_tones[i] = !is_scroll ? 0 : (alert ? 3 : (i == accent_idx ? 2 : 1));
+    }
     if (tomoyo_cap_wl_ensure_shell()) {
-        GdkDisplay *gd = gdk_display_get_default();
-        GdkRectangle mg = {0, 0, sw, sh};
-        if (gd && gdk_display_get_n_monitors(gd) > 0) gdk_monitor_get_geometry(gdk_display_get_primary_monitor(gd) ? gdk_display_get_primary_monitor(gd) : gdk_display_get_monitor(gd, 0), &mg);
-        double sx = mg.width > 0 ? (double)mg.width / (double)sw : 1.0;
-        double sy = mg.height > 0 ? (double)mg.height / (double)sh : 1.0;
-        int lx = (int)(x * sx + 0.5), ly = (int)(y * sy + 0.5), lw = (int)(w * sx + 0.5), lh = (int)(h * sy + 0.5);
-        int mw = mg.width > 0 ? mg.width : sw, mh = mg.height > 0 ? mg.height : sh;
+        GdkRectangle mg = {0, 0, snap_w > 0 ? snap_w : 1920, snap_h > 0 ? snap_h : 1080};
+        double sx = 1.0, sy = 1.0;
+        GdkMonitor *mon = tomoyo_cap_find_monitor_for_rect(x, y, w, h, snap_w, snap_h, &mg, &sx, &sy);
+        struct wl_output *wlo = mon ? gdk_wayland_monitor_get_wl_output(mon) : NULL;
+        int lx = (int)(x * sx + 0.5) - mg.x, ly = (int)(y * sy + 0.5) - mg.y;
+        int lw = (int)(w * sx + 0.5), lh = (int)(h * sy + 0.5);
+        int mw = mg.width > 0 ? mg.width : 1920, mh = mg.height > 0 ? mg.height : 1080;
         int b = 2, g = 2;
-        int rx0 = lx - g - b; if (rx0 < 0) rx0 = 0;
-        int ry0 = ly - g - b; if (ry0 < 0) ry0 = 0;
-        int rx1 = lx + lw + g; if (rx1 > mw - b) rx1 = mw - b;
-        int ry1 = ly + lh + g; if (ry1 > mh - b) ry1 = mh - b;
-        int bw = (rx1 + b - rx0); if (bw < 8) bw = 8;
-        int bh = (ry1 + b - ry0); if (bh < 8) bh = 8;
-        int rects[4][4] = {
-            { rx0, ry0, bw, b },
-            { rx0, ry1, bw, b },
-            { rx0, ry0 + b, b, bh - b * 2 > 2 ? bh - b * 2 : 2 },
-            { rx1, ry0 + b, b, bh - b * 2 > 2 ? bh - b * 2 : 2 }
+        int tb[4] = { b, (is_scroll && !horiz) ? 3 : b, b, (is_scroll && horiz) ? 3 : b };
+        int cands[4][4] = {
+            { lx - g - b, ly - g - tb[0], lw + (g + b) * 2, tb[0] }, /* Top */
+            { lx - g - b, ly + lh + g, lw + (g + b) * 2, tb[1] },    /* Bottom */
+            { lx - g - tb[2], ly, tb[2], lh },                        /* Left */
+            { lx + lw + g, ly, tb[3], lh }                            /* Right */
         };
         for (int i = 0; i < 4; i++) {
+            int rx = cands[i][0], ry = cands[i][1], rw = cands[i][2], rh = cands[i][3];
+            /* Edge-safe clipping along axis, and hide completely if flush with monitor edge so zero pixels enter capture. */
+            if (i < 2) {
+                if (rx < 0) { rw += rx; rx = 0; }
+                if (rx + rw > mw) rw = mw - rx;
+                if (ry < 0 || ry + rh > mh || rw < 8) continue;
+            } else {
+                if (ry < 0) { rh += ry; ry = 0; }
+                if (ry + rh > mh) rh = mh - ry;
+                if (rx < 0 || rx + rw > mw || rh < 8) continue;
+            }
             g_wl_borders[i] = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-            g_signal_connect(g_wl_borders[i], "draw", G_CALLBACK(draw_border_strip), NULL);
-            tomoyo_cap_wl_attach_layer_surface(g_wl_borders[i], 2, rects[i][2], rects[i][3], rects[i][0], rects[i][1], 0, "tomoyo-border", &g_wl_border_ls[i]);
+            g_signal_connect(g_wl_borders[i], "draw", G_CALLBACK(draw_border_strip), (gpointer)(intptr_t)i);
+            tomoyo_cap_wl_attach_layer_surface_on(g_wl_borders[i], wlo, 2, rw, rh, rx, ry, 0, "tomoyo-border", &g_wl_border_ls[i]);
             gtk_widget_show_all(g_wl_borders[i]);
             make_click_through(g_wl_borders[i]);
         }
@@ -279,15 +340,32 @@ void tomoyo_cap_rec_borders_show(int x, int y, int w, int h, int snap_w, int sna
     g_x_dpy = XOpenDisplay(NULL);
     if (!g_x_dpy) return;
     Window root = DefaultRootWindow(g_x_dpy);
-    int b = 2, rects[4][4] = { { x - b, y - b, w + b * 2, b }, { x - b, y + h, w + b * 2, b }, { x - b, y, b, h }, { x + w, y, b, h } };
+    int b = 2, tb[4] = { b, (is_scroll && !horiz) ? 3 : b, b, (is_scroll && horiz) ? 3 : b };
+    int sw = snap_w > 0 ? snap_w : w + x + 8, sh = snap_h > 0 ? snap_h : h + y + 8;
+    int rects[4][4] = {
+        { x - b, y - tb[0], w + b * 2, tb[0] }, { x - b, y + h, w + b * 2, tb[1] },
+        { x - tb[2], y, tb[2], h }, { x + w, y, tb[3], h }
+    };
     XSetWindowAttributes attr; memset(&attr, 0, sizeof(attr));
-    attr.override_redirect = True; attr.background_pixel = 0xFFEF4444UL;
+    attr.override_redirect = True;
     for (int i = 0; i < 4; i++) {
-        Window win = XCreateWindow(g_x_dpy, root, rects[i][0], rects[i][1], (unsigned)rects[i][2], (unsigned)rects[i][3],
+        int rx = rects[i][0], ry = rects[i][1], rw = rects[i][2], rh = rects[i][3];
+        if (rx < 0 || ry < 0 || rx + rw > sw || ry + rh > sh || rw < 2 || rh < 2) continue;
+        int t = g_border_tones[i];
+        attr.background_pixel = (t == 1) ? 0xFF3B82F6UL : (t == 2) ? 0xFF60A5FAUL : (t == 3) ? 0xFFF59E0BUL : 0xFFEF4444UL;
+        Window win = XCreateWindow(g_x_dpy, root, rx, ry, (unsigned)rw, (unsigned)rh,
                                    0, CopyFromParent, InputOutput, CopyFromParent, CWOverrideRedirect | CWBackPixel, &attr);
         XShapeCombineRectangles(g_x_dpy, win, ShapeInput, 0, 0, NULL, 0, ShapeSet, Unsorted);
         XMapRaised(g_x_dpy, win);
         g_x_strips[i] = win;
     }
     XFlush(g_x_dpy);
+}
+
+void tomoyo_cap_rec_borders_show(int x, int y, int w, int h, int snap_w, int snap_h) {
+    show_edge_borders(x, y, w, h, snap_w, snap_h, 0, 0, 0);
+}
+
+void tomoyo_cap_scroll_borders_show(int x, int y, int w, int h, int snap_w, int snap_h, int horiz, int alert) {
+    show_edge_borders(x, y, w, h, snap_w, snap_h, 1, horiz, alert);
 }

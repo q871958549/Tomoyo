@@ -68,6 +68,24 @@ impl StitchCanvas {
     pub fn prev_frame_slice(&self) -> &[u8] { &self.prev_frame }
     pub fn last_match_diag(&self) -> &str { &self.last_diag }
 
+    pub fn is_reverse_scroll(&self, frame: &[u8], fw: u32, fh: u32) -> bool {
+        if self.frames <= 1 || frame.len() < (fw as usize) * (fh as usize) * 4 {
+            return false;
+        }
+        let (ax0, ax1, ay0, ay1) = (self.act_x0, self.act_x1, self.act_y0, self.act_y1);
+        match self.axis {
+            ScrollAxis::Vertical if fw == self.width && ay1.saturating_sub(ay0) >= 48 => {
+                find_vertical_delta(frame, &self.prev_frame, fw, ax0, ax1, ay0, ay1)
+                    .is_some_and(|(d, bs, ss, fz)| d >= 6 && accept_delta(bs, ss, fz))
+            }
+            ScrollAxis::Horizontal if fh == self.height && ax1.saturating_sub(ax0) >= 48 => {
+                find_horizontal_delta(frame, &self.prev_frame, fw, ax0, ax1, ay0, ay1)
+                    .is_some_and(|(d, bs, ss, fz)| d >= 6 && accept_delta(bs, ss, fz))
+            }
+            _ => false,
+        }
+    }
+
     pub fn undo_last(&mut self) -> bool {
         let Some(u) = self.undo_stack.pop() else { return false; };
         match self.axis {

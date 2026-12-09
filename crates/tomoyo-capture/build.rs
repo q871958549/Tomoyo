@@ -13,6 +13,8 @@ fn compile_linux_cap(out_dir: &Path) {
     println!("cargo:rerun-if-changed=src/linux_cap_draw.c");
     println!("cargo:rerun-if-changed=src/linux_pin_ui.c");
     println!("cargo:rerun-if-changed=src/linux_portal.c");
+    println!("cargo:rerun-if-changed=src/linux_remote_input.c");
+    println!("cargo:rerun-if-changed=src/linux_scroll_ui.c");
     println!("cargo:rerun-if-changed=src/linux_wl_internal.h");
     println!("cargo:rerun-if-changed=src/linux_wl_hud.c");
     println!("cargo:rerun-if-changed=src/linux_rec_hud_win.c");
@@ -20,7 +22,7 @@ fn compile_linux_cap(out_dir: &Path) {
     let pkgs = [
         "gtk+-3.0", "gdk-3.0", "gdk-wayland-3.0", "wayland-client",
         "cairo", "pangocairo", "gdk-pixbuf-2.0", "gio-2.0", "gio-unix-2.0",
-        "x11", "xext", "libpipewire-0.3",
+        "x11", "xext", "xtst", "libpipewire-0.3",
     ];
     let mut cflags = Vec::new();
     let mut libs = Vec::new();
@@ -46,19 +48,32 @@ fn compile_linux_cap(out_dir: &Path) {
         }
     }
 
+    let is_release = std::env::var("PROFILE").as_deref() == Ok("release");
+    let mut c_flags = vec![
+        if is_release { "-Os" } else { "-O2" },
+        "-fPIC",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ];
+    if is_release {
+        c_flags.extend(["-ffunction-sections", "-fdata-sections", "-fno-asynchronous-unwind-tables"]);
+    }
     let mut objs = Vec::new();
     for (src, name) in [
         ("src/linux_cap.c", "linux_cap.o"),
         ("src/linux_cap_draw.c", "linux_cap_draw.o"),
         ("src/linux_pin_ui.c", "linux_pin_ui.o"),
         ("src/linux_portal.c", "linux_portal.o"),
+        ("src/linux_remote_input.c", "linux_remote_input.o"),
+        ("src/linux_scroll_ui.c", "linux_scroll_ui.o"),
         ("src/linux_wl_hud.c", "linux_wl_hud.o"),
         ("src/linux_rec_hud_win.c", "linux_rec_hud_win.o"),
         ("src/linux_pw_rec.c", "linux_pw_rec.o"),
     ] {
         let obj = out_dir.join(name);
         let status = Command::new("gcc")
-            .args(["-O2", "-fPIC", "-Wall", "-Wextra", "-Werror"])
+            .args(&c_flags)
             .args(&cflags)
             .args(["-c", src, "-o"])
             .arg(&obj)

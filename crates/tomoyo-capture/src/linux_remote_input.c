@@ -1,0 +1,303 @@
+#define _GNU_SOURCE
+#include <gio/gio.h>
+#include <gio/gunixfdlist.h>
+#include <X11/Xlib.h>
+#include <X11/extensions/XTest.h>
+#include <X11/keysym.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+typedef struct {
+    GMainLoop *loop;
+    const char *suffix;
+    uint32_t code;
+    GVariant *results;
+} rd_wait_t;
+
+typedef struct {
+    GMainLoop *lp;
+    guint tid;
+} rd_to_t;
+
+static GDBusConnection *g_rd_bus = NULL;
+static char *g_rd_sess = NULL;
+static uint32_t g_rd_stream = 0;
+
+static GDBusConnection *rd_bus(void) {
+    if (!g_rd_bus) g_rd_bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    return g_rd_bus;
+}
+
+static gboolean on_rd_timeout(gpointer ud) {
+    rd_to_t *t = (rd_to_t *)ud;
+    if (t) {
+        t->tid = 0;
+        if (t->lp && g_main_loop_is_running(t->lp)) g_main_loop_quit(t->lp);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void on_rd_resp(
+    GDBusConnection *c, const gchar *s, const gchar *p, const gchar *i,
+    const gchar *sig, GVariant *params, gpointer ud
+) {
+    (void)c; (void)s; (void)i; (void)sig;
+    rd_wait_t *w = (rd_wait_t *)ud;
+    if (!p || !w->suffix || !g_str_has_suffix(p, w->suffix)) return;
+    guint32 rc = 2;
+    GVariant *dict = NULL;
+    g_variant_get(params, "(u@a{sv})", &rc, &dict);
+    w->code = rc;
+    if (w->results) g_variant_unref(w->results);
+    w->results = dict;
+    if (w->loop && g_main_loop_is_running(w->loop)) g_main_loop_quit(w->loop);
+}
+
+static int rd_step(
+    GDBusConnection *bus, const char *iface, const char *method, GVariant *args,
+    const char *tok_suffix, int timeout_ms, GVariant **out_dict, char **out_err
+) {
+    rd_wait_t pw = { g_main_loop_new(NULL, FALSE), tok_suffix, 99, NULL };
+    guint sub = g_dbus_connection_signal_subscribe(
+        bus, "org.freedesktop.portal.Desktop", "org.freedesktop.portal.Request", "Response",
+        NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_rd_resp, &pw, NULL);
+    GError *err = NULL;
+    GVariant *reply = g_dbus_connection_call_sync(
+        bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+        iface, method, args, G_VARIANT_TYPE("(o)"), G_DBUS_CALL_FLAGS_NONE, 4000, NULL, &err);
+    if (!reply) {
+        if (out_err) *out_err = strdup(err ? err->message : "Portal call failed");
+        if (err) g_error_free(err);
+        g_dbus_connection_signal_unsubscribe(bus, sub);
+        g_main_loop_unref(pw.loop);
+        return -1;
+    }
+    g_variant_unref(reply);
+    rd_to_t to = { pw.loop, 0 };
+    to.tid = g_timeout_add((guint)timeout_ms, on_rd_timeout, &to);
+    g_main_loop_run(pw.loop);
+    if (to.tid) g_source_remove(to.tid);
+    g_dbus_connection_signal_unsubscribe(bus, sub);
+    g_main_loop_unref(pw.loop);
+    if (pw.code != 0) {
+        if (pw.results) g_variant_unref(pw.results);
+        if (out_err) *out_err = strdup(pw.code == 1 ? "已取消自动滚动权限授权" : "RemoteDesktop 授权被拒绝或超时");
+        return -1;
+    }
+    *out_dict = pw.results;
+    return 0;
+}
+
+void tomoyo_cap_portal_rd_close(void) {
+    if (g_rd_bus && g_rd_sess) {
+        GVariant *r = g_dbus_connection_call_sync(
+            g_rd_bus, "org.freedesktop.portal.Desktop", g_rd_sess,
+            "org.freedesktop.portal.Session", "Close",
+            NULL, NULL, G_DBUS_CALL_FLAGS_NONE, 400, NULL, NULL);
+        if (r) g_variant_unref(r);
+    }
+    if (g_rd_sess) { free(g_rd_sess); g_rd_sess = NULL; }
+    g_rd_stream = 0;
+}
+
+static int rd_open_pw_remote(const char *sess, char **out_err) {
+    GVariantBuilder b5; g_variant_builder_init(&b5, G_VARIANT_TYPE("a{sv}"));
+    GUnixFDList *fd_list = NULL; GError *err = NULL;
+    GVariant *r5 = g_dbus_connection_call_with_unix_fd_list_sync(
+        g_rd_bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+        "org.freedesktop.portal.ScreenCast", "OpenPipeWireRemote",
+        g_variant_new("(oa{sv})", sess, &b5), G_VARIANT_TYPE("(h)"),
+        G_DBUS_CALL_FLAGS_NONE, 4000, NULL, &fd_list, NULL, &err);
+    if (!r5) {
+        if (out_err) *out_err = strdup(err ? err->message : "OpenPipeWireRemote 失败");
+        if (err) g_error_free(err);
+        return -1;
+    }
+    gint32 idx = 0; g_variant_get(r5, "(h)", &idx); g_variant_unref(r5);
+    int fd = fd_list ? g_unix_fd_list_get(fd_list, idx, &err) : -1;
+    if (fd_list) g_object_unref(fd_list);
+    if (fd < 0 && out_err) *out_err = strdup(err ? err->message : "获取 PipeWire FD 失败");
+    if (err) g_error_free(err);
+    return fd;
+}
+
+int tomoyo_cap_portal_remotedesktop_start(
+    const char *restore_tok, uint32_t *out_node, int *out_w, int *out_h,
+    uint32_t *out_devices, char **out_tok, char **out_err
+) {
+    tomoyo_cap_portal_rd_close();
+    if (!rd_bus()) { if (out_err) *out_err = strdup("无法连接 Session D-Bus"); return -1; }
+    int pid = (int)getpid();
+    char r1[48], s1[48], r2[48], r3[48], r4[48];
+    snprintf(r1, sizeof(r1), "trd1_%d", pid); snprintf(s1, sizeof(s1), "trds_%d", pid);
+    snprintf(r2, sizeof(r2), "trd2_%d", pid); snprintf(r3, sizeof(r3), "trd3_%d", pid);
+    snprintf(r4, sizeof(r4), "trd4_%d", pid);
+
+    GVariantBuilder b1; g_variant_builder_init(&b1, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&b1, "{sv}", "handle_token", g_variant_new_string(r1));
+    g_variant_builder_add(&b1, "{sv}", "session_handle_token", g_variant_new_string(s1));
+    GVariant *d1 = NULL;
+    if (rd_step(g_rd_bus, "org.freedesktop.portal.RemoteDesktop", "CreateSession",
+                g_variant_new("(a{sv})", &b1), r1, 5000, &d1, out_err) != 0) return -1;
+    const gchar *sp = NULL;
+    if (d1) g_variant_lookup(d1, "session_handle", "&s", &sp);
+    char *sess = sp ? strdup(sp) : NULL;
+    if (d1) g_variant_unref(d1);
+    if (!sess) { if (out_err) *out_err = strdup("RemoteDesktop 会话创建失败"); return -1; }
+
+    GVariantBuilder b2; g_variant_builder_init(&b2, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&b2, "{sv}", "handle_token", g_variant_new_string(r2));
+    g_variant_builder_add(&b2, "{sv}", "types", g_variant_new_uint32(3u)); /* KEYBOARD | POINTER */
+    g_variant_builder_add(&b2, "{sv}", "persist_mode", g_variant_new_uint32(2u));
+    if (restore_tok && restore_tok[0]) {
+        g_variant_builder_add(&b2, "{sv}", "restore_token", g_variant_new_string(restore_tok));
+    }
+    GVariant *d2 = NULL;
+    if (rd_step(g_rd_bus, "org.freedesktop.portal.RemoteDesktop", "SelectDevices",
+                g_variant_new("(oa{sv})", sess, &b2), r2, 5000, &d2, out_err) != 0) { free(sess); return -1; }
+    if (d2) g_variant_unref(d2);
+
+    GVariantBuilder b3; g_variant_builder_init(&b3, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&b3, "{sv}", "handle_token", g_variant_new_string(r3));
+    g_variant_builder_add(&b3, "{sv}", "types", g_variant_new_uint32(1u));
+    g_variant_builder_add(&b3, "{sv}", "multiple", g_variant_new_boolean(FALSE));
+    g_variant_builder_add(&b3, "{sv}", "cursor_mode", g_variant_new_uint32(1u));
+    GVariant *d3 = NULL;
+    if (rd_step(g_rd_bus, "org.freedesktop.portal.ScreenCast", "SelectSources",
+                g_variant_new("(oa{sv})", sess, &b3), r3, 5000, &d3, out_err) != 0) { free(sess); return -1; }
+    if (d3) g_variant_unref(d3);
+
+    GVariantBuilder b4; g_variant_builder_init(&b4, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&b4, "{sv}", "handle_token", g_variant_new_string(r4));
+    GVariant *d4 = NULL;
+    if (rd_step(g_rd_bus, "org.freedesktop.portal.RemoteDesktop", "Start",
+                g_variant_new("(osa{sv})", sess, "", &b4), r4, 120000, &d4, out_err) != 0) { free(sess); return -1; }
+    uint32_t nid = 0, devs = 0;
+    if (d4) {
+        g_variant_lookup(d4, "devices", "u", &devs);
+        const gchar *rtok = NULL;
+        if (g_variant_lookup(d4, "restore_token", "&s", &rtok) && rtok && out_tok) *out_tok = strdup(rtok);
+        GVariant *streams = g_variant_lookup_value(d4, "streams", G_VARIANT_TYPE("a(ua{sv})"));
+        if (streams) {
+            if (g_variant_n_children(streams) > 0) {
+                GVariant *props = NULL;
+                g_variant_get_child(streams, 0, "(u@a{sv})", &nid, &props);
+                if (props) {
+                    gint32 sw = 0, sh = 0;
+                    if (g_variant_lookup(props, "size", "(ii)", &sw, &sh)) {
+                        if (out_w) *out_w = sw;
+                        if (out_h) *out_h = sh;
+                    }
+                    g_variant_unref(props);
+                }
+            }
+            g_variant_unref(streams);
+        }
+        g_variant_unref(d4);
+    }
+    if (out_node) *out_node = nid;
+    if (out_devices) *out_devices = devs;
+
+    int fd = rd_open_pw_remote(sess, out_err);
+    if (fd < 0) { free(sess); return -1; }
+    g_rd_sess = sess;
+    g_rd_stream = nid;
+    return fd;
+}
+
+static void rd_call(const char *method, GVariant *params) {
+    if (!g_rd_bus || !g_rd_sess) { if (params) g_variant_unref(params); return; }
+    GVariant *r = g_dbus_connection_call_sync(
+        g_rd_bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+        "org.freedesktop.portal.RemoteDesktop", method, params, NULL,
+        G_DBUS_CALL_FLAGS_NONE, 300, NULL, NULL);
+    if (r) g_variant_unref(r);
+}
+
+static GVariant *empty_opts(void) {
+    GVariantBuilder b; g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
+    return g_variant_builder_end(&b);
+}
+
+int tomoyo_cap_rd_scroll_wheel(double x, double y, int horiz, int steps, int shift_mode) {
+    if (!g_rd_bus || !g_rd_sess || g_rd_stream == 0) return 0;
+    rd_call("NotifyPointerMotionAbsolute",
+            g_variant_new("(o@a{sv}udd)", g_rd_sess, empty_opts(), g_rd_stream, x, y));
+    usleep(16000);
+    int n = steps < 1 ? 1 : (steps > 4 ? 4 : steps);
+    if (horiz && shift_mode) {
+        rd_call("NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", g_rd_sess, empty_opts(), 42, 1u));
+        for (int i = 0; i < n; i++) {
+            rd_call("NotifyPointerAxisDiscrete", g_variant_new("(o@a{sv}ui)", g_rd_sess, empty_opts(), 0u, 1));
+            if (i + 1 < n) usleep(14000);
+        }
+        usleep(8000);
+        rd_call("NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", g_rd_sess, empty_opts(), 42, 0u));
+    } else {
+        rd_call("NotifyPointerAxisDiscrete",
+                g_variant_new("(o@a{sv}ui)", g_rd_sess, empty_opts(), horiz ? 1u : 0u, n));
+    }
+    return 1;
+}
+
+int tomoyo_cap_rd_scroll_key(int horiz) {
+    if (!g_rd_bus || !g_rd_sess) return 0;
+    int kc = horiz ? 106 : 108; /* KEY_RIGHT : KEY_DOWN */
+    for (int i = 0; i < 4; i++) {
+        rd_call("NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", g_rd_sess, empty_opts(), kc, 1u));
+        rd_call("NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", g_rd_sess, empty_opts(), kc, 0u));
+        if (i < 3) usleep(12000);
+    }
+    return 1;
+}
+
+int tomoyo_cap_x11_cursor_pos(int *ox, int *oy) {
+    Display *dpy = XOpenDisplay(NULL);
+    if (!dpy) return 0;
+    Window rw = None, cw = None;
+    int rx = 0, ry = 0, wx = 0, wy = 0; unsigned int mask = 0;
+    Bool ok = XQueryPointer(dpy, DefaultRootWindow(dpy), &rw, &cw, &rx, &ry, &wx, &wy, &mask);
+    XCloseDisplay(dpy);
+    if (ok && ox && oy) { *ox = rx; *oy = ry; }
+    return ok ? 1 : 0;
+}
+
+int tomoyo_cap_x11_scroll_wheel(int x, int y, int horiz, int steps, int shift_mode) {
+    Display *dpy = XOpenDisplay(NULL);
+    if (!dpy) return 0;
+    XWarpPointer(dpy, None, DefaultRootWindow(dpy), 0, 0, 0, 0, x, y);
+    XFlush(dpy);
+    usleep(16000);
+    int n = steps < 1 ? 1 : (steps > 4 ? 4 : steps);
+    KeyCode sk = (horiz && shift_mode) ? XKeysymToKeycode(dpy, XK_Shift_L) : 0;
+    if (sk) XTestFakeKeyEvent(dpy, sk, True, CurrentTime);
+    unsigned int btn = (horiz && !shift_mode) ? 7u : 5u;
+    for (int i = 0; i < n; i++) {
+        XTestFakeButtonEvent(dpy, btn, True, CurrentTime);
+        XTestFakeButtonEvent(dpy, btn, False, CurrentTime);
+        XFlush(dpy);
+        if (i + 1 < n) usleep(14000);
+    }
+    if (sk) { usleep(8000); XTestFakeKeyEvent(dpy, sk, False, CurrentTime); XFlush(dpy); }
+    XCloseDisplay(dpy);
+    return 1;
+}
+
+int tomoyo_cap_x11_scroll_key(int horiz) {
+    Display *dpy = XOpenDisplay(NULL);
+    if (!dpy) return 0;
+    KeyCode kc = XKeysymToKeycode(dpy, horiz ? XK_Right : XK_Down);
+    if (kc) {
+        for (int i = 0; i < 4; i++) {
+            XTestFakeKeyEvent(dpy, kc, True, CurrentTime);
+            XTestFakeKeyEvent(dpy, kc, False, CurrentTime);
+            XFlush(dpy);
+            if (i < 3) usleep(12000);
+        }
+    }
+    XCloseDisplay(dpy);
+    return kc ? 1 : 0;
+}

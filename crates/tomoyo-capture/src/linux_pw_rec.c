@@ -178,14 +178,21 @@ void *tomoyo_pw_rec_start(int pw_fd, uint32_t node_id, int cx, int cy, int cw, i
     return r;
 }
 
+static void add_timeout_ms(struct timespec *ts, int timeout_ms) {
+    clock_gettime(CLOCK_REALTIME, ts);
+    ts->tv_sec += timeout_ms / 1000;
+    ts->tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+    if (ts->tv_nsec >= 1000000000L) {
+        ts->tv_sec++;
+        ts->tv_nsec -= 1000000000L;
+    }
+}
+
 int tomoyo_pw_rec_wait_first(void *h, int timeout_ms, int *ow, int *oh, int *is_rgb0) {
     pw_rec_t *r = (pw_rec_t *)h;
     if (!r) return 0;
     struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    ts.tv_sec += timeout_ms / 1000;
-    ts.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
-    if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+    add_timeout_ms(&ts, timeout_ms);
 
     pthread_mutex_lock(&r->mu);
     while (r->seq == 0 && !r->failed && r->active) {
@@ -195,6 +202,33 @@ int tomoyo_pw_rec_wait_first(void *h, int timeout_ms, int *ow, int *oh, int *is_
     if (ok) { *ow = r->crop_w; *oh = r->crop_h; *is_rgb0 = r->is_rgb0; }
     pthread_mutex_unlock(&r->mu);
     return ok;
+}
+
+int tomoyo_pw_rec_wait_next(
+    void *h, uint64_t last_seq, int timeout_ms, uint8_t *dst, size_t dst_len, uint64_t *out_seq
+) {
+    pw_rec_t *r = (pw_rec_t *)h;
+    if (!r || !dst) return -1;
+    struct timespec ts;
+    add_timeout_ms(&ts, timeout_ms);
+
+    pthread_mutex_lock(&r->mu);
+    while (r->seq == last_seq && !r->failed && r->active) {
+        if (pthread_cond_timedwait(&r->cv, &r->mu, &ts) != 0) break;
+    }
+    if (r->failed || !r->active) {
+        pthread_mutex_unlock(&r->mu);
+        return -1;
+    }
+    size_t need = (size_t)r->crop_w * (size_t)r->crop_h * 4;
+    int rc = 0;
+    if (r->seq != last_seq && r->staging && need > 0 && need <= dst_len) {
+        memcpy(dst, r->staging, need);
+        if (out_seq) *out_seq = r->seq;
+        rc = 1;
+    }
+    pthread_mutex_unlock(&r->mu);
+    return rc;
 }
 
 int tomoyo_pw_rec_copy_latest(void *h, uint8_t *dst, size_t dst_len) {

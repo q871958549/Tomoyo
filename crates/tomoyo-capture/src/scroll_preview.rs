@@ -8,6 +8,7 @@
 
 use crate::screen::ScreenRect;
 use crate::scroll_hud::{apply_scroll_dwm, pill_colors, surface_colors, theme_palette};
+pub(crate) use crate::scroll_preview_core::{compute_preview_layout, draw_box_filtered, PreviewLayout};
 use crate::stitch::{ScrollAxis, StitchCanvas};
 use std::ffi::c_void;
 use tomoyo_core::dwrite::{draw_text, DWriteAlign, DWriteFont};
@@ -37,59 +38,6 @@ const H_PANEL_MAX_W: i32 = 444;
 const H_PANEL_H: i32 = 128;
 const PAD: i32 = 5;
 const TRACK_T: i32 = 4;
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct PreviewLayout {
-    view_w: i32,
-    view_h: i32,
-    draw_w: i32,
-    draw_h: i32,
-    src_x0: f32,
-    src_y0: f32,
-    src_w: f32,
-    src_h: f32,
-    thumb_ratio: f32,
-    scroll_pos: f32,
-}
-
-fn compute_preview_layout(
-    canvas_w: u32,
-    canvas_h: u32,
-    axis: ScrollAxis,
-    max_view_w: i32,
-    max_view_h: i32,
-    scroll_ratio: Option<f32>,
-) -> PreviewLayout {
-    let cw = canvas_w.max(1) as f32;
-    let ch = canvas_h.max(1) as f32;
-    let pos = scroll_ratio.unwrap_or(1.0).clamp(0.0, 1.0);
-    match axis {
-        ScrollAxis::Vertical => {
-            let scale = max_view_w as f32 / cw;
-            let scaled_h = (ch * scale).round() as i32;
-            if scaled_h <= max_view_h {
-                let vh = scaled_h.max(28);
-                PreviewLayout { view_w: max_view_w, view_h: vh, draw_w: max_view_w, draw_h: scaled_h.clamp(1, vh), src_x0: 0.0, src_y0: 0.0, src_w: cw, src_h: ch, thumb_ratio: 1.0, scroll_pos: 1.0 }
-            } else {
-                let vis_h = (max_view_h as f32 / scale).min(ch);
-                let sy0 = (ch - vis_h).max(0.0) * pos;
-                PreviewLayout { view_w: max_view_w, view_h: max_view_h, draw_w: max_view_w, draw_h: max_view_h, src_x0: 0.0, src_y0: sy0, src_w: cw, src_h: vis_h, thumb_ratio: (vis_h / ch).clamp(0.10, 1.0), scroll_pos: pos }
-            }
-        }
-        ScrollAxis::Horizontal => {
-            let scale = max_view_h as f32 / ch;
-            let scaled_w = (cw * scale).round() as i32;
-            if scaled_w <= max_view_w {
-                let vw = scaled_w.max(48);
-                PreviewLayout { view_w: vw, view_h: max_view_h, draw_w: vw, draw_h: max_view_h, src_x0: 0.0, src_y0: 0.0, src_w: cw, src_h: ch, thumb_ratio: 1.0, scroll_pos: 1.0 }
-            } else {
-                let vis_w = (max_view_w as f32 / scale).min(cw);
-                let sx0 = (cw - vis_w).max(0.0) * pos;
-                PreviewLayout { view_w: max_view_w, view_h: max_view_h, draw_w: max_view_w, draw_h: max_view_h, src_x0: sx0, src_y0: 0.0, src_w: vis_w, src_h: ch, thumb_ratio: (vis_w / cw).clamp(0.10, 1.0), scroll_pos: pos }
-            }
-        }
-    }
-}
 
 struct PreviewWndCtx {
     mem_dc: HDC,
@@ -293,35 +241,6 @@ impl LivePreviewStrip {
     }
 }
 
-fn draw_box_filtered(dst: &mut [u8], dst_stride: i32, vx: i32, vy: i32, src: &[u8], cw: u32, lo: &PreviewLayout) {
-    let cs = cw as usize;
-    let max_y = (src.len() / (cs.max(1) * 4)).saturating_sub(1) as f32;
-    let max_x = cw.saturating_sub(1) as f32;
-    let spp_x = (lo.src_w / lo.draw_w.max(1) as f32).ceil().clamp(1.0, 4.0) as u32;
-    let spp_y = (lo.src_h / lo.draw_h.max(1) as f32).ceil().clamp(1.0, 4.0) as u32;
-    let spp = spp_x * spp_y;
-    for dy in 0..lo.draw_h {
-        let y0 = lo.src_y0 + (dy as f32) * lo.src_h / (lo.draw_h as f32);
-        let y1 = lo.src_y0 + ((dy + 1) as f32) * lo.src_h / (lo.draw_h as f32);
-        let drow = ((vy + dy) as usize) * (dst_stride as usize);
-        for dx in 0..lo.draw_w {
-            let x0 = lo.src_x0 + (dx as f32) * lo.src_w / (lo.draw_w as f32);
-            let x1 = lo.src_x0 + ((dx + 1) as f32) * lo.src_w / (lo.draw_w as f32);
-            let (mut b, mut g, mut r) = (0u32, 0u32, 0u32);
-            for sy_i in 0..spp_y {
-                let sy = (y0 + (sy_i as f32 + 0.5) * (y1 - y0) / spp_y as f32).clamp(0.0, max_y) as usize;
-                for sx_i in 0..spp_x {
-                    let sx = (x0 + (sx_i as f32 + 0.5) * (x1 - x0) / spp_x as f32).clamp(0.0, max_x) as usize;
-                    let o = (sy * cs + sx) * 4;
-                    b += src[o] as u32; g += src[o + 1] as u32; r += src[o + 2] as u32;
-                }
-            }
-            let doff = (drow + (vx + dx) as usize) * 4;
-            dst[doff] = (b / spp) as u8; dst[doff + 1] = (g / spp) as u8; dst[doff + 2] = (r / spp) as u8; dst[doff + 3] = 255;
-        }
-    }
-}
-
 unsafe extern "system" fn preview_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut PreviewWndCtx;
     if ptr.is_null() { return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }; }
@@ -353,26 +272,5 @@ unsafe extern "system" fn preview_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, 
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn preview_layout_supports_vertical_strip_horizontal_filmstrip_and_scroll_review() {
-        let initial = compute_preview_layout(1000, 450, ScrollAxis::Vertical, 200, 500, None);
-        assert_eq!((initial.view_w, initial.draw_h), (200, initial.view_h));
-        assert!(initial.view_h < 120 && initial.thumb_ratio == 1.0);
-
-        let tall_bottom = compute_preview_layout(1000, 4000, ScrollAxis::Vertical, 200, 500, None);
-        let tall_top = compute_preview_layout(1000, 4000, ScrollAxis::Vertical, 200, 500, Some(0.0));
-        assert_eq!(tall_top.src_y0, 0.0);
-        assert!(tall_bottom.src_y0 > 1000.0 && tall_bottom.thumb_ratio < 0.8);
-
-        let wide = compute_preview_layout(3600, 400, ScrollAxis::Horizontal, 434, 110, Some(0.5));
-        assert_eq!((wide.view_w, wide.view_h), (434, 110));
-        assert!(wide.src_x0 > 0.0 && wide.thumb_ratio < 0.7);
     }
 }
