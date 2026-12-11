@@ -78,6 +78,8 @@ mod pin_card;
 mod pin_clipboard;
 #[cfg(windows)]
 mod pin_menu;
+#[cfg(any(windows, test))]
+mod pin_view;
 #[cfg(windows)]
 mod pin_window;
 mod region_prefs;

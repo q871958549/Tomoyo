@@ -7,6 +7,7 @@ use crate::export::{copy_bgra_to_clipboard, copy_text_to_clipboard, handoff_to_o
 use crate::pin_clipboard::{
     clamp_pin_origin, compute_pin_zoom_origin, handoff_text_to_translator, virtual_desktop_rect,
 };
+use crate::pin_view;
 use tomoyo_core::TomoyoConfig;
 use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -45,6 +46,9 @@ pub(crate) struct PinState {
     pub(crate) bgra: Vec<u8>,
     pub(crate) source_text: Option<String>,
     pub(crate) scale: f32,
+    /// Top-left source pixel shown by the viewport (long pins scroll instead of squashing).
+    pub(crate) view_x: i32,
+    pub(crate) view_y: i32,
     pub(crate) opacity_pct: u8,
     pub(crate) topmost: bool,
     pub(crate) click_through: bool,
@@ -64,11 +68,13 @@ impl PinState {
         }
     }
 
-    pub(crate) fn apply_zoom(&self, hwnd: HWND, cursor: Option<POINT>) {
+    pub(crate) fn apply_zoom(&mut self, hwnd: HWND, cursor: Option<POINT>) {
         let mut rc = RECT::default();
         unsafe { let _ = GetWindowRect(hwnd, &mut rc); }
-        let nw = ((self.img_w as f32) * self.scale).round().clamp(48.0, 4096.0) as i32;
-        let nh = ((self.img_h as f32) * self.scale).round().clamp(48.0, 4096.0) as i32;
+        let (nw, nh) = pin_view::window_size(self.img_w, self.img_h, self.scale);
+        let (vx, vy) = pin_view::clamp_view(self.img_w, self.img_h, self.scale, nw, nh, self.view_x, self.view_y);
+        self.view_x = vx;
+        self.view_y = vy;
         let (nx, ny) = compute_pin_zoom_origin(rc, nw, nh, cursor, virtual_desktop_rect());
         unsafe {
             let _ = SetWindowPos(hwnd, None, nx, ny, nw, nh, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -160,11 +166,7 @@ pub fn run_pin_window_with_text(
         };
         let sw = (work.right - work.left).max(640) as f32;
         let sh = (work.bottom - work.top).max(480) as f32;
-        let init_scale = ((sw * 0.82) / (width.max(1) as f32))
-            .min((sh * 0.82) / (height.max(1) as f32))
-            .clamp(0.15, 1.0);
-        let init_w = ((width as f32) * init_scale).round().max(48.0) as i32;
-        let init_h = ((height as f32) * init_scale).round().max(48.0) as i32;
+        let (init_scale, init_w, init_h) = pin_view::fit_pin(width, height, sw as i32, sh as i32);
         let raw_x = if screen_x == i32::MIN { cur.x - init_w / 2 } else { screen_x };
         let raw_y = if screen_y == i32::MIN { cur.y - init_h / 2 } else { screen_y };
         let px = raw_x.clamp(work.left + 16, (work.right - init_w - 16).max(work.left + 16));
@@ -178,6 +180,8 @@ pub fn run_pin_window_with_text(
             bgra,
             source_text,
             scale: init_scale,
+            view_x: 0,
+            view_y: 0,
             opacity_pct: init_op,
             topmost: true,
             click_through: false,
@@ -307,25 +311,7 @@ unsafe extern "system" fn pin_wndproc(
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {
-            let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
-            let ctrl = unsafe { (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0 };
-            if ctrl {
-                let next = if delta > 0 {
-                    st.opacity_pct.saturating_add(10).min(100)
-                } else {
-                    st.opacity_pct.saturating_sub(10).max(20)
-                };
-                if next != st.opacity_pct {
-                    st.opacity_pct = next;
-                    st.apply_opacity(hwnd);
-                }
-            } else {
-                let mut cur = POINT::default();
-                unsafe { let _ = GetCursorPos(&mut cur); }
-                let factor = if delta > 0 { 1.1 } else { 0.9 };
-                st.scale = (st.scale * factor).clamp(0.25, 4.0);
-                st.apply_zoom(hwnd, Some(cur));
-            }
+            st.on_wheel(hwnd, ((wparam.0 >> 16) & 0xFFFF) as i16);
             LRESULT(0)
         }
         WM_LBUTTONDBLCLK | WM_NCLBUTTONDBLCLK | WM_MBUTTONUP | WM_NCMBUTTONUP => {
@@ -359,6 +345,8 @@ unsafe extern "system" fn pin_wndproc(
                 let _ = handoff_to_ocr_or_translate(st.img_w, st.img_h, &st.bgra, false);
             } else if vk == b'L' as u16 {
                 if let Some(txt) = &st.source_text { handoff_text_to_translator(txt); } else { let _ = handoff_to_ocr_or_translate(st.img_w, st.img_h, &st.bgra, true); }
+            } else {
+                let _ = st.on_scroll_key(hwnd, vk);
             }
             LRESULT(0)
         }

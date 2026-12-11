@@ -6,20 +6,25 @@ use crate::export::{
     copy_bgra_to_clipboard, copy_text_to_clipboard, handoff_to_ocr_or_translate, save_bgra_by_path,
 };
 use crate::pin_clipboard::handoff_text_to_translator;
+use crate::pin_view;
 use crate::pin_window::PinState;
 use crate::save_dialog::prompt_save_image_path;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FrameRect, SetStretchBltMode,
-    StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HALFTONE, PAINTSTRUCT,
-    SRCCOPY,
+    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FrameRect, InvalidateRect,
+    SetStretchBltMode, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+    HALFTONE, PAINTSTRUCT, SRCCOPY,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_MENU, VK_NEXT,
+    VK_PRIOR, VK_RIGHT, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, DestroyWindow, GetClientRect, GetCursorPos,
     SetForegroundWindow, SetWindowPos, TrackPopupMenu, HWND_NOTOPMOST, HWND_TOPMOST, MF_CHECKED,
-    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, TPM_LEFTALIGN,
-    TPM_RETURNCMD,
+    MF_GRAYED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    TPM_LEFTALIGN, TPM_RETURNCMD,
 };
 
 const CMD_COPY: u32 = 1;
@@ -59,6 +64,7 @@ impl PinState {
             let top_flag = if self.topmost { MF_STRING | MF_CHECKED } else { MF_STRING | MF_UNCHECKED };
             let _ = AppendMenuW(menu, top_flag, CMD_TOPMOST as usize, w!("窗口置顶 (Topmost)"));
             let _ = AppendMenuW(menu, MF_STRING, CMD_RESET as usize, w!("重置 100% 尺寸与不透明度"));
+            let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("滚轮滚动 · Alt+滚轮缩放 · PgUp/PgDn"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, CMD_CLOSE as usize, w!("关闭贴图 (双击 / 中键 / Esc)"));
 
@@ -97,6 +103,8 @@ impl PinState {
                         self.set_click_through(hwnd, false);
                     }
                     self.scale = 1.0;
+                    self.view_x = 0;
+                    self.view_y = 0;
                     self.opacity_pct = 100;
                     self.apply_opacity(hwnd);
                     self.apply_zoom(hwnd, None);
@@ -135,10 +143,13 @@ impl PinState {
             },
             ..Default::default()
         };
+        // Master-pixel contract: crop the source instead of stretching a long pin into the window.
+        let (sx, sy, sw, sh) =
+            pin_view::visible_source(self.img_w, self.img_h, self.scale, self.view_x, self.view_y, cw, ch);
         unsafe {
             let _ = SetStretchBltMode(hdc, HALFTONE);
             StretchDIBits(
-                hdc, 0, 0, cw, ch, 0, 0, self.img_w as i32, self.img_h as i32,
+                hdc, 0, 0, cw, ch, sx, sy, sw, sh,
                 Some(self.bgra.as_ptr() as *const std::ffi::c_void), &bmi, DIB_RGB_COLORS, SRCCOPY,
             );
             let outer_brush = CreateSolidBrush(COLORREF(0x003B_291E));
@@ -155,3 +166,86 @@ impl PinState {
         }
     }
 }
+
+fn key_down(vk: VIRTUAL_KEY) -> bool {
+    unsafe { (GetKeyState(vk.0 as i32) as u16 & 0x8000) != 0 }
+}
+
+impl PinState {
+    fn client_size(&self, hwnd: HWND) -> (i32, i32) {
+        let mut rc = RECT::default();
+        unsafe { let _ = GetClientRect(hwnd, &mut rc); }
+        ((rc.right - rc.left).max(1), (rc.bottom - rc.top).max(1))
+    }
+
+    /// Scrolls the viewport by a source-pixel delta, clamped to the image bounds.
+    pub(crate) fn scroll_by(&mut self, hwnd: HWND, dx: i32, dy: i32) {
+        let (cw, ch) = self.client_size(hwnd);
+        let (nx, ny) = pin_view::clamp_view(
+            self.img_w, self.img_h, self.scale, cw, ch, self.view_x + dx, self.view_y + dy,
+        );
+        if (nx, ny) != (self.view_x, self.view_y) {
+            self.view_x = nx;
+            self.view_y = ny;
+            unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+        }
+    }
+
+    /// Wheel: Ctrl dims, Alt zooms, otherwise a long pin scrolls its viewport.
+    pub(crate) fn on_wheel(&mut self, hwnd: HWND, delta: i16) {
+        if key_down(VK_CONTROL) {
+            let next = if delta > 0 {
+                self.opacity_pct.saturating_add(10).min(100)
+            } else {
+                self.opacity_pct.saturating_sub(10).max(20)
+            };
+            if next != self.opacity_pct {
+                self.opacity_pct = next;
+                self.apply_opacity(hwnd);
+            }
+            return;
+        }
+        let (cw, ch) = self.client_size(hwnd);
+        let (can_x, can_y) = pin_view::can_scroll(self.img_w, self.img_h, self.scale, cw, ch);
+        if key_down(VK_MENU) || (!can_x && !can_y) {
+            let mut cur = POINT::default();
+            unsafe { let _ = GetCursorPos(&mut cur); }
+            let factor = if delta > 0 { 1.1 } else { 0.9 };
+            self.scale = (self.scale * factor).clamp(0.1, 4.0);
+            self.apply_zoom(hwnd, Some(cur));
+            return;
+        }
+        let step = ((132.0 / self.scale.max(0.05)).round() as i32).max(1);
+        let sign = if delta > 0 { -1 } else { 1 };
+        if can_y && !(key_down(VK_SHIFT) && can_x) {
+            self.scroll_by(hwnd, 0, sign * step);
+        } else {
+            self.scroll_by(hwnd, sign * step, 0);
+        }
+    }
+
+    /// Page/arrow keys scroll a long pin; returns false for any other key.
+    pub(crate) fn on_scroll_key(&mut self, hwnd: HWND, vk: u16) -> bool {
+        let (cw, ch) = self.client_size(hwnd);
+        let (can_x, can_y) = pin_view::can_scroll(self.img_w, self.img_h, self.scale, cw, ch);
+        if !can_x && !can_y {
+            return false;
+        }
+        let page = ((ch as f32 / self.scale.max(0.05)).round() as i32).max(1);
+        let line = ((48.0 / self.scale.max(0.05)).round() as i32).max(1);
+        let (dx, dy) = match vk {
+            v if v == VK_PRIOR.0 => (0, -page),
+            v if v == VK_NEXT.0 => (0, page),
+            v if v == VK_HOME.0 => (-i32::MAX / 4, -i32::MAX / 4),
+            v if v == VK_END.0 => (i32::MAX / 4, i32::MAX / 4),
+            v if v == VK_UP.0 => (0, -line),
+            v if v == VK_DOWN.0 => (0, line),
+            v if v == VK_LEFT.0 => (-line, 0),
+            v if v == VK_RIGHT.0 => (line, 0),
+            _ => return false,
+        };
+        self.scroll_by(hwnd, dx, dy);
+        true
+    }
+}
+
