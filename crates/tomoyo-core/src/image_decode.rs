@@ -1,13 +1,15 @@
 //! Cross-platform bounded image decoder, fast dimension probe, EXIF orientation normalizer,
 //! and box+bilinear resizer without adding external `image` crate dependencies.
 
+#[cfg(windows)]
+use crate::pixel_contract::{MAX_MASTER_EDGE, MAX_MASTER_PIXELS};
 use crate::wic_thumb::{decode_png_rgba_bytes, scale_rgba_bilinear};
 use std::io::Read;
 use std::path::Path;
 
 const MAX_IMAGE_FILE_BYTES: u64 = 64 * 1024 * 1024;
 #[cfg(windows)]
-const MAX_PIXEL_COUNT: u64 = 64_000_000;
+const MAX_PIXEL_COUNT: u64 = MAX_MASTER_PIXELS;
 
 #[derive(Debug, Clone)]
 pub struct DecodedImage {
@@ -150,7 +152,7 @@ fn decode_platform_rgba(path: &Path, max_dim: u32) -> Result<DecodedImage, Strin
             let frame = decoder.GetFrame(0).map_err(|e| format!("WIC GetFrame: {e}"))?;
             let (mut sw, mut sh) = (0u32, 0u32);
             frame.GetSize(&mut sw, &mut sh).map_err(|e| format!("WIC GetSize: {e}"))?;
-            if sw == 0 || sh == 0 || sw > 24_000 || sh > 24_000 {
+            if sw == 0 || sh == 0 || sw > MAX_MASTER_EDGE || sh > MAX_MASTER_EDGE {
                 return Err("图片尺寸无效或超过 24000px 上限".into());
             }
             let (mut dw, mut dh) = fit_within(sw, sh, max_dim, max_dim);

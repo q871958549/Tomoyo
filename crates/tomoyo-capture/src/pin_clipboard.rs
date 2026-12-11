@@ -6,6 +6,7 @@
 
 use crate::export::{load_png_as_bgra, read_clipboard_image_bgra};
 use crate::pin_card::render_text_or_color_pin_card;
+use tomoyo_core::pixel_contract::MAX_MASTER_EDGE;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use windows::core::w;
@@ -124,7 +125,7 @@ fn decode_png_bytes_to_bgra(raw: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let mut buf = vec![0u8; reader.output_buffer_size()?];
     let info = reader.next_frame(&mut buf).ok()?;
     let (w, h) = (info.width, info.height);
-    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+    if w == 0 || h == 0 || w > MAX_MASTER_EDGE || h > MAX_MASTER_EDGE {
         return None;
     }
     let slice = &buf[..info.buffer_size()];
@@ -230,14 +231,9 @@ fn is_supported_image_file(p: &Path) -> bool {
 }
 
 fn load_any_image_bgra(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
-    load_png_as_bgra(path).ok().or_else(|| {
-        let (_, _, w, h, mut rgba) =
-            tomoyo_core::wic_thumb::decode_image_thumbnail_wic(path, 3840, 2160)?;
-        for px in rgba.as_chunks_mut::<4>().0 {
-            px.swap(0, 2);
-        }
-        Some((w, h, rgba))
-    })
+    load_png_as_bgra(path)
+        .ok()
+        .or_else(|| tomoyo_core::image_master::decode_master_bgra(path).ok())
 }
 
 /// Sends plain text directly from a pinned text card to Tomoyo's standalone Translator plugin.

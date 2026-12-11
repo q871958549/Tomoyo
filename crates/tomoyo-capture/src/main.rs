@@ -178,11 +178,9 @@ fn run_windows_main() {
     if let Some(pos) = args.iter().position(|a| a == "--pin") {
         if let Some(p) = args.get(pos + 1) {
             let img_path = Path::new(p);
-            let loaded = load_png_as_bgra(img_path).ok().or_else(|| {
-                let mut d = tomoyo_core::image_decode::decode_image_rgba_bounded(img_path, 3840).ok()?;
-                for px in d.rgba.as_chunks_mut::<4>().0 { px.swap(0, 2); }
-                Some((d.width, d.height, d.rgba))
-            });
+            let loaded = load_png_as_bgra(img_path)
+                .ok()
+                .or_else(|| tomoyo_core::image_master::decode_master_bgra(img_path).ok());
             if let Some((w, h, bgra)) = loaded {
                 let _ = run_pin_window(w, h, bgra, 120, 120);
             }

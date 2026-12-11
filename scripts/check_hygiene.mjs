@@ -81,7 +81,7 @@ for (const t of tomls) {
 violations += depViolations;
 if (depViolations === 0) console.log("  [OK] Zero forbidden heavy crates detected.");
 
-console.log(`=== [3/${totalSteps}] Checking anti-WARP / anti-Direct2D regression ===`);
+console.log(`=== [3/${totalSteps}] Checking anti-WARP / anti-Direct2D / master-pixel regression ===`);
 const rustFiles = walk("crates", (f) => f.endsWith(".rs"));
 let warpViolations = 0;
 for (const rf of rustFiles) {
@@ -93,6 +93,18 @@ for (const rf of rustFiles) {
 }
 violations += warpViolations;
 if (warpViolations === 0) console.log("  [OK] Zero D2D/WARP bloat detected.");
+
+let pixelViolations = 0;
+const literalDecodeRe = /decode_image_rgba_bounded\([^)]*?,\s*\d[\d_]*\s*[,)]/gs;
+for (const rf of rustFiles) {
+  const raw = fs.readFileSync(rf, "utf8");
+  for (const m of raw.matchAll(literalDecodeRe)) {
+    console.error(`  [FAIL] Literal resize bound in ${rf}: ${m[0].replace(/\s+/g, " ").slice(0, 90)}`);
+    pixelViolations++;
+  }
+}
+violations += pixelViolations;
+if (pixelViolations === 0) console.log("  [OK] Zero literal resize bounds (master-pixel contract holds).");
 
 console.log(`=== [4/${totalSteps}] Checking frontend bundle size budgets & forbidden heavy npm packages ===`);
 let feViolations = 0;

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use tomoyo_core::image_decode::{
     decode_image_rgba_bounded, is_supported_image_path, probe_image_dimensions,
 };
+use tomoyo_core::pixel_contract::THUMB_MAX_EDGE;
 use tomoyo_core::reveal_file_in_file_manager;
 
 #[derive(Deserialize)]
@@ -116,6 +117,10 @@ fn run_merge_spec(spec_path: &Path) -> serde_json::Value {
             "ok": true,
             "width": composed.width,
             "height": composed.height,
+            "full_width": composed.full_width,
+            "full_height": composed.full_height,
+            "scale": composed.scale,
+            "downscaled": composed.downscaled,
             "bytes": saved_bytes,
             "path": saved_path.map(|p| p.to_string_lossy().into_owned()),
             "copied": copied,
@@ -187,7 +192,7 @@ fn run_merge_inspect(req_path: &Path) -> serde_json::Value {
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_else(|| p_str.clone());
             let (width, height) = probe_image_dimensions(p).unwrap_or((0, 0));
-            let thumb = decode_image_rgba_bounded(p, 160)
+            let thumb = decode_image_rgba_bounded(p, THUMB_MAX_EDGE)
                 .ok()
                 .and_then(|d| encode_rgba_png_data_url(d.width, d.height, &d.rgba))
                 .unwrap_or_default();

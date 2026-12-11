@@ -7,9 +7,9 @@ use tomoyo_core::image_decode::{
     decode_image_rgba_bounded, is_supported_image_path, probe_image_dimensions,
     resize_rgba_bilinear,
 };
+use tomoyo_core::pixel_contract::{MAX_MASTER_PIXELS, PROBE_MAX_EDGE, audit_master_downscale};
 
 const MAX_MERGE_INPUTS: usize = 36;
-const MAX_OUT_PIXELS: u64 = 64_000_000;
 
 fn def_layout() -> String { "vertical".into() }
 fn def_align() -> String { "fit".into() }
@@ -43,6 +43,9 @@ pub struct ComposedImage {
     pub height: u32,
     pub full_width: u32,
     pub full_height: u32,
+    /// Master-pixel contract: 1.0 means every source pixel survived.
+    pub scale: f64,
+    pub downscaled: bool,
     pub bgra: Vec<u8>,
     pub count: usize,
     pub transparent_bg: bool,
@@ -89,7 +92,7 @@ fn collect_sorted_inputs(spec: &MergeSpec) -> Result<Vec<(PathBuf, u32, u32)>, S
     let mut out = Vec::with_capacity(paths.len());
     for p in paths {
         let (w, h) = probe_image_dimensions(&p)
-            .or_else(|| decode_image_rgba_bounded(&p, 4096).ok().map(|d| (d.width, d.height)))
+            .or_else(|| decode_image_rgba_bounded(&p, PROBE_MAX_EDGE).ok().map(|d| (d.width, d.height)))
             .ok_or_else(|| format!("无法读取图片尺寸: {}", p.display()))?;
         out.push((p, w.max(1), h.max(1)));
     }
@@ -201,9 +204,11 @@ pub fn compose_merged_image(spec: &MergeSpec) -> Result<ComposedImage, String> {
     let (full_w, full_h, mut slots) = plan_layout(spec, &inputs);
 
     let mut scale = 1.0f64;
+    let mut budget_limited = false;
     let total_px = (full_w as u64) * (full_h as u64);
-    if total_px > MAX_OUT_PIXELS {
-        scale = scale.min((MAX_OUT_PIXELS as f64 / total_px as f64).sqrt());
+    if total_px > MAX_MASTER_PIXELS {
+        scale = scale.min((MAX_MASTER_PIXELS as f64 / total_px as f64).sqrt());
+        budget_limited = true;
     }
     if let Some(lim) = spec.max_dim.filter(|&m| m > 0)
         && (full_w > lim || full_h > lim)
@@ -212,6 +217,10 @@ pub fn compose_merged_image(spec: &MergeSpec) -> Result<ComposedImage, String> {
     }
     let out_w = ((full_w as f64 * scale).round() as u32).max(1);
     let out_h = ((full_h as f64 * scale).round() as u32).max(1);
+    let downscaled = scale < 0.9999;
+    if budget_limited {
+        audit_master_downscale("image_merge::compose_merged_image", (full_w, full_h), (out_w, out_h));
+    }
     let eff_radius = (spec.radius.min(240) as f64 * scale) as f32;
     if scale < 0.9999 {
         for s in &mut slots {
@@ -244,6 +253,8 @@ pub fn compose_merged_image(spec: &MergeSpec) -> Result<ComposedImage, String> {
         height: out_h,
         full_width: full_w,
         full_height: full_h,
+        scale,
+        downscaled,
         bgra: canvas,
         count: slots.len(),
         transparent_bg,

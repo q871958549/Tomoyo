@@ -1,5 +1,7 @@
 //! Win32 clipboard (`CF_DIB` / `CF_UNICODETEXT`) read & write helpers for `tomoyo-capture`.
 
+use tomoyo_core::pixel_contract::{MAX_MASTER_EDGE, MAX_MASTER_PIXELS};
+
 #[cfg(windows)]
 fn open_clipboard_with_retry() -> Result<(), String> {
     use windows::Win32::System::DataExchange::OpenClipboard;
@@ -121,7 +123,14 @@ pub fn read_clipboard_image_bgra() -> Option<(u32, u32, Vec<u8>)> {
             let h_px = hdr.biHeight.unsigned_abs();
             let bpp = hdr.biBitCount as usize;
             let top_down = hdr.biHeight < 0;
-            let out = if (bpp == 24 || bpp == 32) && w > 0 && h_px > 0 && w <= 8192 && h_px <= 8192 {
+            let pixels = (w as u64) * (h_px as u64);
+            let out = if (bpp == 24 || bpp == 32)
+                && w > 0
+                && h_px > 0
+                && w <= MAX_MASTER_EDGE
+                && h_px <= MAX_MASTER_EDGE
+                && pixels <= MAX_MASTER_PIXELS
+            {
                 let mut offset = hdr.biSize as usize;
                 if hdr.biCompression == 3 && hdr.biSize == 40 {
                     offset += 12;

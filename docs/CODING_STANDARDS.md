@@ -17,7 +17,7 @@
 
 ### 1.2 Rust 后端与原生 C Shim 模块职责约定
 - **协议层 `tomoyo-protocol`**：纯数据结构、Manifest、筛选类型、JSON-RPC v2 与 UI 原语；禁止任何 OS API、文件 I/O 或网络依赖。
-- **核心层 `tomoyo-core`**：路由引擎、配置 (`config*`)、工作流定义与 BYOM/BYOK LLM 管道 (`flows.rs` / `flows_llm.rs`)、热键诊断 (`hotkey_health.rs`)、安全与秘密存储（Linux `libsecret-1` + `linux_sys.c` / Windows DPAPI）、HTTP（Linux `libcurl` / Windows WinHTTP）、字体（`fontconfig` / Win32）与遥测（`/proc` / Win32）；不依赖 UI 窗口。
+- **核心层 `tomoyo-core`**：路由引擎、配置 (`config*`)、工作流定义与 BYOM/BYOK LLM 管道 (`flows.rs` / `flows_llm.rs`)、热键诊断 (`hotkey_health.rs`)、安全与秘密存储（Linux `libsecret-1` + `linux_sys.c` / Windows DPAPI）、HTTP（Linux `libcurl` / Windows WinHTTP）、字体（`fontconfig` / Win32）与遥测（`/proc` / Win32）；不依赖 UI 窗口。像素口径统一受 [母版像素契约](PIXEL_CONTRACT.md) 约束（`pixel_contract.rs` / `image_master.rs`），禁止在调用点再写字面量缩放上限。
 - **内置引擎 `tomoyo-providers`**：每个 Provider 独立文件或子目录（超过 400 行拆分为 `mod.rs` + 专责子文件）；支持 Linux XDG `.desktop`/`inotify`/`fd`+`plocate`/KWin 与 Windows Everything/UWP；`Provider::query()` 热路径严禁大文件全量读盘或同步网络请求。
 - **插件宿主 `tomoyo-plugin-host`**：发现 (`discovery.rs`)、进程隔离 (`job.rs` Linux 进程组 + `PR_SET_PDEATHSIG` / Windows Job Object / `process.rs`)、WASM 沙箱 (`wasm.rs`)、生命周期调度 (`host.rs`) 分离维护。
 - **桌面外壳 `tomoyo-app`**：
