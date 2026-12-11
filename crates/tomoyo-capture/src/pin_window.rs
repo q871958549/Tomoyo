@@ -68,16 +68,43 @@ impl PinState {
         }
     }
 
-    pub(crate) fn apply_zoom(&mut self, hwnd: HWND, cursor: Option<POINT>) {
+    pub(crate) fn apply_zoom(&mut self, hwnd: HWND, new_scale: f32, cursor: Option<POINT>) {
+        let old_scale = self.scale;
         let mut rc = RECT::default();
         unsafe { let _ = GetWindowRect(hwnd, &mut rc); }
-        let (nw, nh) = pin_view::window_size(self.img_w, self.img_h, self.scale);
-        let (vx, vy) = pin_view::clamp_view(self.img_w, self.img_h, self.scale, nw, nh, self.view_x, self.view_y);
+        let center = POINT {
+            x: rc.left + (rc.right - rc.left) / 2,
+            y: rc.top + (rc.bottom - rc.top) / 2,
+        };
+        let work = work_rect_for(center);
+        let (nw, nh) = pin_view::zoom_window(
+            self.img_w,
+            self.img_h,
+            new_scale,
+            ((work.right - work.left) as f32 * 0.82) as i32,
+            ((work.bottom - work.top) as f32 * 0.82) as i32,
+        );
+        let (nx, ny) = compute_pin_zoom_origin(rc, nw, nh, cursor, virtual_desktop_rect());
+        let inside = cursor.filter(|pt| pt.x >= rc.left && pt.x <= rc.right && pt.y >= rc.top && pt.y <= rc.bottom);
+        let (vx, vy) = match inside {
+            Some(pt) => pin_view::anchored_view(
+                (self.img_w, self.img_h),
+                (self.view_x, self.view_y),
+                (old_scale, new_scale),
+                (pt.x - nx, pt.y - ny),
+                (nw, nh),
+            ),
+            None => (0, 0),
+        };
+        self.scale = new_scale;
         self.view_x = vx;
         self.view_y = vy;
-        let (nx, ny) = compute_pin_zoom_origin(rc, nw, nh, cursor, virtual_desktop_rect());
+        // Capped pins keep their frame, so skip the redundant window move and just repaint.
+        let same_frame = nw == rc.right - rc.left && nh == rc.bottom - rc.top;
         unsafe {
-            let _ = SetWindowPos(hwnd, None, nx, ny, nw, nh, SWP_NOZORDER | SWP_NOACTIVATE);
+            if !same_frame || nx != rc.left || ny != rc.top {
+                let _ = SetWindowPos(hwnd, None, nx, ny, nw, nh, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
             let _ = InvalidateRect(Some(hwnd), None, false);
         }
     }
@@ -103,6 +130,26 @@ impl PinState {
             self.apply_opacity(hwnd);
         }
         unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+    }
+}
+
+/// Work area of the monitor under `anchor` (falls back to the primary screen metrics).
+fn work_rect_for(anchor: POINT) -> RECT {
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        if GetMonitorInfoW(MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() {
+            mi.rcWork
+        } else {
+            RECT {
+                left: 0,
+                top: 0,
+                right: GetSystemMetrics(SM_CXSCREEN).max(640),
+                bottom: GetSystemMetrics(SM_CYSCREEN).max(480),
+            }
+        }
     }
 }
 
@@ -155,15 +202,7 @@ pub fn run_pin_window_with_text(
         let mut cur = POINT::default();
         let _ = GetCursorPos(&mut cur);
         let anchor = if screen_x == i32::MIN { cur } else { POINT { x: screen_x, y: screen_y } };
-        let mut mi = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let work = if GetMonitorInfoW(MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() {
-            mi.rcWork
-        } else {
-            RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN).max(640), bottom: GetSystemMetrics(SM_CYSCREEN).max(480) }
-        };
+        let work = work_rect_for(anchor);
         let sw = (work.right - work.left).max(640) as f32;
         let sh = (work.bottom - work.top).max(480) as f32;
         let (init_scale, init_w, init_h) = pin_view::fit_pin(width, height, sw as i32, sh as i32);

@@ -102,12 +102,9 @@ impl PinState {
                     if self.click_through {
                         self.set_click_through(hwnd, false);
                     }
-                    self.scale = 1.0;
-                    self.view_x = 0;
-                    self.view_y = 0;
                     self.opacity_pct = 100;
                     self.apply_opacity(hwnd);
-                    self.apply_zoom(hwnd, None);
+                    self.apply_zoom(hwnd, 1.0, None);
                 }
                 CMD_CLOSE => { let _ = DestroyWindow(hwnd); }
                 _ => {}
@@ -210,12 +207,13 @@ impl PinState {
         if key_down(VK_MENU) || (!can_x && !can_y) {
             let mut cur = POINT::default();
             unsafe { let _ = GetCursorPos(&mut cur); }
-            let factor = if delta > 0 { 1.1 } else { 0.9 };
-            self.scale = (self.scale * factor).clamp(0.1, 4.0);
-            self.apply_zoom(hwnd, Some(cur));
+            self.apply_zoom(hwnd, pin_view::zoom_step(self.scale, delta), Some(cur));
             return;
         }
-        let step = ((132.0 / self.scale.max(0.05)).round() as i32).max(1);
+        // Sub-notch (precision wheel) deltas scroll proportionally instead of one full page step.
+        let notches = ((delta as f32).abs() / 120.0).clamp(0.2, 3.0);
+        let step = ((132.0 / self.scale.max(0.05)) * notches).round() as i32;
+        let step = step.max(1);
         let sign = if delta > 0 { -1 } else { 1 };
         if can_y && !(key_down(VK_SHIFT) && can_x) {
             self.scroll_by(hwnd, 0, sign * step);
