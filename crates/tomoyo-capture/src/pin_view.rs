@@ -49,7 +49,12 @@ pub fn zoom_window(img_w: u32, img_h: u32, scale: f32, max_w: i32, max_h: i32) -
 /// snapping a full 10% on every event (which is what made zooming feel like shaking).
 pub fn zoom_step(scale: f32, delta: i16) -> f32 {
     let notches = (delta as f32 / 120.0).clamp(-2.0, 2.0);
-    (scale * 1.1f32.powf(notches)).clamp(0.05, 8.0)
+    let next = (scale * 1.1f32.powf(notches)).clamp(0.05, 8.0);
+    // Crossing 100% snaps to exactly 1:1 so the pixel-crisp state is always one notch away.
+    if (scale < 1.0) != (next < 1.0) && (next - 1.0).abs() <= 0.06 {
+        return 1.0;
+    }
+    next
 }
 
 /// Largest useful scroll offset in source pixels.
@@ -196,6 +201,13 @@ mod tests {
         let after = (vx as f32 + 700.0 / new_scale, vy as f32 + 500.0 / new_scale);
         assert!((after.0 - before.0).abs() <= 1.5, "x drifted {before:?} -> {after:?}");
         assert!((after.1 - before.1).abs() <= 1.5, "y drifted {before:?} -> {after:?}");
+    }
+
+    #[test]
+    fn zoom_lands_on_pixel_exact_hundred_percent() {
+        assert_eq!(zoom_step(0.96, 120), 1.0);
+        assert_eq!(zoom_step(1.04, -120), 1.0);
+        assert!(zoom_step(0.80, 120) < 1.0);
     }
 
     #[test]

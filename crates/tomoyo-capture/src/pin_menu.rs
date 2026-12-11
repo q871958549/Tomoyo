@@ -64,7 +64,7 @@ impl PinState {
             let top_flag = if self.topmost { MF_STRING | MF_CHECKED } else { MF_STRING | MF_UNCHECKED };
             let _ = AppendMenuW(menu, top_flag, CMD_TOPMOST as usize, w!("窗口置顶 (Topmost)"));
             let _ = AppendMenuW(menu, MF_STRING, CMD_RESET as usize, w!("重置 100% 尺寸与不透明度"));
-            let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("滚轮滚动 · Alt+滚轮缩放 · PgUp/PgDn"));
+            let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("滚轮滚动 · Ctrl 缩放 · Alt 透明 · PgUp/PgDn"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, CMD_CLOSE as usize, w!("关闭贴图 (双击 / 中键 / Esc)"));
 
@@ -188,9 +188,9 @@ impl PinState {
         }
     }
 
-    /// Wheel: Ctrl dims, Alt zooms, otherwise a long pin scrolls its viewport.
+    /// Wheel scrolls a long pin; Ctrl zooms (the platform convention) and Alt dims.
     pub(crate) fn on_wheel(&mut self, hwnd: HWND, delta: i16) {
-        if key_down(VK_CONTROL) {
+        if key_down(VK_MENU) {
             let next = if delta > 0 {
                 self.opacity_pct.saturating_add(10).min(100)
             } else {
@@ -204,7 +204,7 @@ impl PinState {
         }
         let (cw, ch) = self.client_size(hwnd);
         let (can_x, can_y) = pin_view::can_scroll(self.img_w, self.img_h, self.scale, cw, ch);
-        if key_down(VK_MENU) || (!can_x && !can_y) {
+        if key_down(VK_CONTROL) || (!can_x && !can_y) {
             let mut cur = POINT::default();
             unsafe { let _ = GetCursorPos(&mut cur); }
             self.apply_zoom(hwnd, pin_view::zoom_step(self.scale, delta), Some(cur));
