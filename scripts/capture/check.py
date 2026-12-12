@@ -81,6 +81,22 @@ def at_end():
     return scroll_offset() == 1120 and loaded(14)
 
 
+def wheel_once(previous):
+    # A busy renderer can queue several wheel events and paint a full-page
+    # jump. Wait for this step to settle before sending another.
+    x('click', 5)
+    deadline = monotonic() + 6
+    last, changed = previous, monotonic()
+    while monotonic() < deadline:
+        current = scroll_offset()
+        if current != last:
+            last, changed = current, monotonic()
+        elif current is not None and current > previous and monotonic() - changed >= .25:
+            return current
+        sleep(.04)
+    raise TimeoutError(f'Wheel stalled at {previous}, last rendered offset {last}')
+
+
 def reference():
     # Twenty numbered cards plus a single header and footer.
     image = Image.new('RGB', (W, 48 + 20*80 + 32))
@@ -164,14 +180,13 @@ def capture(kind, browser, expected, first_page):
             x('mousemove', X0+330, Y0+245)
             sleep(.3)
             offsets = []
+            offset = scroll_offset()
+            assert offset is not None
             for _ in range(40):
-                x('click', 5)
-                sleep(.30)
-                offsets.append(scroll_offset())
-                if at_end():
+                if offset == 1120:
                     break
-                if len(offsets) >= 5 and len(set(offsets[-5:])) == 1:
-                    break
+                offset = wheel_once(offset)
+                offsets.append(offset)
             print(kind, 'wheel offsets', offsets)
         until(at_end, 20)
         sleep(.55)
