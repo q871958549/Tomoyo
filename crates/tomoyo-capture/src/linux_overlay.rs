@@ -9,12 +9,12 @@ use crate::linux_overlay_draw::on_draw;
 use crate::linux_overlay_input::{on_key_cb, on_mouse_cb};
 use crate::linux_record::{has_valid_monitor_token, RecAudio, RecFormat, RecordRequest};
 use crate::overlay_draw::{
-    build_toolbar_layout, precompute_dimmed, precompute_hover_dimmed, ToolbarCmd, ToolbarLayout,
+    build_toolbar_layout, ToolbarCmd, ToolbarLayout,
     ToolbarStyleState,
 };
 use crate::screen::{capture_virtual_desktop, DesktopSnapshot, ScreenRect};
 use crate::snap_detect::{build_linux_snap_context, SnapContext};
-use crate::snap_motion::{SnapMotion, SnapTickRequest};
+use crate::snap_motion::SnapMotion;
 use std::ffi::{c_char, c_int, c_void, CString};
 use tomoyo_core::{CaptureToolHotkeys, TomoyoConfig};
 
@@ -65,9 +65,7 @@ pub(super) struct OverlayState {
     pub snap_ctx: SnapContext,
     pub snap_motion: SnapMotion,
     pub start_time: std::time::Instant,
-    pub snap_timer_deadline: Option<std::time::Instant>,
-    pub dimmed: Vec<u8>,
-    pub hover_dimmed: Vec<u8>,
+    pub paint: crate::linux_overlay_damage::Paint,
     pub frame_buf: Vec<u8>,
     pub sel: Option<ScreenRect>,
     pub drag: Drag,
@@ -107,17 +105,6 @@ pub(super) struct OverlayState {
 impl OverlayState {
     pub(super) fn now_ms(&self) -> u64 {
         self.start_time.elapsed().as_millis() as u64
-    }
-
-    pub(super) fn schedule_snap_tick(&mut self, tick: SnapTickRequest) {
-        if let Some(ms) = tick.next_timer_ms {
-            let want = std::time::Instant::now() + std::time::Duration::from_millis(ms.max(10) as u64);
-            let need = self.snap_timer_deadline.is_none_or(|cur| want < cur);
-            if need {
-                self.snap_timer_deadline = Some(want);
-                unsafe { tomoyo_cap_schedule_redraw(ms.max(10) as c_int); }
-            }
-        }
     }
 
     pub(super) fn map_pt(&self, wx: i32, wy: i32) -> (i32, i32) {
@@ -202,9 +189,8 @@ impl OverlayState {
                 if let Annotation::Text { x, y, text, size, color, bold } = ann
                     && !text.trim().is_empty()
                     && let Ok(cs) = CString::new(text.as_str())
+                    && let Some(f) = crate::linux_overlay_draw::annotation_font(*size, *bold)
                 {
-                    let wt = if *bold { "Bold " } else { "Medium " };
-                    let f = CString::new(format!("sans-serif {wt}{}px", (*size).max(12))).unwrap();
                     let rgb = ((color.0 as u32) << 16) | ((color.1 as u32) << 8) | (color.2 as u32);
                     unsafe {
                         tomoyo_cap_bake_pango_text(
@@ -287,27 +273,23 @@ fn cursor_kind_for_handle(idx: usize) -> c_int {
     match idx { 0 | 7 => 3, 2 | 5 => 4, 1 | 6 => 5, 3 | 4 => 6, _ => 2 }
 }
 
-pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> {
-    let snap = capture_virtual_desktop()?;
-    let start_time = std::time::Instant::now();
-    let (mut snap_ctx, init_cursor) = build_linux_snap_context(&snap);
+pub(super) fn new_overlay(
+    mode: CaptureMode, snap: DesktopSnapshot, mut snap_ctx: SnapContext, init_cursor: (i32, i32),
+    cap: tomoyo_core::CaptureConfig, has_monitor_token: bool,
+) -> Box<OverlayState> {
     let initial_snap = snap_ctx.hover_at(&snap, init_cursor.0, init_cursor.1);
     let snap_motion = SnapMotion::new(initial_snap, 0);
-    let dimmed = precompute_dimmed(&snap.bgra);
-    let hover_dimmed = precompute_hover_dimmed(&snap.bgra);
-    let cfg = TomoyoConfig::load_or_create();
+    let paint = crate::linux_overlay_damage::Paint::new(&snap);
+
     let frame_buf = vec![0u8; snap.bgra.len()];
     let (w, h) = (snap.width, snap.height);
-    let cap = cfg.capture.with_plugin_overrides(cfg.plugin_settings.get(tomoyo_core::PLUGIN_CAPTURE));
-    let mut state = Box::new(OverlayState {
+    Box::new(OverlayState {
         mode,
         snap,
         snap_ctx,
         snap_motion,
-        start_time,
-        snap_timer_deadline: None,
-        dimmed,
-        hover_dimmed,
+        start_time: std::time::Instant::now(),
+        paint,
         frame_buf,
         sel: None,
         drag: Drag::None,
@@ -328,7 +310,7 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
         rec_fps: cap.record_fps,
         rec_audio: match cap.record_audio.as_str() { "system" => 1, "mic" => 2, "both" => 3, _ => 0 },
         rec_cursor: cap.record_cursor,
-        has_monitor_token: has_valid_monitor_token(),
+        has_monitor_token,
         ann_stack: AnnotationStack::default(),
         live_ann: None,
         pen_pts: Vec::new(),
@@ -342,7 +324,16 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
         hotkeys: cap.tool_hotkeys,
         outcome: CaptureOutcome::Done,
         win_dims: (w.max(1), h.max(1)),
-    });
+    })
+}
+
+pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> {
+    let snap = capture_virtual_desktop()?;
+    let (w, h) = (snap.width, snap.height);
+    let (ctx, cursor) = build_linux_snap_context(&snap);
+    let cfg = TomoyoConfig::load_or_create();
+    let cap = cfg.capture.with_plugin_overrides(cfg.plugin_settings.get(tomoyo_core::PLUGIN_CAPTURE));
+    let mut state = new_overlay(mode, snap, ctx, cursor, cap, has_valid_monitor_token());
     let ptr = &mut *state as *mut OverlayState as *mut c_void;
     unsafe { tomoyo_cap_win_run(w, h, 1, 0, 0, ptr, on_draw, on_key_cb, on_mouse_cb); }
     // GTK has destroyed and flushed the overlay. Keep the helper alive

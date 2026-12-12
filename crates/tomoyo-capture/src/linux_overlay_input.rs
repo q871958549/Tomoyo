@@ -9,9 +9,10 @@ use crate::export::copy_text_to_clipboard;
 use crate::linux_overlay::{
     tomoyo_cap_free, tomoyo_cap_prompt_text, tomoyo_cap_win_redraw, CaptureMode, Drag, OverlayState,
 };
+use crate::linux_overlay_damage::schedule_snap_tick;
 use crate::overlay_draw::{hit_test_handle, resize_rect_by_handle, ToolbarCmd};
 use crate::screen::ScreenRect;
-use std::ffi::{c_int, c_void, CStr, CString};
+use std::ffi::{c_int, c_void, CStr};
 use tomoyo_core::CaptureToolHotkeys;
 
 fn gdk_key_to_vk(kv: u32) -> Option<u8> {
@@ -24,6 +25,7 @@ fn gdk_key_to_vk(kv: u32) -> Option<u8> {
 
 pub(super) unsafe extern "C" fn on_key_cb(ctx: *mut c_void, kv: u32, state: u32) -> c_int {
     let st = unsafe { &mut *(ctx as *mut OverlayState) };
+    st.paint.reset();
     let is_release = (state & (1 << 30)) != 0;
     if matches!(kv, 0xFFE9 | 0xFFEA | 0xFFE7) {
         if st.sel.is_none() {
@@ -36,7 +38,7 @@ pub(super) unsafe extern "C" fn on_key_cb(ctx: *mut c_void, kv: u32, state: u32)
                 !is_release,
                 now_ms,
             );
-            st.schedule_snap_tick(tick);
+            schedule_snap_tick(tick);
             unsafe { tomoyo_cap_win_redraw(); }
         }
         return 0;
@@ -58,7 +60,7 @@ pub(super) unsafe extern "C" fn on_key_cb(ctx: *mut c_void, kv: u32, state: u32)
     if kv == 0xFF09 && st.sel.is_none() {
         let now_ms = st.now_ms();
         let tick = st.snap_motion.on_cycle_next(&mut st.snap_ctx, &st.snap, st.cursor.0, st.cursor.1, now_ms);
-        st.schedule_snap_tick(tick);
+        schedule_snap_tick(tick);
         unsafe { tomoyo_cap_win_redraw(); }
         return 0;
     }
@@ -152,6 +154,7 @@ pub(super) unsafe extern "C" fn on_mouse_cb(
     ctx: *mut c_void, kind: c_int, wx: c_int, wy: c_int, delta: c_int, btn: c_int,
 ) -> c_int {
     let st = unsafe { &mut *(ctx as *mut OverlayState) };
+    if kind != 5 { st.paint.reset(); }
     let (x, y) = st.map_pt(wx, wy);
     st.cursor = (x, y);
     match kind {
@@ -184,6 +187,8 @@ pub(super) unsafe extern "C" fn on_mouse_cb(
             if stable && before == (st.hovered_cmd, st.hovered_annot, st.hovered_ctrl, st.hovered_arrow_preview) {
                 return 0;
             }
+            if crate::linux_overlay_damage::Paint::queue(st) { return 0; }
+            st.paint.reset();
         }
         _ => {}
     }
@@ -227,7 +232,6 @@ fn handle_right_click(st: &mut OverlayState, x: i32, y: i32) -> c_int {
         st.record_open = st.mode == CaptureMode::Record;
         let now_ms = st.now_ms();
         st.snap_motion.reset_at(&mut st.snap_ctx, &st.snap, x, y, now_ms);
-        st.snap_timer_deadline = None;
         st.rebuild_layout();
         st.update_hover_cursor();
         return 0;
@@ -251,7 +255,7 @@ fn handle_left_down(st: &mut OverlayState, x: i32, y: i32, mod_state: c_int) -> 
                 st.ann_stack.selected = None;
                 let col = COLOR_PRESETS[st.color_idx];
                 if st.tool == ToolKind::Text {
-                    let pt = CString::new("输入标注文字").unwrap();
+                    let pt = c"输入标注文字";
                     let raw = unsafe { tomoyo_cap_prompt_text(pt.as_ptr()) };
                     if !raw.is_null() {
                         let txt = unsafe { CStr::from_ptr(raw) }.to_string_lossy().into_owned();
@@ -280,7 +284,6 @@ fn handle_left_down(st: &mut OverlayState, x: i32, y: i32, mod_state: c_int) -> 
     st.sel = None;
     st.drag = Drag::Creating(x, y);
     st.snap_motion.clear_pending();
-    st.snap_timer_deadline = None;
     st.rebuild_layout();
     0
 }
@@ -366,7 +369,7 @@ fn handle_move(st: &mut OverlayState, x: i32, y: i32, mod_state: c_int) {
             if st.sel.is_none() {
                 let now_ms = st.now_ms();
                 let tick = st.snap_motion.on_pointer_move(&mut st.snap_ctx, &st.snap, x, y, alt, now_ms);
-                st.schedule_snap_tick(tick);
+                schedule_snap_tick(tick);
             } else if st.hovered_cmd.is_none() { refresh_hover_linux(st, ctrl); return; }
             else { st.hovered_ctrl = None; st.hovered_annot = None; st.hovered_arrow_preview = None; }
             st.update_hover_cursor();

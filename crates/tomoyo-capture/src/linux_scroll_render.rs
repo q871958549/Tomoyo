@@ -138,7 +138,7 @@ pub(crate) fn paint_linux_hud(
         paint_rr_premul(buf, w, h, b.rect, 6.0, fill, stroke);
     }
     unsafe { tomoyo_cap_cairo_blit_bgra(cr, buf.as_ptr(), w, h, w, h); }
-    let fnt = CString::new("sans-serif 11.5px").unwrap();
+    let fnt = c"sans-serif 11.5px";
     let txt_rgb = if dot_kind == 2 { 0xF59E0B } else { rgb_u32(pal.text) };
     if let Ok(cs) = CString::new(metrics) {
         unsafe { tomoyo_cap_pango_draw(cr, fnt.as_ptr(), txt_rgb, 0, 0, cs.as_ptr(), 27.0, 0.0, (btns[0].rect.x - 31) as f64, h as f64); }
@@ -219,5 +219,5 @@ pub(crate) fn paint_linux_preview(cr: *mut c_void, w: i32, h: i32, p: &Preview) 
         return;
     };
     if let Ok(cs) = CString::new(p.info.as_str()) { unsafe { tomoyo_cap_pango_draw(cr, fnt.as_ptr(), rgb_u32(pal.text), 0, 0, cs.as_ptr(), (badge.x + 6) as f64, badge.y as f64, (badge.w - 10) as f64, badge.h as f64); } }
-    if let Ok(cs) = CString::new("−") { unsafe { tomoyo_cap_pango_draw(cr, fnt.as_ptr(), rgb_u32(pal.muted), 1, 0, cs.as_ptr(), tog.x as f64, tog.y as f64, tog.w as f64, tog.h as f64); } }
+    unsafe { tomoyo_cap_pango_draw(cr, fnt.as_ptr(), rgb_u32(pal.muted), 1, 0, c"−".as_ptr(), tog.x as f64, tog.y as f64, tog.w as f64, tog.h as f64); }
 }

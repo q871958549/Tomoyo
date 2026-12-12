@@ -9,7 +9,11 @@ export XDG_RUNTIME_DIR="$dir/runtime" TOMOYO_DATA_DIR="$dir/tomoyo" TMPDIR="$dir
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 unset WAYLAND_DISPLAY SESSION_MANAGER XAUTHORITY DBUS_SESSION_BUS_ADDRESS
 export PYTHONDONTWRITEBYTECODE=1 LANG=C.UTF-8 LC_ALL=C.UTF-8 XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 NO_AT_BRIDGE=1 TOMOYO_SCROLL_TRACE=1
-Xvfb -displayfd 1 -screen 0 1280x900x24 -nolisten tcp -noreset >"$dir/display" 2>"$dir/xlog" &
+screen=(-screen 0 1280x900x24)
+if [[ "${CAPTURE_LATENCY:-}" == 2k ]]; then
+  screen=(-screen 0 2560x1440x24 -fakescreenfps 200)
+fi
+Xvfb -displayfd 1 "${screen[@]}" -nolisten tcp -noreset >"$dir/display" 2>"$dir/xlog" &
 xpid=$!
 cleanup() {
   kill "$xpid" 2>/dev/null || true

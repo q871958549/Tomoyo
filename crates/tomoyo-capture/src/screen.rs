@@ -1,6 +1,7 @@
 //! Per-Monitor V2 DPI-aware virtual desktop snapshot (`BitBlt` BGRA DIB) & window snap geometry.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(C)]
 pub struct ScreenRect {
     pub x: i32,
     pub y: i32,

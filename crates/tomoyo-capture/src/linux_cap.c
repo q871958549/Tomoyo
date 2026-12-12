@@ -24,7 +24,26 @@ typedef struct {
     cap_key_cb on_key;
     cap_mouse_cb on_mouse;
     cap_cmd_cb on_cmd;
+    guint snap_tick;
+    int (*advance)(void *);
 } cap_win_t;
+
+// Only the fullscreen drawing area owns the snap clock. Pin windows and
+// modal dialogs must not redirect its damage or keep the callback alive.
+static cap_win_t *overlay;
+static gboolean on_snap_tick(GtkWidget *area, GdkFrameClock *clock, gpointer data) {
+    (void)area; (void)clock;
+    cap_win_t *c = data;
+    if (c->advance(c->ctx)) return G_SOURCE_CONTINUE;
+    c->snap_tick = 0;
+    return G_SOURCE_REMOVE;
+}
+void tomoyo_cap_request_tick(int (*advance)(void *)) {
+    cap_win_t *c = overlay;
+    if (!c || c->snap_tick) return;
+    c->advance = advance;
+    c->snap_tick = gtk_widget_add_tick_callback(c->darea, on_snap_tick, c, NULL);
+}
 
 void tomoyo_cap_free(void *p) { if (p) free(p); }
 
@@ -239,7 +258,11 @@ void *tomoyo_cap_win_run(
             g_object_unref(cur);
         }
     }
+    cap_win_t *previous = overlay;
+    if (fullscreen) overlay = c;
     gtk_main();
+    overlay = previous;
+    if (c->snap_tick) gtk_widget_remove_tick_callback(c->darea, c->snap_tick);
     gtk_widget_hide(c->win);
     tomoyo_cap_detach_fullscreen_overlay(&wl_ovl);
     gtk_widget_destroy(c->win);
@@ -248,6 +271,19 @@ void *tomoyo_cap_win_run(
     if (gd) gdk_display_sync(gd);
     free(c);
     return NULL;
+}
+void tomoyo_cap_damage(const GdkRectangle *rects, size_t count, int w, int h) {
+    if (!overlay) return;
+    GtkWidget *area = overlay->darea;
+    // Convert snapshot pixels to logical widget coordinates. Round
+    // outwards and keep the samples used by Cairo at fractional scales.
+    double sx = (double)gtk_widget_get_allocated_width(area) / w;
+    double sy = (double)gtk_widget_get_allocated_height(area) / h;
+    for (size_t i = 0; i < count; i++) {
+        const GdkRectangle *r = &rects[i];
+        int x = (int)(r->x * sx), y = (int)(r->y * sy);
+        gtk_widget_queue_draw_area(area, x-2, y-2, (int)(r->width * sx)+6, (int)(r->height * sy)+6);
+    }
 }
 void tomoyo_cap_win_redraw(void) {
     GList *tops = gtk_window_list_toplevels();

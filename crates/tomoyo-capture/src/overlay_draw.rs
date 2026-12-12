@@ -34,8 +34,8 @@ pub fn compose_overlay_pixels(
     wheel_hud: Option<&str>,
 ) {
     compose_overlay_pixels_ex(
-        dst, snap, dimmed, hover_dimmed, sel, hover_snap, annotations, selected_ann, hovered_ann,
-        live_ann, cursor, show_loupe, fast_moving, layout, hovered_cmd, wheel_hud, false,
+        dst, snap, if sel.is_some() { dimmed } else { hover_dimmed }, sel, hover_snap, annotations, selected_ann, hovered_ann,
+        live_ann, cursor, show_loupe, fast_moving, layout, hovered_cmd, wheel_hud, false, false,
     );
 }
 
@@ -43,8 +43,7 @@ pub fn compose_overlay_pixels(
 pub fn compose_overlay_pixels_ex(
     dst: &mut [u8],
     snap: &DesktopSnapshot,
-    dimmed: &[u8],
-    hover_dimmed: &[u8],
+    shade: &[u8],
     sel: Option<ScreenRect>,
     hover_snap: Option<ScreenRect>,
     annotations: &[Annotation],
@@ -58,14 +57,11 @@ pub fn compose_overlay_pixels_ex(
     hovered_cmd: Option<ToolbarCmd>,
     wheel_hud: Option<&str>,
     rec_first_hint: bool,
+    defer_loupe: bool,
 ) {
     let (w, h) = (snap.width, snap.height);
     let stride = (w as usize) * 4;
-    if sel.is_some() {
-        dst.copy_from_slice(dimmed);
-    } else {
-        dst.copy_from_slice(hover_dimmed);
-    }
+    dst.copy_from_slice(shade);
 
     let avoid_loupe = show_loupe.then(|| loupe_rect(cursor, w, h));
     if let Some(r_raw) = sel.or(hover_snap) {
@@ -102,29 +98,15 @@ pub fn compose_overlay_pixels_ex(
                     }
                 }
             }
-            let border_col = if sel.is_some() { AnnotColor(0x3B, 0x82, 0xF6) } else { AnnotColor(0x38, 0xBD, 0xF8) };
-            let outer = ScreenRect::from_points(
-                (r.x - 1).max(0),
-                (r.y - 1).max(0),
-                (r.right() + 1).min(w),
-                (r.bottom() + 1).min(h),
-            );
-            stroke_box(dst, w, h, outer, 1, AnnotColor(0x0B, 0x0F, 0x19));
-            stroke_box(dst, w, h, r, 2, border_col);
-            if sel.is_some() {
-                draw_box_handles(dst, w, h, r, border_col, 1.0, &active_box_handles(r));
-                let badge = dim_badge_rect(r, w);
-                fill_rounded_rect_aa(dst, w, h, badge, 6.0, AnnotColor(0x14, 0x16, 0x1E), 0.90);
-                stroke_rounded_rect_aa(dst, w, h, badge, 6.0, 1.0, AnnotColor(0x38, 0x3D, 0x4F), 0.9);
-            } else {
-                draw_hover_snap_accents(dst, w, h, r, cursor, avoid_loupe);
+            draw_capture_border(dst, w, h, r, sel.is_some());
+            if sel.is_none() && !defer_loupe {
+                draw_hover_badge(dst, w, h, r, snap_badge_rect_avoiding(r, w, h, avoid_loupe));
             }
         }
     }
 
-    if show_loupe {
-        draw_crosshair_guides(dst, w, h, cursor, loupe_rect(cursor, w, h), fast_moving);
-        draw_magnifier_pixels(dst, snap, cursor);
+    if show_loupe && !defer_loupe {
+        draw_pointer(dst, snap, cursor, fast_moving);
     }
     if let Some(br) = layout.main_bar { draw_capsule(dst, w, h, br, 10.0); }
     if let Some(sr) = layout.sub_bar { draw_capsule(dst, w, h, sr, 9.0); }
@@ -196,13 +178,37 @@ pub fn compose_overlay_pixels_ex(
     }
 }
 
+pub(crate) fn draw_capture_border(dst: &mut [u8], w: i32, h: i32, r: ScreenRect, selected: bool) {
+    let border_col = if selected { AnnotColor(0x3B, 0x82, 0xF6) } else { AnnotColor(0x38, 0xBD, 0xF8) };
+    let outer = ScreenRect::from_points(
+        (r.x - 1).max(0),
+        (r.y - 1).max(0),
+        (r.right() + 1).min(w),
+        (r.bottom() + 1).min(h),
+    );
+    stroke_box(dst, w, h, outer, 1, AnnotColor(0x0B, 0x0F, 0x19));
+    stroke_box(dst, w, h, r, 2, border_col);
+    if selected {
+        draw_box_handles(dst, w, h, r, border_col, 1.0, &active_box_handles(r));
+        let badge = dim_badge_rect(r, w);
+        fill_rounded_rect_aa(dst, w, h, badge, 6.0, AnnotColor(0x14, 0x16, 0x1E), 0.90);
+        stroke_rounded_rect_aa(dst, w, h, badge, 6.0, 1.0, AnnotColor(0x38, 0x3D, 0x4F), 0.9);
+    } else {
+        draw_hover_snap_accents(dst, w, h, r);
+    }
+}
+
+pub(crate) fn draw_pointer(dst: &mut [u8], snap: &DesktopSnapshot, cursor: (i32, i32), fast: bool) {
+    let (w, h) = (snap.width, snap.height);
+    draw_crosshair_guides(dst, w, h, cursor, loupe_rect(cursor, w, h), fast);
+    draw_magnifier_pixels(dst, snap, cursor);
+}
+
 fn draw_hover_snap_accents(
     dst: &mut [u8],
     w: i32,
     h: i32,
     r: ScreenRect,
-    _cursor: (i32, i32),
-    avoid_loupe: Option<ScreenRect>,
 ) {
     if r.w >= 12 && r.h >= 12 {
         let inner = ScreenRect { x: r.x + 2, y: r.y + 2, w: r.w - 4, h: r.h - 4 };
@@ -212,7 +218,10 @@ fn draw_hover_snap_accents(
         fill_box_alpha(dst, w, h, ScreenRect { x: inner.x, y: inner.y + 1, w: 1, h: (inner.h - 2).max(0) }, hi, 72);
         fill_box_alpha(dst, w, h, ScreenRect { x: inner.right() - 1, y: inner.y + 1, w: 1, h: (inner.h - 2).max(0) }, hi, 72);
     }
-    let badge = snap_badge_rect_avoiding(r, w, h, avoid_loupe);
+}
+
+// Opaque corner accents are painted last so they stay above a moving badge.
+pub(crate) fn draw_hover_badge(dst: &mut [u8], w: i32, h: i32, r: ScreenRect, badge: ScreenRect) {
     fill_rounded_rect_aa(dst, w, h, badge, 6.0, AnnotColor(0x10, 0x14, 0x1E), 0.94);
     stroke_rounded_rect_aa(dst, w, h, badge, 6.0, 1.0, AnnotColor(0x38, 0xBD, 0xF8), 0.9);
     let arm = (r.w.min(r.h) / 5).clamp(8, 16);
@@ -261,6 +270,7 @@ pub fn wheel_hud_rect(cursor: (i32, i32), w: i32, h: i32) -> ScreenRect {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn precompute_dimmed(bgra: &[u8]) -> Vec<u8> {
     scale_dimmed_bgra(bgra, 154)
 }
@@ -271,13 +281,17 @@ pub fn precompute_hover_dimmed(bgra: &[u8]) -> Vec<u8> {
 
 fn scale_dimmed_bgra(bgra: &[u8], factor_256: u16) -> Vec<u8> {
     let mut out = bgra.to_vec();
+    dim_pixels(&mut out, factor_256);
+    out
+}
+
+pub(crate) fn dim_pixels(out: &mut [u8], factor_256: u16) {
     for px in out.as_chunks_mut::<4>().0 {
         px[0] = ((px[0] as u16 * factor_256) >> 8) as u8;
         px[1] = ((px[1] as u16 * factor_256) >> 8) as u8;
         px[2] = ((px[2] as u16 * factor_256) >> 8) as u8;
         px[3] = 255;
     }
-    out
 }
 
 pub fn loupe_rect(cursor: (i32, i32), screen_w: i32, screen_h: i32) -> ScreenRect {

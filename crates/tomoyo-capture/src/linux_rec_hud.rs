@@ -80,7 +80,7 @@ pub fn run_recording_hud_loop(
         resized_mode: 0,
     });
     hud.rebuild_buttons();
-    let title = CString::new("Tomoyo 录屏控制").unwrap();
+    let title = c"Tomoyo 录屏控制";
     let ptr = &mut *hud as *mut HudState as *mut c_void;
     unsafe {
         tomoyo_cap_rec_hud_run(
@@ -219,7 +219,7 @@ unsafe extern "C" fn hud_draw_cb(ctx: *mut c_void, cr: *mut c_void, w: c_int, h:
         3 => format!("已保存 · {:02}:{:02} · {:.1} MB", secs / 60, secs % 60, mb),
         _ => st.shared.status_note.lock().ok().and_then(|g| g.clone()).unwrap_or_else(|| "录屏已取消".into()),
     };
-    let fnt = CString::new("sans-serif 12px").unwrap();
+    let fnt = c"sans-serif 12px";
     let txt_w = match m { 3 => (w - 260).max(80), 4 => (w - 74).max(120), _ => (w - 208).max(80) };
     if let Ok(cs) = CString::new(label) {
         unsafe { tomoyo_cap_pango_draw(cr, fnt.as_ptr(), 0xF8FAFC, 0, 0, cs.as_ptr(), 30.0, 0.0, txt_w as f64, h as f64); }

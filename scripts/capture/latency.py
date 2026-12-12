@@ -16,6 +16,8 @@ def measure(binary, x, window, until):
         wid, _, _ = until(lambda: window('--pid', overlay.pid))
         x('windowfocus', wid, 'mousemove', 320, 240)
         handle = connection.create_resource_object('window', wid)
+        size = handle.get_geometry()
+        print(f'X11 overlay {size.width}x{size.height}, timings end at the first damage notification')
         tag = handle.damage_create(damage.DamageReportRawRectangles)
         connection.sync()
 

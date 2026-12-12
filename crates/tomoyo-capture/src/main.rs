@@ -23,6 +23,8 @@ mod linux_clip;
 #[cfg(target_os = "linux")]
 mod linux_overlay;
 #[cfg(target_os = "linux")]
+mod linux_overlay_damage;
+#[cfg(target_os = "linux")]
 mod linux_overlay_draw;
 #[cfg(target_os = "linux")]
 mod linux_overlay_input;
