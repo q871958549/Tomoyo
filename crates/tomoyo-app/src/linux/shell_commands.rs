@@ -264,6 +264,7 @@ impl AppCore {
             "reload:4" => {
                 let cfg = self.config.read().map(|c| c.clone()).unwrap_or_default();
                 self.hotkeys.register_all(&cfg, &self.plugin_host);
+                self.sync_auto_yield_hotkeys();
             }
             "reload:5" => {
                 tracing::info!("Updater requested graceful shutdown; exiting Tomoyo cleanly");
@@ -306,6 +307,17 @@ impl AppCore {
         }
     }
 
+    pub(super) fn sync_auto_yield_hotkeys(&mut self) {
+        if self.is_visible() || self.hotkeys.is_paused() {
+            return;
+        }
+        let want_yield = crate::linux::hotkey_avoid::should_avoid_hotkey(false);
+        if want_yield != self.hotkeys.is_auto_yielded() {
+            let cfg = self.config.read().map(|c| c.clone()).unwrap_or_default();
+            self.hotkeys.set_auto_yielded(want_yield, &cfg, &self.plugin_host);
+        }
+    }
+
     fn reload_config_and_all(&mut self, force_providers: bool) {
         let fresh = TomoyoConfig::load_or_create();
         self.lang = fresh.lang();
@@ -324,6 +336,7 @@ impl AppCore {
             &cfg_clone.super_panel.excluded_apps,
         );
         self.hotkeys.register_all(&cfg_clone, &self.plugin_host);
+        self.sync_auto_yield_hotkeys();
         if !self.ui.is_null()
             && let Ok(t) = CString::new(format!("Tomoyo ({})", self.hotkeys.active_label))
         {

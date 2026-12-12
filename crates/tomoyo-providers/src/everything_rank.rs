@@ -205,12 +205,16 @@ mod tests {
         let cfg = Arc::new(RwLock::new(TomoyoConfig::default()));
         let prov = EverythingProvider::new(cfg);
 
-        for (label, raw, filter) in [
-            ("global_1118", "1118", SearchFilter::All),
-            ("global_as", "as", SearchFilter::All),
-            ("filter_pdf", "", SearchFilter::Pdf),
+        for (label, ctx) in [
+            ("global_1118", QueryContext::new("1118", 1, 10).with_filter(SearchFilter::All)),
+            (
+                "dedicated_as",
+                QueryContext::new("f as", 1, 10)
+                    .with_keyword("f", "as")
+                    .with_filter(SearchFilter::All),
+            ),
+            ("filter_pdf", QueryContext::new("", 1, 10).with_filter(SearchFilter::Pdf)),
         ] {
-            let ctx = QueryContext::new(raw, 1, 10).with_filter(filter);
             let items = prov.query(&ctx);
             println!("=== {label} ({} hits) ===", items.len());
             for (i, it) in items.iter().take(6).enumerate() {
@@ -218,5 +222,11 @@ mod tests {
             }
             assert!(!items.is_empty(), "{label} should return live Everything hits");
         }
+        // 2-char ASCII unprefixed global queries intentionally skip Everything IPC (v2.4.1).
+        assert!(
+            prov.query(&QueryContext::new("as", 1, 10).with_filter(SearchFilter::All))
+                .is_empty(),
+            "global 2-char ASCII should skip Everything IPC"
+        );
     }
 }

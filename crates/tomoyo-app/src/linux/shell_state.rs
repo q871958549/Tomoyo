@@ -224,9 +224,12 @@ impl AppCore {
                 c.hotkeys.register_all(&cfg, &plugin_host);
                 c.hotkeys.set_handler(|act| {
                     with_current_core(|st| {
+                        if st.hotkeys.is_paused() {
+                            return;
+                        }
                         let is_sp = matches!(act, HotkeyAction::SuperPanel);
                         let toggle_visible = matches!(act, HotkeyAction::ToggleMain) && st.is_visible();
-                        if !toggle_visible && crate::linux::hotkey_avoid::should_avoid_hotkey(is_sp) {
+                        if !toggle_visible && (st.hotkeys.is_auto_yielded() || crate::linux::hotkey_avoid::should_avoid_hotkey(is_sp)) {
                             return;
                         }
                         match act {

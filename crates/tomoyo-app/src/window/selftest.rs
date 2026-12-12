@@ -1,7 +1,6 @@
 //! Lifecycle (theme/language/hibernation/shutdown), self-test, and hot-reload synchronization.
 
 use super::bootstrap::{apply_cue_banner, apply_dwm_attributes};
-use super::input::{register_all_hotkeys, unregister_all_hotkeys};
 use super::{mi_collect, AppShell, TIMER_HIBERNATE};
 use crate::actions::spawn_settings_window_at;
 use crate::renderer::{
@@ -250,20 +249,20 @@ impl AppShell {
             self.sync_clipboard_listener();
             self.sync_super_panel_hook();
             if (force_provider_reload || hotkeys_changed) && !self.hotkeys_paused {
-                unregister_all_hotkeys(self.hwnd);
-                let (active, conflict, plug_hks, flow_hks) = register_all_hotkeys(self.hwnd, &cfg_for_hk, &self.plugin_host);
-                self.hotkey_label = active;
-                self.hotkey_conflict = conflict;
-                self.plugin_hotkeys = plug_hks;
-                self.flow_hotkeys = flow_hks;
-                if let Some(tray) = &mut self.tray {
-                    tray.update_tooltip(&self.hotkey_label);
+                super::hotkey_avoid::sync_hotkey_avoidance(
+                    cfg_for_hk.suspend_hotkeys_in_fullscreen,
+                    &cfg_for_hk.hotkey_excluded_apps,
+                );
+                if !self.hotkeys_auto_yielded {
+                    self.apply_registered_hotkeys();
                 }
+                self.sync_auto_yield_hotkeys();
             } else if avoidance_changed {
                 super::hotkey_avoid::sync_hotkey_avoidance(
                     cfg_for_hk.suspend_hotkeys_in_fullscreen,
                     &cfg_for_hk.hotkey_excluded_apps,
                 );
+                self.sync_auto_yield_hotkeys();
             }
         }
         if unsafe { IsWindowVisible(self.hwnd).as_bool() } {

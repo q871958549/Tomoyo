@@ -116,7 +116,7 @@ fn query_foreground_state() -> (bool, String) {
 }
 
 fn is_shell_app(app: &str) -> bool {
-    matches!(app, "" | "plasmashell" | "kwin" | "kwin_wayland" | "kwin_x11" | "tomoyo")
+    matches!(app, "" | "plasmashell" | "kwin" | "kwin_wayland" | "kwin_x11" | "tomoyo" | "_tomoyo_rd_cm")
 }
 
 pub(super) fn should_yield_for_state(
@@ -159,9 +159,12 @@ mod tests {
 
     #[test]
     fn yields_for_exe_stripped_excluded_apps_and_fullscreen_only() {
-        let ex = normalize_list(&["RayLink.exe".into(), "rustdesk.exe".into()]);
+        let ex = normalize_list(&["RayLink.exe".into(), "rustdesk.exe".into(), "todesk".into(), "xfreerdp".into()]);
         let sp = normalize_list(&["blender".into()]);
         assert_eq!(should_yield_for_state(false, "rustdesk", true, &ex, &sp, false), Some("excluded_app"));
+        assert_eq!(should_yield_for_state(false, "todesk", true, &ex, &sp, false), Some("excluded_app"));
+        assert_eq!(should_yield_for_state(false, "xfreerdp", true, &ex, &sp, false), Some("excluded_app"));
+        assert_eq!(should_yield_for_state(false, "_tomoyo_rd_cm", true, &ex, &sp, false), None);
         assert_eq!(should_yield_for_state(false, "blender", true, &ex, &sp, false), None);
         assert_eq!(should_yield_for_state(false, "blender", true, &ex, &sp, true), Some("excluded_app"));
         assert_eq!(should_yield_for_state(true, "mpv", true, &ex, &sp, false), Some("fullscreen"));

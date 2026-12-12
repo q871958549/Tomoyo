@@ -164,6 +164,8 @@ impl AppShell {
             hotkey_conflict = conflict;
             plugin_hotkeys = plug_hks;
             flow_hotkeys = flow_hks;
+            super::hotkey_avoid::install_foreground_watch(hwnd);
+            super::hotkey_avoid::register_session_notify(hwnd);
             Some(TrayIcon::install(hwnd, &hotkey_label))
         } else {
             None
@@ -216,6 +218,7 @@ impl AppShell {
             hotkey_label,
             hotkey_conflict,
             hotkeys_paused: false,
+            hotkeys_auto_yielded: false,
             plugin_hotkeys,
             tray_plugin_actions: Vec::new(),
             flow_hotkeys,

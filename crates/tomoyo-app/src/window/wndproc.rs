@@ -17,10 +17,10 @@ use super::{
     AppShell, HOTKEY_ID, HOTKEY_SUPER_PANEL_ID, TIMER_CLEAR_TOAST, TIMER_FADE_HIDE,
     TIMER_FOCUS_GUARD, TIMER_HIBERNATE,
     TIMER_LAUNCH_HIDE, TIMER_LAUNCH_TICK, TIMER_SETTINGS_HIDE, WM_APP_CONFIG_SAVED,
-    WM_APP_EDIT_KEY, WM_APP_FLOW_DONE, WM_APP_LAUNCH_DONE, WM_APP_PASTE_INTERCEPT,
-    WM_APP_PLUGIN_EVENT_DONE, WM_APP_PLUGIN_EXEC_DONE, WM_APP_RESULTS_READY,
-    WM_APP_SHOW_CONTEXT_MENU,
-    WM_APP_UPDATE_INSTALLED, WM_APP_UPDATE_READY, WM_APP_WAKE_EXISTING,
+    WM_APP_EDIT_KEY, WM_APP_FG_CHANGED, WM_APP_FLOW_DONE, WM_APP_LAUNCH_DONE,
+    WM_APP_PASTE_INTERCEPT, WM_APP_PLUGIN_EVENT_DONE, WM_APP_PLUGIN_EXEC_DONE,
+    WM_APP_RESULTS_READY, WM_APP_SHOW_CONTEXT_MENU, WM_APP_UPDATE_INSTALLED,
+    WM_APP_UPDATE_READY, WM_APP_WAKE_EXISTING,
 };
 use crate::icons::WM_APP_ICON_READY;
 use crate::preview_loader::WM_APP_PREVIEW_READY;
@@ -43,6 +43,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_COMMAND,
     WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ENDSESSION, WM_ENTERSIZEMOVE, WM_ERASEBKGND,
     WM_EXITSIZEMOVE, WM_FONTCHANGE, WM_GETMINMAXINFO, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_WTSSESSION_CHANGE, WTS_CONSOLE_CONNECT, WTS_REMOTE_CONNECT, WTS_SESSION_UNLOCK,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCRBUTTONUP, WM_PAINT, WM_RBUTTONUP,
     WM_SETCURSOR, WM_SIZE, WM_TIMER,
 };
@@ -130,32 +131,34 @@ pub(super) unsafe extern "system" fn main_wndproc(
                 }
                 4 => {
                     if !app.hotkeys_paused {
+                        app.hotkeys_auto_yielded = false;
                         let cfg = app.config.read().unwrap().clone();
                         unregister_all_hotkeys(hwnd);
                         let (active, _, plug_hks, flow_hks) =
                             register_all_hotkeys(hwnd, &cfg, &app.plugin_host);
                         app.plugin_hotkeys = plug_hks;
                         app.flow_hotkeys = flow_hks;
-                        if let Some(t) = app.tray.as_mut() {
-                            t.update_tooltip(&active);
-                        }
+                        if let Some(t) = app.tray.as_mut() { t.update_tooltip(&active); }
+                        app.sync_auto_yield_hotkeys();
                     }
                 }
-                3 => unregister_all_hotkeys(hwnd),
+                3 => { app.hotkeys_auto_yielded = false; unregister_all_hotkeys(hwnd); }
                 2 => app.on_clipboard_db_external_change(),
                 1 => {
                     app.reload_config_and_all();
+                    app.sync_auto_yield_hotkeys();
                     app.show_toast(app.lang.pick("设置与插件已同步生效", "Settings & plugins synced"));
                 }
                 _ => {
                     app.reload_config_from_settings();
+                    app.sync_auto_yield_hotkeys();
                     app.show_toast(app.lang.pick("设置已实时同步生效", "Settings synced live"));
                 }
             }
             LRESULT(0)
         }
         WM_HOTKEY => {
-            if app.hotkeys_paused || super::hotkey_avoid::should_avoid_hotkey(hwnd) {
+            if app.hotkeys_paused || app.hotkeys_auto_yielded || super::hotkey_avoid::should_avoid_hotkey(hwnd) {
                 return LRESULT(0);
             }
             match wparam.0 as i32 {
@@ -227,6 +230,14 @@ pub(super) unsafe extern "system" fn main_wndproc(
         WM_APP_SHOW_CONTEXT_MENU => { app.show_launcher_context_menu(wparam.0 != 0); LRESULT(0) }
         WM_APP_PLUGIN_EVENT_DONE => { super::plugin_hotkeys::on_async_plugin_event_done(app); LRESULT(0) }
         WM_APP_PLUGIN_EXEC_DONE => { app.on_async_plugin_exec_done(); LRESULT(0) }
+        WM_APP_FG_CHANGED => { app.sync_auto_yield_hotkeys(); LRESULT(0) }
+        WM_WTSSESSION_CHANGE => {
+            if matches!(wparam.0 as u32, WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT | WTS_SESSION_UNLOCK) {
+                tracing::info!(event = wparam.0, "WTS session restored; syncing hotkeys & mouse hook");
+                app.on_wts_session_restored();
+            }
+            LRESULT(0)
+        }
         WM_APP_SP_ARM => { app.on_super_panel_arm(wparam.0 as u32, lparam.0 as u8); LRESULT(0) }
         WM_APP_SP_FIRE => { app.on_super_panel_fire_click(); LRESULT(0) }
         WM_APP_SP_PROBED => { app.on_super_panel_probed(); LRESULT(0) }
@@ -264,6 +275,8 @@ pub(super) unsafe extern "system" fn main_wndproc(
         }
         WM_DESTROY => {
             app.shutdown_clean();
+            super::hotkey_avoid::uninstall_foreground_watch();
+            super::hotkey_avoid::unregister_session_notify(hwnd);
             unregister_all_hotkeys(hwnd);
             unsafe {
                 let _ = RemoveClipboardFormatListener(hwnd);

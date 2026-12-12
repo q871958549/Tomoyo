@@ -122,6 +122,13 @@ pub fn default_hotkey_excluded_apps() -> Vec<String> {
             "parsec".into(),
             "anydesk".into(),
             "sunloginclient".into(),
+            "sunlogin".into(),
+            "todesk".into(),
+            "raylink".into(),
+            "xfreerdp".into(),
+            "wlfreerdp".into(),
+            "krdc".into(),
+            "nxplayer".into(),
         ]
     }
     #[cfg(not(target_os = "linux"))]
@@ -135,6 +142,8 @@ pub fn default_hotkey_excluded_apps() -> Vec<String> {
             "todesk.exe".into(),
             "sunloginclient.exe".into(),
             "anydesk.exe".into(),
+            "nxplayer.exe".into(),
+            "vncviewer.exe".into(),
         ]
     }
 }

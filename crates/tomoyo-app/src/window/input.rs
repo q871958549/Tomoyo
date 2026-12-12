@@ -204,29 +204,43 @@ impl AppShell {
         self.invalidate();
     }
 
+    pub(super) fn apply_registered_hotkeys(&mut self) {
+        let cfg = self.config.read().map(|c| c.clone()).unwrap_or_default();
+        unregister_all_hotkeys(self.hwnd);
+        let (active, conflict, plug_hks, flow_hks) = register_all_hotkeys(self.hwnd, &cfg, &self.plugin_host);
+        self.hotkey_label = active; self.hotkey_conflict = conflict;
+        self.plugin_hotkeys = plug_hks; self.flow_hotkeys = flow_hks;
+        if let Some(tray) = &mut self.tray { tray.update_tooltip(&self.hotkey_label); }
+    }
+
     pub(super) fn toggle_hotkeys_paused(&mut self) {
         self.hotkeys_paused = !self.hotkeys_paused;
+        self.hotkeys_auto_yielded = false;
         if self.hotkeys_paused {
             unregister_all_hotkeys(self.hwnd);
             self.hotkey_label = self.lang.pick("快捷键已停用", "Hotkeys Paused").into();
-            if let Some(tray) = &mut self.tray {
-                tray.update_tooltip(&self.hotkey_label);
-            }
+            if let Some(tray) = &mut self.tray { tray.update_tooltip(&self.hotkey_label); }
             tracing::info!("Windows global hotkeys paused via tray toggle");
         } else {
-            let cfg = self.config.read().map(|c| c.clone()).unwrap_or_default();
-            unregister_all_hotkeys(self.hwnd);
-            let (active, conflict, plug_hks, flow_hks) =
-                register_all_hotkeys(self.hwnd, &cfg, &self.plugin_host);
-            self.hotkey_label = active;
-            self.hotkey_conflict = conflict;
-            self.plugin_hotkeys = plug_hks;
-            self.flow_hotkeys = flow_hks;
-            if let Some(tray) = &mut self.tray {
-                tray.update_tooltip(&self.hotkey_label);
-            }
+            self.on_wts_session_restored();
             tracing::info!("Windows global hotkeys resumed via tray toggle");
         }
+    }
+
+    pub(super) fn sync_auto_yield_hotkeys(&mut self) {
+        if self.hotkeys_paused { self.hotkeys_auto_yielded = false; return; }
+        let want_yield = super::hotkey_avoid::should_avoid_hotkey(self.hwnd);
+        if want_yield == self.hotkeys_auto_yielded { return; }
+        self.hotkeys_auto_yielded = want_yield;
+        if want_yield { unregister_all_hotkeys(self.hwnd); tracing::info!("Auto-yielded Windows hotkeys to excluded/fullscreen foreground window"); }
+        else { self.apply_registered_hotkeys(); tracing::info!("Restored Windows hotkeys after leaving excluded/fullscreen window"); }
+    }
+
+    pub(super) fn on_wts_session_restored(&mut self) {
+        if self.hotkeys_paused { return; }
+        self.hotkeys_auto_yielded = super::hotkey_avoid::should_avoid_hotkey(self.hwnd);
+        if self.hotkeys_auto_yielded { unregister_all_hotkeys(self.hwnd); } else { self.apply_registered_hotkeys(); }
+        self.sync_super_panel_hook();
     }
 }
 

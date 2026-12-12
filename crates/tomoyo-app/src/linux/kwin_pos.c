@@ -45,12 +45,14 @@ static void on_dbus_call(
         const gchar *payload = NULL;
         g_variant_get(params, "(&s)", &payload);
         if (payload && strncmp(payload, "fg:", 3) == 0) {
+            int fg_fs = (payload[3] == '1') ? 1 : 0;
             pthread_mutex_lock(&g_fg_mu);
             g_fg_known = 1;
-            g_fg_fullscreen = (payload[3] == '1') ? 1 : 0;
+            g_fg_fullscreen = fg_fs;
             const char *app = (payload[4] == ':') ? payload + 5 : "";
             snprintf(g_fg_app, sizeof(g_fg_app), "%s", app);
             pthread_mutex_unlock(&g_fg_mu);
+            if (kp->cb) kp->cb(kp->ctx, (-2147483647 - 1), fg_fs, 0, 0);
         } else if (payload && kp->cb) {
             int x = 0, y = 0, w = 0, h = 0;
             if (sscanf(payload, "%d,%d,%d,%d", &x, &y, &w, &h) == 4) {
@@ -217,6 +219,8 @@ static int load_and_run_kwin_script(kwin_pos_t *kp, int has_pos, int init_x, int
         "    return;\n"
         "  }\n"
         "  var app = String(w.resourceClass || w.resourceName || w.desktopFileName || \"\").toLowerCase();\n"
+        "  var g = w.frameGeometry;\n"
+        "  if (app.indexOf(\"rustdesk\") !== -1 && g && (g.width < 540 || g.height < 340)) app = \"_tomoyo_rd_cm\";\n"
         "  var fs = w.fullScreen ? \"1\" : \"0\";\n"
         "  callDBus(BUS, OBJ_PATH, IFACE, \"Report\", \"fg:\" + fs + \":\" + app);\n"
         "}\n"

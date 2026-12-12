@@ -77,6 +77,10 @@ pub unsafe extern "C" fn on_kwin_pos_cb(
     w: c_int,
     h: c_int,
 ) {
+    if x == i32::MIN {
+        schedule_on_ui(|| with_current_core(|st| st.sync_auto_yield_hotkeys()));
+        return;
+    }
     schedule_on_ui(move || {
         with_current_core(|st| st.handle_kwin_pos_report(x, y, w, h));
     });

@@ -37,6 +37,7 @@ pub struct HotkeyManager {
     on_fire: FireHandler,
     pub(super) last_health: Arc<Mutex<HotkeyHealthReport>>,
     paused: bool,
+    auto_yielded: bool,
     pub(super) owns_kga_slots: bool,
     pub active_label: String,
     pub conflict_msg: Option<String>,
@@ -109,6 +110,7 @@ impl HotkeyManager {
             on_fire,
             last_health,
             paused: false,
+            auto_yielded: false,
             owns_kga_slots: false,
             active_label: "Alt+Space".into(),
             conflict_msg: None,
@@ -125,6 +127,7 @@ impl HotkeyManager {
             on_fire: Arc::new(Mutex::new(None)),
             last_health: Arc::new(Mutex::new(HotkeyHealthReport::default())),
             paused: false,
+            auto_yielded: false,
             owns_kga_slots: false,
             active_label: "Alt+Space".into(),
             conflict_msg: None,
@@ -135,8 +138,34 @@ impl HotkeyManager {
         self.paused
     }
 
+    pub fn is_auto_yielded(&self) -> bool {
+        self.auto_yielded
+    }
+
+    pub fn set_auto_yielded(&mut self, want_yield: bool, cfg: &TomoyoConfig, plugin_host: &PluginHost) {
+        if self.paused { self.auto_yielded = false; return; }
+        if want_yield == self.auto_yielded { return; }
+        self.auto_yielded = want_yield;
+        if want_yield {
+            if !self.kga.is_null() && self.owns_kga_slots {
+                for id in self.registered_ids.drain(..) {
+                    if let Ok(cs) = CString::new(id) {
+                        unsafe { tomoyo_kga_unregister(self.kga, cs.as_ptr()); }
+                    }
+                }
+                self.owns_kga_slots = false;
+            }
+            if let Ok(mut s) = self.slots.lock() { s.clear(); }
+            tracing::info!("Auto-yielded Linux global hotkeys to excluded/fullscreen window");
+        } else {
+            self.register_all(cfg, plugin_host);
+            tracing::info!("Restored Linux global hotkeys after leaving excluded/fullscreen window");
+        }
+    }
+
     pub fn set_paused(&mut self, paused: bool, cfg: &TomoyoConfig, plugin_host: &PluginHost) -> bool {
         self.paused = paused;
+        self.auto_yielded = false;
         if paused {
             self.unregister_all();
             self.active_label = cfg.lang().pick("快捷键已停用", "Hotkeys Paused").into();
@@ -161,7 +190,8 @@ impl HotkeyManager {
             });
             tracing::info!("Linux global hotkeys paused via tray toggle");
         } else {
-            self.register_all(cfg, plugin_host);
+            self.auto_yielded = crate::linux::hotkey_avoid::should_avoid_hotkey(false);
+            if !self.auto_yielded { self.register_all(cfg, plugin_host); }
             tracing::info!("Linux global hotkeys resumed via tray toggle");
         }
         self.paused
@@ -191,10 +221,12 @@ impl HotkeyManager {
     }
 
     pub fn register_all(&mut self, cfg: &TomoyoConfig, plugin_host: &PluginHost) {
-        if self.paused {
+        if self.paused || self.auto_yielded {
             self.unregister_all();
-            self.active_label = cfg.lang().pick("快捷键已停用", "Hotkeys Paused").into();
-            self.conflict_msg = None;
+            if self.paused {
+                self.active_label = cfg.lang().pick("快捷键已停用", "Hotkeys Paused").into();
+                self.conflict_msg = None;
+            }
             return;
         }
         if !self.kga.is_null() {

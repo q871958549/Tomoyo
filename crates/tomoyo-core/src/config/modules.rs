@@ -324,6 +324,14 @@ pub fn migrate_legacy_plugin_config(cfg: &mut TomoyoConfig) -> bool {
         }
     }
 
+    let legacy_pre_rustdesk = ["raylink.exe", "mstsc.exe", "parsec.exe", "moonlight.exe", "todesk.exe", "anydesk.exe"];
+    let has_rustdesk = cfg.hotkey_excluded_apps.iter().any(|s| s.eq_ignore_ascii_case("rustdesk.exe") || s.eq_ignore_ascii_case("rustdesk"));
+    if !has_rustdesk && legacy_pre_rustdesk.iter().all(|req| cfg.hotkey_excluded_apps.iter().any(|s| s.eq_ignore_ascii_case(req))) {
+        let entry = if cfg!(target_os = "linux") { "rustdesk" } else { "rustdesk.exe" };
+        cfg.hotkey_excluded_apps.insert(0, entry.into());
+        changed = true;
+    }
+
     changed
 }
 
