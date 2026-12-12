@@ -205,6 +205,7 @@ int tomoyo_cap_portal_remotedesktop_start(
     if (out_devices) *out_devices = devs;
     if (nid == 0) { if (out_err) *out_err = strdup("RemoteDesktop 未返回视频流"); goto fail; }
 
+    if (!(devs & 2u)) { if (out_err) *out_err = strdup("未授予指针控制权限"); goto fail; }
     int fd = rd_open_pw_remote(bus, sess, out_err);
     if (fd < 0) goto fail;
     pthread_mutex_lock(&g_rd_mu);
@@ -218,13 +219,20 @@ fail:
     return -1;
 }
 
-static void rd_call(GDBusConnection *bus, const char *method, GVariant *params) {
-    if (!bus) { if (params) g_variant_unref(params); return; }
+static int rd_call(GDBusConnection *bus, const char *method, GVariant *params) {
+    if (!bus) { if (params) g_variant_unref(params); return 0; }
+    GError *err = NULL;
     GVariant *r = g_dbus_connection_call_sync(
         bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
         "org.freedesktop.portal.RemoteDesktop", method, params, NULL,
-        G_DBUS_CALL_FLAGS_NONE, 300, NULL, NULL);
-    if (r) g_variant_unref(r);
+        G_DBUS_CALL_FLAGS_NONE, 300, NULL, &err);
+    if (!r) {
+        g_warning("RemoteDesktop %s failed: %s", method, err ? err->message : "no reply");
+        g_clear_error(&err);
+        return 0;
+    }
+    g_variant_unref(r);
+    return 1;
 }
 
 static GVariant *empty_opts(void) {
@@ -243,23 +251,22 @@ int tomoyo_cap_rd_scroll_wheel(double x, double y, int horiz, int steps, int shi
     pthread_mutex_unlock(&g_rd_mu);
     if (!bus || stream == 0) return 0;
 
-    rd_call(bus, "NotifyPointerMotionAbsolute",
-            g_variant_new("(o@a{sv}udd)", sess, empty_opts(), stream, x, y));
+    if (!rd_call(bus, "NotifyPointerMotionAbsolute",
+        g_variant_new("(o@a{sv}udd)", sess, empty_opts(), stream, x, y))) return 0;
     usleep(16000);
     int n = steps < 1 ? 1 : (steps > 4 ? 4 : steps);
-    if (horiz && shift_mode) {
-        rd_call(bus, "NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", sess, empty_opts(), 42, 1u));
-        for (int i = 0; i < n; i++) {
-            rd_call(bus, "NotifyPointerAxisDiscrete", g_variant_new("(o@a{sv}ui)", sess, empty_opts(), 0u, 1));
-            if (i + 1 < n) usleep(14000);
-        }
-        usleep(8000);
-        rd_call(bus, "NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", sess, empty_opts(), 42, 0u));
-    } else {
-        rd_call(bus, "NotifyPointerAxisDiscrete",
-                g_variant_new("(o@a{sv}ui)", sess, empty_opts(), horiz ? 1u : 0u, n));
+    if (!horiz || !shift_mode)
+        return rd_call(bus, "NotifyPointerAxisDiscrete",
+            g_variant_new("(o@a{sv}ui)", sess, empty_opts(), horiz ? 1u : 0u, n));
+
+    int ok = rd_call(bus, "NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", sess, empty_opts(), 42, 1u));
+    for (int i = 0; ok && i < n; i++) {
+        ok = rd_call(bus, "NotifyPointerAxisDiscrete", g_variant_new("(o@a{sv}ui)", sess, empty_opts(), 0u, 1));
+        if (i + 1 < n) usleep(14000);
     }
-    return 1;
+    usleep(8000);
+    /* Always release Shift, including after a timeout or failed scroll. */
+    return rd_call(bus, "NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", sess, empty_opts(), 42, 0u)) && ok;
 }
 
 int tomoyo_cap_rd_scroll_key(int horiz) {
@@ -274,8 +281,8 @@ int tomoyo_cap_rd_scroll_key(int horiz) {
 
     int kc = horiz ? 106 : 108; /* KEY_RIGHT : KEY_DOWN */
     for (int i = 0; i < 4; i++) {
-        rd_call(bus, "NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", sess, empty_opts(), kc, 1u));
-        rd_call(bus, "NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", sess, empty_opts(), kc, 0u));
+        int down = rd_call(bus, "NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", sess, empty_opts(), kc, 1u));
+        if (!rd_call(bus, "NotifyKeyboardKeycode", g_variant_new("(o@a{sv}iu)", sess, empty_opts(), kc, 0u)) || !down) return 0;
         if (i < 3) usleep(12000);
     }
     return 1;

@@ -7,10 +7,7 @@ use crate::screen::ScreenRect;
 use crate::stitch::ScrollAxis;
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use tomoyo_core::logs_dir;
-
-static NEXT_GEN: AtomicU64 = AtomicU64::new(1);
 
 unsafe extern "C" {
     fn tomoyo_cap_portal_screencast(cursor_mode: c_int, restore_tok: *const c_char, out_node: *mut u32, out_w: *mut c_int, out_h: *mut c_int, out_tok: *mut *mut c_char, out_err: *mut *mut c_char) -> c_int;
@@ -22,7 +19,7 @@ unsafe extern "C" {
     fn tomoyo_cap_x11_cursor_pos(ox: *mut c_int, oy: *mut c_int) -> c_int;
     fn tomoyo_cap_x11_scroll_wheel(x: c_int, y: c_int, horiz: c_int, steps: c_int, shift_mode: c_int) -> c_int;
     fn tomoyo_cap_x11_scroll_key(horiz: c_int) -> c_int;
-    fn tomoyo_pw_rec_start(pw_fd: c_int, node_id: u32, cx: c_int, cy: c_int, cw: c_int, ch: c_int, fps: c_int) -> *mut c_void;
+    fn tomoyo_pw_scroll_start(pw_fd: c_int, node_id: u32, cx: c_int, cy: c_int, cw: c_int, ch: c_int) -> *mut c_void;
     fn tomoyo_pw_rec_wait_first(h: *mut c_void, timeout_ms: c_int, ow: *mut c_int, oh: *mut c_int, is_rgb0: *mut c_int) -> c_int;
     fn tomoyo_pw_rec_wait_next(h: *mut c_void, last_seq: u64, timeout_ms: c_int, dst: *mut u8, dst_len: usize, out_seq: *mut u64) -> c_int;
     fn tomoyo_pw_rec_copy_latest(h: *mut c_void, dst: *mut u8, dst_len: usize) -> c_int;
@@ -33,6 +30,7 @@ unsafe extern "C" {
 }
 
 pub(crate) fn log_scroll_event(msg: &str) {
+    if cfg!(test) { return; }
     let _ = std::fs::create_dir_all(logs_dir());
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
@@ -46,7 +44,6 @@ pub(crate) fn log_scroll_event(msg: &str) {
 }
 
 pub(crate) struct CaptureSource {
-    pub session_gen: u64,
     pub has_wayland: bool,
     pub pw: *mut c_void,
     pub rd_active: bool,
@@ -59,25 +56,25 @@ pub(crate) struct CaptureSource {
 
 unsafe impl Send for CaptureSource {}
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FrameStatus { Fresh, Quiet, Disconnected }
+
 impl CaptureSource {
     pub fn close(&mut self) {
-        if !self.pw.is_null() {
-            unsafe { tomoyo_pw_rec_stop(self.pw); }
-            self.pw = std::ptr::null_mut();
-        }
+        // Portal handles live in C globals. A second Drop after replacing
+        // this source must never close the newly opened session.
+        if self.pw.is_null() { return; }
         unsafe {
-            tomoyo_cap_portal_rd_close();
-            tomoyo_cap_portal_close_session();
+            tomoyo_pw_rec_stop(std::mem::replace(&mut self.pw, std::ptr::null_mut()));
+            if self.rd_active { tomoyo_cap_portal_rd_close(); }
+            else { tomoyo_cap_portal_close_session(); }
         }
         self.rd_active = false;
     }
 
-    pub fn wait_next_frame(&self, last_seq: &mut u64, scratch: &mut Vec<u8>) -> bool {
+    pub fn wait_next_frame(&self, last_seq: &mut u64, scratch: &mut Vec<u8>) -> FrameStatus {
         if self.has_wayland {
-            if self.pw.is_null() {
-                std::thread::sleep(std::time::Duration::from_millis(40));
-                return false;
-            }
+            if self.pw.is_null() { return FrameStatus::Disconnected; }
             scratch.resize((self.fw as usize) * (self.fh as usize) * 4, 255);
             let mut nseq = *last_seq;
             let rc = unsafe {
@@ -86,12 +83,13 @@ impl CaptureSource {
             if rc > 0 {
                 *last_seq = nseq;
                 normalize_frame_bgra(scratch, self.is_rgb0);
-                return true;
-            }
-            false
+                FrameStatus::Fresh
+            } else if rc == 0 { FrameStatus::Quiet } else { FrameStatus::Disconnected }
         } else {
             std::thread::sleep(std::time::Duration::from_millis(42));
-            grab_x11_crop(self.crop, scratch) == Some((self.fw, self.fh))
+            if grab_x11_crop(self.crop, scratch) == Some((self.fw, self.fh)) {
+                FrameStatus::Fresh
+            } else { FrameStatus::Disconnected }
         }
     }
 }
@@ -140,11 +138,6 @@ pub(crate) fn open_pipewire_source(req: &ScrollRequest, prefer_rd: bool, rd_tok_
         let f = unsafe { tomoyo_cap_portal_remotedesktop_start(if rd_tok_str.is_empty() { std::ptr::null() } else { c_tok.as_ptr() }, &mut node, &mut sw, &mut sh, &mut devs, &mut new_tok, &mut err_p) };
         let nt = take_cstr(new_tok).filter(|s| !s.is_empty());
         if f >= 0 && node != 0 {
-            if (devs & 2) == 0 {
-                unsafe { tomoyo_cap_portal_rd_close(); }
-                log_scroll_event("RemoteDesktop started without pointer device bit");
-                return Err("未授予指针控制权限".into());
-            }
             let _ = take_cstr(err_p);
             let _ = std::fs::create_dir_all(logs_dir());
             if let Some(t) = nt { let _ = std::fs::write(rd_token_path(), format!("v2:{sw}x{sh}:{t}")); }
@@ -172,7 +165,7 @@ pub(crate) fn open_pipewire_source(req: &ScrollRequest, prefer_rd: bool, rd_tok_
     };
     let (sw, sh) = (sw.max(16), sh.max(16));
     let (crop, br_opt, _) = resolve_portal_crop(req.rect, req.snap_w, req.snap_h, sw, sh, &req.monitors);
-    let pw = unsafe { tomoyo_pw_rec_start(fd, node, crop.x, crop.y, crop.w, crop.h, 30) };
+    let pw = unsafe { tomoyo_pw_scroll_start(fd, node, crop.x, crop.y, crop.w, crop.h) };
     if pw.is_null() {
         unsafe { if rd_ok { tomoyo_cap_portal_rd_close(); } else { tomoyo_cap_portal_close_session(); } }
         return Err("PipeWire 长截图流初始化失败".into());
@@ -191,35 +184,19 @@ pub(crate) fn open_pipewire_source(req: &ScrollRequest, prefer_rd: bool, rd_tok_
         return Err("读取首帧画面失败".into());
     }
     normalize_frame_bgra(&mut first, rgb0 != 0);
-    let session_gen = NEXT_GEN.fetch_add(1, Ordering::Relaxed);
-    Ok((CaptureSource { session_gen, has_wayland: true, pw, rd_active: rd_ok, is_rgb0: rgb0 != 0, crop, border: br_opt.unwrap_or(crop), fw: aw as u32, fh: ah as u32 }, first))
+    Ok((CaptureSource { has_wayland: true, pw, rd_active: rd_ok, is_rgb0: rgb0 != 0, crop, border: br_opt.unwrap_or(crop), fw: aw as u32, fh: ah as u32 }, first))
 }
 
-pub(crate) struct ReopenOutcome {
-    pub rd_ok: bool,
-    pub dims: Option<(u32, u32)>,
-    pub first: Option<Vec<u8>>,
-    pub rd_err: Option<String>,
-    pub err: Option<String>,
-}
-
-pub(crate) fn reopen_rd_or_screencast(src: &mut CaptureSource, req: &ScrollRequest) -> ReopenOutcome {
-    src.close();
-    let mut tok = load_rd_token(req.snap_w, req.snap_h, &req.monitors);
-    let mut rd_err: Option<String> = None;
-    let res = open_pipewire_source(req, true, &tok).or_else(|e| {
-        log_scroll_event(&format!("upgrade_to_remote_desktop failed: {e}"));
-        rd_err = Some(e);
-        if !tok.is_empty() { let _ = std::fs::remove_file(rd_token_path()); tok.clear(); }
-        open_pipewire_source(req, false, "")
-    });
-    match res {
-        Ok((ns, first)) => {
-            let (rd_ok, dims) = (ns.rd_active, (ns.fw, ns.fh));
-            *src = ns;
-            ReopenOutcome { rd_ok, dims: Some(dims), first: Some(first), rd_err, err: None }
+pub(crate) fn reopen_rd_or_screencast(req: &ScrollRequest) -> Result<(CaptureSource, Vec<u8>, Option<String>), String> {
+    let tok = load_rd_token(req.snap_w, req.snap_h, &req.monitors);
+    match open_pipewire_source(req, true, &tok) {
+        Ok((src, first)) => Ok((src, first, None)),
+        Err(e) => {
+            log_scroll_event(&format!("upgrade_to_remote_desktop failed: {e}"));
+            if !tok.is_empty() { let _ = std::fs::remove_file(rd_token_path()); }
+            let (src, first) = open_pipewire_source(req, false, "")?;
+            Ok((src, first, Some(e)))
         }
-        Err(e) => ReopenOutcome { rd_ok: false, dims: None, first: None, rd_err, err: Some(e) },
     }
 }
 
@@ -238,8 +215,7 @@ pub(crate) fn open_initial_source(req: &ScrollRequest) -> Result<(CaptureSource,
         let cr = req.rect.clamp_to(req.snap_w, req.snap_h);
         let mut first = Vec::new();
         let (fw, fh) = grab_x11_crop(cr, &mut first).ok_or_else(|| "X11 长截图抓帧失败".to_string())?;
-        let session_gen = NEXT_GEN.fetch_add(1, Ordering::Relaxed);
-        Ok((CaptureSource { session_gen, has_wayland: false, pw: std::ptr::null_mut(), rd_active: true, is_rgb0: false, crop: cr, border: cr, fw, fh }, first))
+        Ok((CaptureSource { has_wayland: false, pw: std::ptr::null_mut(), rd_active: true, is_rgb0: false, crop: cr, border: cr, fw, fh }, first))
     }
 }
 
@@ -255,7 +231,7 @@ pub(crate) fn emit_auto_action(
     crop: ScreenRect,
     mon_reg: ScreenRect,
     act: crate::linux_scroll_session::AutoAction,
-) {
+) -> bool {
     use crate::linux_scroll_session::AutoAction;
     match act {
         AutoAction::ScrollWheel { x, y, axis, steps, shift_mode } => {
@@ -265,16 +241,17 @@ pub(crate) fn emit_auto_action(
             let tx = crop.x as f64 + rx * crop.w as f64;
             let ty = crop.y as f64 + ry * crop.h as f64;
             if has_wl && rd_ok {
-                unsafe { tomoyo_cap_rd_scroll_wheel(tx, ty, horiz, steps, i32::from(shift_mode)); }
+                unsafe { tomoyo_cap_rd_scroll_wheel(tx, ty, horiz, steps, i32::from(shift_mode)) != 0 }
             } else if !has_wl {
-                unsafe { tomoyo_cap_x11_scroll_wheel(tx as i32, ty as i32, horiz, steps, i32::from(shift_mode)); }
-            }
+                unsafe { tomoyo_cap_x11_scroll_wheel(tx as i32, ty as i32, horiz, steps, i32::from(shift_mode)) != 0 }
+            } else { false }
         }
         AutoAction::ScrollKey { axis } => {
             let horiz = i32::from(axis == ScrollAxis::Horizontal);
-            if has_wl && rd_ok { unsafe { tomoyo_cap_rd_scroll_key(horiz); } }
-            else if !has_wl { unsafe { tomoyo_cap_x11_scroll_key(horiz); } }
+            if has_wl && rd_ok { unsafe { tomoyo_cap_rd_scroll_key(horiz) != 0 } }
+            else if !has_wl { unsafe { tomoyo_cap_x11_scroll_key(horiz) != 0 } }
+            else { false }
         }
-        AutoAction::Stop(_) | AutoAction::None => {}
+        AutoAction::Stop(_) | AutoAction::None => true,
     }
 }

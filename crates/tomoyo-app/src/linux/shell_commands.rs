@@ -287,9 +287,12 @@ impl AppCore {
             }
             _ => {
                 if let Some(png_path) = line.strip_prefix("clip_img:") {
-                    crate::actions::set_clipboard_image_from_png(png_path);
-                    let _ = std::fs::remove_file(png_path);
-                    self.on_clipboard_update();
+                    // Deletion acknowledges success to the capture helper.
+                    // On failure the sender cleans up and tries a fallback.
+                    if crate::actions::set_clipboard_image_from_png(png_path) {
+                        let _ = std::fs::remove_file(png_path);
+                        self.on_clipboard_update();
+                    }
                 } else if let Some(file_path) = line.strip_prefix("clip_file:") {
                     crate::actions::set_clipboard_file_uri(file_path);
                     self.on_clipboard_update();

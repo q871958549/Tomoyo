@@ -28,6 +28,7 @@ typedef struct {
     int active;
     uint64_t seq;
     int failed;
+    int scroll_format_changed;
     char err[256];
 } pw_rec_t;
 
@@ -40,8 +41,9 @@ static void set_err(pw_rec_t *r, const char *msg) {
 }
 
 static void on_state_changed(void *ud, enum pw_stream_state old, enum pw_stream_state state, const char *err) {
-    (void)old;
     pw_rec_t *r = (pw_rec_t *)ud;
+    if (state == PW_STREAM_STATE_UNCONNECTED && old != PW_STREAM_STATE_UNCONNECTED)
+        set_err(r, "PipeWire disconnected");
     if (state == PW_STREAM_STATE_ERROR) set_err(r, err ? err : "PipeWire stream error");
 }
 
@@ -53,9 +55,16 @@ static void on_param_changed(void *ud, uint32_t id, const struct spa_pod *param)
     if (spa_format_video_raw_parse(param, &info) < 0) return;
 
     pthread_mutex_lock(&r->mu);
+    /* A scroll session cannot mix coordinate spaces. Keep recording's
+       copy_latest path independent of the scroll-only restart signal. */
+    int rgb = (info.format == SPA_VIDEO_FORMAT_RGBA || info.format == SPA_VIDEO_FORMAT_RGBx);
+    if (r->seq && (r->src_w != (int)info.size.width || r->src_h != (int)info.size.height || rgb != r->is_rgb0)) {
+        r->scroll_format_changed = 1;
+        pthread_cond_broadcast(&r->cv);
+    }
     r->src_w = (int)info.size.width;
     r->src_h = (int)info.size.height;
-    r->is_rgb0 = (info.format == SPA_VIDEO_FORMAT_RGBA || info.format == SPA_VIDEO_FORMAT_RGBx) ? 1 : 0;
+    r->is_rgb0 = rgb;
     if (r->crop_w <= 0 || r->crop_h <= 0 || r->crop_x < 0 || r->crop_y < 0 ||
         r->crop_x + r->crop_w > r->src_w || r->crop_y + r->crop_h > r->src_h) {
         r->crop_x = 0; r->crop_y = 0;
@@ -65,7 +74,12 @@ static void on_param_changed(void *ud, uint32_t id, const struct spa_pod *param)
     size_t need = (size_t)r->crop_w * (size_t)r->crop_h * 4;
     if (need > r->staging_cap) {
         uint8_t *nb = (uint8_t *)realloc(r->staging, need);
-        if (nb) { r->staging = nb; r->staging_cap = need; }
+        if (!nb) {
+            pthread_mutex_unlock(&r->mu);
+            set_err(r, "PipeWire buffer allocation failed");
+            return;
+        }
+        r->staging = nb; r->staging_cap = need;
     }
     pthread_mutex_unlock(&r->mu);
 
@@ -102,7 +116,7 @@ static void on_process(void *ud) {
         const uint8_t *src = base + d->chunk->offset;
         size_t avail = d->maxsize - d->chunk->offset;
         pthread_mutex_lock(&r->mu);
-        if (r->src_w > 0 && r->src_h > 0 && r->crop_w > 0 && r->crop_h > 0 && r->staging) {
+        if (!r->failed && r->src_w > 0 && r->src_h > 0 && r->crop_w > 0 && r->crop_h > 0 && r->staging) {
             int stride = d->chunk->stride > 0 ? d->chunk->stride : r->src_w * 4;
             size_t row_bytes = (size_t)r->crop_w * 4;
             size_t need = (size_t)(r->crop_y + r->crop_h - 1) * (size_t)stride + (size_t)(r->crop_x + r->crop_w) * 4;
@@ -129,7 +143,7 @@ static const struct pw_stream_events g_pw_ev = {
     .process = on_process,
 };
 
-void *tomoyo_pw_rec_start(int pw_fd, uint32_t node_id, int cx, int cy, int cw, int ch, int fps) {
+static void *start_stream(int pw_fd, uint32_t node_id, int cx, int cy, int cw, int ch, int fps, int scroll) {
     pw_init(NULL, NULL);
     pw_rec_t *r = (pw_rec_t *)calloc(1, sizeof(pw_rec_t));
     if (!r) return NULL;
@@ -171,11 +185,22 @@ void *tomoyo_pw_rec_start(int pw_fd, uint32_t node_id, int cx, int cy, int cw, i
         SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&def_sz, &min_sz, &max_sz),
         SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&def_fr, &min_fr, &max_fr));
 
-    pw_stream_connect(r->stream, PW_DIRECTION_INPUT, node_id,
-                      PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS, params, 1);
+    enum pw_stream_flags flags = PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS;
+    // Removing a source otherwise leaves an idle consumer waiting to reconnect.
+    // Scroll capture handles reconnection explicitly and must stop sending input.
+    if (scroll) flags |= PW_STREAM_FLAG_DONT_RECONNECT;
+    pw_stream_connect(r->stream, PW_DIRECTION_INPUT, node_id, flags, params, 1);
     pw_thread_loop_unlock(r->loop);
     pw_thread_loop_start(r->loop);
     return r;
+}
+
+void *tomoyo_pw_rec_start(int pw_fd, uint32_t node_id, int cx, int cy, int cw, int ch, int fps) {
+    return start_stream(pw_fd, node_id, cx, cy, cw, ch, fps, 0);
+}
+
+void *tomoyo_pw_scroll_start(int pw_fd, uint32_t node_id, int cx, int cy, int cw, int ch) {
+    return start_stream(pw_fd, node_id, cx, cy, cw, ch, 30, 1);
 }
 
 static void add_timeout_ms(struct timespec *ts, int timeout_ms) {
@@ -213,16 +238,16 @@ int tomoyo_pw_rec_wait_next(
     add_timeout_ms(&ts, timeout_ms);
 
     pthread_mutex_lock(&r->mu);
-    while (r->seq == last_seq && !r->failed && r->active) {
+    while (r->seq == last_seq && !r->failed && !r->scroll_format_changed && r->active) {
         if (pthread_cond_timedwait(&r->cv, &r->mu, &ts) != 0) break;
     }
-    if (r->failed || !r->active) {
+    if (r->failed || r->scroll_format_changed || !r->active) {
         pthread_mutex_unlock(&r->mu);
         return -1;
     }
     size_t need = (size_t)r->crop_w * (size_t)r->crop_h * 4;
-    int rc = 0;
-    if (r->seq != last_seq && r->staging && need > 0 && need <= dst_len) {
+    int rc = r->seq == last_seq ? 0 : -1;
+    if (r->seq != last_seq && r->staging && need > 0 && need == dst_len) {
         memcpy(dst, r->staging, need);
         if (out_seq) *out_seq = r->seq;
         rc = 1;

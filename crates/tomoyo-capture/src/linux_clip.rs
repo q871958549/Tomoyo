@@ -21,6 +21,9 @@ fn runtime_dir() -> PathBuf {
 }
 
 fn encode_bgra_png_fast(width: u32, height: u32, bgra: &[u8]) -> Result<Vec<u8>, String> {
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) != (bgra.len() / 4) as u64 || !bgra.len().is_multiple_of(4) {
+        return Err("截图尺寸不匹配".into());
+    }
     let mut out = Vec::new();
     let mut enc = png::Encoder::new(&mut out, width, height);
     enc.set_color(png::ColorType::Rgba);
@@ -36,29 +39,43 @@ fn encode_bgra_png_fast(width: u32, height: u32, bgra: &[u8]) -> Result<Vec<u8>,
     Ok(out)
 }
 
-pub fn copy_bgra_to_clipboard(width: u32, height: u32, bgra: &[u8]) -> Result<(), String> {
-    let png_bytes = encode_bgra_png_fast(width, height, bgra)?;
-    let rdir = runtime_dir();
-    let sock = rdir.join("tomoyo-ipc.sock");
-    if sock.exists() {
-        let tmp_png = rdir.join(format!("tomoyo-cap-{}.png", std::process::id()));
-        if std::fs::write(&tmp_png, &png_bytes).is_ok()
-            && let Ok(mut stream) = UnixStream::connect(&sock)
-        {
-            let msg = format!("clip_img:{}\n", tmp_png.display());
-            if stream.write_all(msg.as_bytes()).is_ok() {
-                let deadline = Instant::now() + Duration::from_millis(2500);
-                while tmp_png.exists() && Instant::now() < deadline {
-                    std::thread::sleep(Duration::from_millis(8));
-                }
-                if !tmp_png.exists() {
-                    return Ok(());
-                }
-            }
-            let _ = std::fs::remove_file(&tmp_png);
+pub fn save_and_copy_dialog(save_dir: &str, width: u32, height: u32, bgra: &[u8]) {
+    if let Some(dest) = crate::save_dialog::prompt_save_image_path(save_dir) {
+        if let Err(e) = crate::export::save_bgra_by_path(&dest, width, height, bgra) {
+            let _ = Command::new("notify-send").args(["Tomoyo 保存失败", &e]).spawn();
+        }
+        copy_or_notify(width, height, bgra);
+    }
+}
+
+pub fn copy_or_notify(w: u32, h: u32, bgra: &[u8]) {
+    if let Err(e) = copy_bgra_to_clipboard(w, h, bgra) {
+        let _ = Command::new("notify-send").args(["Tomoyo 复制失败", &e]).spawn();
+    }
+}
+
+fn handoff_image(dir: &std::path::Path, png: &[u8], timeout: Duration) -> bool {
+    let sock = dir.join("tomoyo-ipc.sock");
+    let Ok(mut stream) = UnixStream::connect(sock) else { return false; };
+    let tmp = dir.join(format!("tomoyo-cap-{}.png", std::process::id()));
+    let msg = format!("clip_img:{}\n", tmp.display());
+    let sent = std::fs::write(&tmp, png).is_ok() && stream.write_all(msg.as_bytes()).is_ok();
+    drop(stream);
+    if sent {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            // Only a successful clipboard write is acknowledged by removal.
+            if matches!(tmp.try_exists(), Ok(false)) { return true; }
+            std::thread::sleep(Duration::from_millis(8));
         }
     }
+    let _ = std::fs::remove_file(tmp);
+    false
+}
 
+pub fn copy_bgra_to_clipboard(width: u32, height: u32, bgra: &[u8]) -> Result<(), String> {
+    let png_bytes = encode_bgra_png_fast(width, height, bgra)?;
+    if handoff_image(&runtime_dir(), &png_bytes, Duration::from_millis(2500)) { return Ok(()); }
     if let Ok(mut child) = Command::new("wl-copy")
         .args(["--type", "image/png"])
         .stdin(Stdio::piped())
@@ -66,10 +83,8 @@ pub fn copy_bgra_to_clipboard(width: u32, height: u32, bgra: &[u8]) -> Result<()
         .stderr(Stdio::null())
         .spawn()
     {
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(&png_bytes);
-        }
-        if child.wait().is_ok_and(|s| s.success()) {
+        let sent = child.stdin.take().is_some_and(|mut stdin| stdin.write_all(&png_bytes).is_ok());
+        if child.wait().is_ok_and(|s| s.success()) && sent {
             return Ok(());
         }
     }
@@ -145,4 +160,43 @@ pub fn copy_file_uri_to_clipboard(path: &std::path::Path) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn only_an_acknowledged_image_counts_as_copied() {
+        let dir = std::env::temp_dir().join(format!("tomoyo-clip-test-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let sock = UnixListener::bind(dir.join("tomoyo-ipc.sock")).unwrap();
+        for accept in [true, false] {
+            let png = encode_bgra_png_fast(1, 1, &[10, 20, 30, 255]).unwrap();
+            let expected = png.clone();
+            let listener = sock.try_clone().unwrap();
+            let receiver = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = String::new();
+                stream.read_to_string(&mut request).unwrap();
+                let path = request.trim_end().strip_prefix("clip_img:").unwrap();
+                assert_eq!(std::fs::read(path).unwrap(), expected);
+                if accept { std::fs::remove_file(path).unwrap(); }
+            });
+            let timeout = if accept { 2000 } else { 250 };
+            assert_eq!(handoff_image(&dir, &png, Duration::from_millis(timeout)), accept);
+            receiver.join().unwrap();
+            assert!(!dir.join(format!("tomoyo-cap-{}.png", std::process::id())).exists());
+        }
+        drop(sock);
+        std::fs::remove_file(dir.join("tomoyo-ipc.sock")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_image_never_reaches_native_clipboard() {
+        assert!(copy_bgra_to_clipboard(2, 1, &[255; 4]).is_err());
+    }
 }

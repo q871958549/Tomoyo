@@ -72,6 +72,8 @@ pub(super) struct OverlayState {
     pub sel: Option<ScreenRect>,
     pub drag: Drag,
     pub cursor: (i32, i32),
+    pub cursor_kind: c_int,
+    pub copy_on_exit: bool,
     pub tool: ToolKind,
     pub color_idx: usize,
     pub thickness: i32,
@@ -158,7 +160,7 @@ impl OverlayState {
         unsafe { tomoyo_cap_schedule_redraw(920); }
     }
 
-    pub(super) fn update_hover_cursor(&self) {
+    pub(super) fn update_hover_cursor(&mut self) {
         let handle_kind = |idx: usize, h_idx: usize| match self.ann_stack.items().get(idx) {
             Some(Annotation::Rect { .. } | Annotation::Ellipse { .. } | Annotation::Mosaic { .. }) => cursor_kind_for_handle(h_idx),
             Some(Annotation::Arrow { .. }) => 1,
@@ -175,7 +177,10 @@ impl OverlayState {
             if let Some(h) = crate::overlay_draw::hit_test_handle(s, self.cursor.0, self.cursor.1) { cursor_kind_for_handle(h) }
             else if s.contains(self.cursor.0, self.cursor.1) { 2 } else { 0 }
         } else { 0 };
-        unsafe { tomoyo_cap_set_cursor(kind); }
+        if self.cursor_kind != kind {
+            self.cursor_kind = kind;
+            unsafe { tomoyo_cap_set_cursor(kind); }
+        }
     }
 
     fn save_record_prefs(&self) {
@@ -255,8 +260,8 @@ impl OverlayState {
             ToolbarCmd::Undo => { self.ann_stack.undo(); }
             ToolbarCmd::Cancel => { self.outcome = CaptureOutcome::Done; return true; }
             ToolbarCmd::Copy => {
-                if let Some((w, h, buf, _)) = self.export_sel() { let _ = copy_bgra_to_clipboard(w, h, &buf); }
-                self.outcome = CaptureOutcome::Done; return true;
+                self.copy_on_exit = self.sel.is_some_and(ScreenRect::is_valid);
+                return self.copy_on_exit;
             }
             ToolbarCmd::Save => {
                 if let Some((w, h, buf, _)) = self.export_sel() {
@@ -319,6 +324,8 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
         sel: None,
         drag: Drag::None,
         cursor: init_cursor,
+        cursor_kind: 0,
+        copy_on_exit: false,
         tool: ToolKind::Select,
         color_idx: 0,
         thickness: 4,
@@ -350,5 +357,13 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
     });
     let ptr = &mut *state as *mut OverlayState as *mut c_void;
     unsafe { tomoyo_cap_win_run(w, h, 1, 0, 0, ptr, on_draw, on_key_cb, on_mouse_cb); }
+    // GTK has destroyed and flushed the overlay. Keep the helper alive
+    // through annotation rendering, PNG encoding and clipboard handoff.
+    if state.copy_on_exit {
+        let (w, h, buf, _) = state.export_sel().ok_or("无法导出选区")?;
+        drop(state);
+        copy_bgra_to_clipboard(w, h, &buf)?;
+        return Ok(CaptureOutcome::Done);
+    }
     Ok(state.outcome)
 }

@@ -23,8 +23,8 @@ typedef struct {
     struct wl_proxy *seat;
     struct wl_proxy *dev;
     int is_ext;
-    int ready;
-    int stop;
+    _Atomic int ready;
+    _Atomic int stop;
     int pipe_wr;
     int pipe_rd;
     pthread_t thr;
@@ -54,6 +54,7 @@ typedef struct {
     size_t cmd_len;
     int cmd_fd;
     int cmd_done;
+    int cmd_ok;
 } wl_clip_t;
 
 extern wl_clip_t g_wl;

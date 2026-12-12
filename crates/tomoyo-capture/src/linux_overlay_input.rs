@@ -172,10 +172,19 @@ pub(super) unsafe extern "C" fn on_mouse_cb(
                 return c_int::from(st.exec_cmd(cmd));
             }
         }
-        1 if btn == 3 => return handle_right_click(st, x, y),
+        1 if btn == 3 => if handle_right_click(st, x, y) != 0 { return 1; },
         1 if btn == 1 => if handle_left_down(st, x, y, delta) != 0 { return 1; },
-        4 => return handle_left_up(st),
-        5 => handle_move(st, x, y, delta),
+        4 => if handle_left_up(st) != 0 { return 1; },
+        5 => {
+            // Cursor changes are independent of the painted selection.
+            let before = (st.hovered_cmd, st.hovered_annot, st.hovered_ctrl, st.hovered_arrow_preview);
+            handle_move(st, x, y, delta);
+            let stable = st.drag == Drag::None && st.sel.is_some()
+                && st.wheel_hud.as_ref().is_none_or(|(_, end)| std::time::Instant::now() >= *end);
+            if stable && before == (st.hovered_cmd, st.hovered_annot, st.hovered_ctrl, st.hovered_arrow_preview) {
+                return 0;
+            }
+        }
         _ => {}
     }
     unsafe { tomoyo_cap_win_redraw(); }
@@ -259,10 +268,12 @@ fn handle_left_down(st: &mut OverlayState, x: i32, y: i32, mod_state: c_int) -> 
         }
     }
     if let Some(sel) = st.sel && let Some(h) = hit_test_handle(sel, x, y) {
+        st.layout = Default::default();
         st.drag = Drag::Resizing(h, sel);
         return 0;
     }
     if let Some(sel) = st.sel && sel.contains(x, y) {
+        st.layout = Default::default();
         st.drag = Drag::Moving(x, y, sel);
         return 0;
     }
@@ -321,13 +332,12 @@ fn handle_move(st: &mut OverlayState, x: i32, y: i32, mod_state: c_int) {
     let (shift, ctrl, alt) = ((mod_state & 1) != 0, (mod_state & 4) != 0, (mod_state & 8) != 0);
     if st.drag != Drag::None { st.hovered_cmd = None; st.hovered_ctrl = None; st.hovered_annot = None; st.hovered_arrow_preview = None; }
     match st.drag {
-        Drag::Creating(sx, sy) => { st.sel = Some(ScreenRect::from_points(sx, sy, x, y).clamp_to(st.snap.width, st.snap.height)); st.rebuild_layout(); }
+        Drag::Creating(sx, sy) => { st.sel = Some(ScreenRect::from_points(sx, sy, x, y).clamp_to(st.snap.width, st.snap.height)); }
         Drag::Moving(sx, sy, orig) => {
             let (nx, ny) = ((orig.x + x - sx).clamp(0, (st.snap.width - orig.w).max(0)), (orig.y + y - sy).clamp(0, (st.snap.height - orig.h).max(0)));
             st.sel = Some(ScreenRect { x: nx, y: ny, w: orig.w, h: orig.h });
-            st.rebuild_layout();
         }
-        Drag::Resizing(idx, orig) => { st.sel = Some(resize_rect_by_handle(orig, idx, x, y).clamp_to(st.snap.width, st.snap.height)); st.rebuild_layout(); }
+        Drag::Resizing(idx, orig) => { st.sel = Some(resize_rect_by_handle(orig, idx, x, y).clamp_to(st.snap.width, st.snap.height)); }
         Drag::PendingMoveAnnot(idx, sx, sy) if exceeded_deadzone(sx, sy, x, y) && idx < st.ann_stack.items().len() => {
             st.ann_stack.save_undo_snapshot();
             st.ann_stack.items_mut()[idx].translate(x - sx, y - sy);

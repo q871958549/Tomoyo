@@ -162,24 +162,21 @@ pub(crate) fn preview_target_dims(canvas: &StitchCanvas, scr_w: i32, scr_h: i32,
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_linux_preview(
-    cr: *mut c_void, w: i32, h: i32, buf: &mut Vec<u8>,
-    canvas: &StitchCanvas, collapsed: bool, scroll_ratio: Option<f32>, toggle_rect: &mut ScreenRect,
-) {
-    let need = (w.max(1) as usize) * (h.max(1) as usize) * 4;
-    if buf.len() != need { buf.resize(need, 0); }
-    let is_light = canvas.is_light_content();
-    let (pal, pill) = (theme_palette(is_light), pill_colors(is_light));
+/// Only this bounded thumbnail crosses the thread boundary, never the full canvas.
+pub(crate) struct Preview {
+    pub w: i32, pub h: i32, pub toggle: ScreenRect,
+    pixels: Vec<u8>, badge: Option<ScreenRect>, info: String, light: bool,
+}
+
+pub(crate) fn render_preview(canvas: &StitchCanvas, screen: ScreenRect, collapsed: bool, scroll_ratio: Option<f32>) -> Preview {
+    let (w, h) = preview_target_dims(canvas, screen.w, screen.h, collapsed);
+    let mut pixels = vec![0; (w * h * 4) as usize];
+    let buf = &mut pixels;
+    let light = canvas.is_light_content();
+    let (pal, pill) = (theme_palette(light), pill_colors(light));
     surface_colors(buf, w, w, h, pal.bg, pal.border);
-    let fnt = CString::new("sans-serif 11px").unwrap();
     if collapsed {
-        *toggle_rect = ScreenRect { x: 0, y: 0, w, h };
-        unsafe { tomoyo_cap_cairo_blit_bgra(cr, buf.as_ptr(), w, h, w, h); }
-        if let Ok(cs) = CString::new("展开预览") {
-            unsafe { tomoyo_cap_pango_draw(cr, fnt.as_ptr(), rgb_u32(pal.text), 1, 0, cs.as_ptr(), 4.0, 2.0, (w - 8) as f64, (h - 4) as f64); }
-        }
-        return;
+        return Preview { w, h, pixels, toggle: ScreenRect { x: 0, y: 0, w, h }, light, badge: None, info: "展开预览".into() };
     }
     let (mv_w, mv_h) = if canvas.axis == ScrollAxis::Vertical { ((w - PV_PAD * 2 - PV_TRACK - 4).max(32), (h - PV_PAD * 2).max(24)) } else { ((w - PV_PAD * 2).max(32), (h - PV_PAD * 2 - PV_TRACK - 4).max(24)) };
     let lo = compute_preview_layout(canvas.width, canvas.height, canvas.axis, mv_w, mv_h, scroll_ratio);
@@ -187,13 +184,13 @@ pub(crate) fn paint_linux_preview(
     if canvas.axis == ScrollAxis::Vertical {
         let tx = PV_PAD + lo.view_w + 3;
         paint_rr_premul(buf, w, h, ScreenRect { x: tx, y: PV_PAD, w: PV_TRACK, h: lo.view_h }, 2.0, Some((pill, 0.9)), None);
-        let th = ((lo.view_h as f32) * lo.thumb_ratio).round().clamp(16.0, lo.view_h as f32) as i32;
+        let th = ((lo.view_h as f32) * lo.thumb_ratio).round().max(16.0).min(lo.view_h as f32) as i32;
         let ty = PV_PAD + ((lo.view_h - th) as f32 * lo.scroll_pos).round() as i32;
         paint_rr_premul(buf, w, h, ScreenRect { x: tx, y: ty, w: PV_TRACK, h: th }, 2.0, Some((pal.accent, 1.0)), None);
     } else {
         let ty = PV_PAD + lo.view_h + 3;
         paint_rr_premul(buf, w, h, ScreenRect { x: PV_PAD, y: ty, w: lo.view_w, h: PV_TRACK }, 2.0, Some((pill, 0.9)), None);
-        let tw = ((lo.view_w as f32) * lo.thumb_ratio).round().clamp(20.0, lo.view_w as f32) as i32;
+        let tw = ((lo.view_w as f32) * lo.thumb_ratio).round().max(20.0).min(lo.view_w as f32) as i32;
         let tx = PV_PAD + ((lo.view_w - tw) as f32 * lo.scroll_pos).round() as i32;
         paint_rr_premul(buf, w, h, ScreenRect { x: tx, y: ty, w: tw, h: PV_TRACK }, 2.0, Some((pal.accent, 1.0)), None);
     }
@@ -203,9 +200,19 @@ pub(crate) fn paint_linux_preview(
     let tog = ScreenRect { x: w - PV_PAD - 22, y: PV_PAD + 2, w: 20, h: 20 };
     paint_rr_premul(buf, w, h, badge, 5.0, Some((pill, 0.90)), None);
     paint_rr_premul(buf, w, h, tog, 5.0, Some((pill, 0.90)), None);
-    *toggle_rect = tog;
-    unsafe { tomoyo_cap_cairo_blit_bgra(cr, buf.as_ptr(), w, h, w, h); }
     let info = if scroll_ratio.is_some() { format!("{}帧 · 回看中", canvas.frames) } else { format!("{}帧 · {}×{}", canvas.frames, canvas.width, canvas.height) };
-    if let Ok(cs) = CString::new(info) { unsafe { tomoyo_cap_pango_draw(cr, fnt.as_ptr(), rgb_u32(pal.text), 0, 0, cs.as_ptr(), (badge.x + 6) as f64, badge.y as f64, (badge.w - 10) as f64, badge.h as f64); } }
+    Preview { w, h, pixels, toggle: tog, light, badge: Some(badge), info }
+}
+
+pub(crate) fn paint_linux_preview(cr: *mut c_void, w: i32, h: i32, p: &Preview) {
+    unsafe { tomoyo_cap_cairo_blit_bgra(cr, p.pixels.as_ptr(), p.w, p.h, w, h); }
+    let pal = theme_palette(p.light);
+    let fnt = c"sans-serif 11px";
+    let tog = p.toggle;
+    let Some(badge) = p.badge else {
+        unsafe { tomoyo_cap_pango_draw(cr, fnt.as_ptr(), rgb_u32(pal.text), 1, 0, c"展开预览".as_ptr(), 4.0, 2.0, (w - 8) as f64, (h - 4) as f64); }
+        return;
+    };
+    if let Ok(cs) = CString::new(p.info.as_str()) { unsafe { tomoyo_cap_pango_draw(cr, fnt.as_ptr(), rgb_u32(pal.text), 0, 0, cs.as_ptr(), (badge.x + 6) as f64, badge.y as f64, (badge.w - 10) as f64, badge.h as f64); } }
     if let Ok(cs) = CString::new("−") { unsafe { tomoyo_cap_pango_draw(cr, fnt.as_ptr(), rgb_u32(pal.muted), 1, 0, cs.as_ptr(), tog.x as f64, tog.y as f64, tog.w as f64, tog.h as f64); } }
 }

@@ -233,21 +233,6 @@ void tomoyo_cap_scroll_ui_update_preview(int visible, int lx, int ly, int pw, in
     if (p->da) gtk_widget_queue_draw(p->da);
 }
 
-void tomoyo_cap_scroll_ui_set_visible(int hud_vis, int prev_vis) {
-    if (!g_ui) return;
-    if (hud_vis != g_ui->hud.visible) {
-        g_ui->hud.visible = hud_vis;
-        if (hud_vis) create_panel(&g_ui->hud);
-        else destroy_panel(&g_ui->hud);
-    }
-    if (prev_vis != g_ui->prev.visible) {
-        g_ui->prev.visible = prev_vis;
-        if (prev_vis) create_panel(&g_ui->prev);
-        else destroy_panel(&g_ui->prev);
-    }
-    GdkDisplay *gd = gdk_display_get_default();
-    if (gd) gdk_display_flush(gd);
-}
 
 void tomoyo_cap_scroll_ui_get_hud_rect(int *ox, int *oy, int *ow, int *oh) {
     if (!g_ui) return;

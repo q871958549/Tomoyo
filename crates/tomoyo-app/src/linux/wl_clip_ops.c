@@ -22,13 +22,17 @@ int tomoyo_wl_clip_has_mime(const char *mime) {
 int tomoyo_wl_clip_set(const char *m1, const char *m2, const uint8_t *data, size_t len) {
     if (!g_wl.ready || !m1 || !data) return 0;
     pthread_mutex_lock(&g_wl.mu);
+    if (!g_wl.ready) { pthread_mutex_unlock(&g_wl.mu); return 0; }
+    g_wl.cmd_ok = 0;
     snprintf(g_wl.cmd_m1, 96, "%s", m1);
     snprintf(g_wl.cmd_m2, 96, "%s", m2 ? m2 : "");
     g_wl.cmd_buf = data; g_wl.cmd_len = len; g_wl.cmd_done = 0; g_wl.cmd_kind = 1;
     tomoyo_wl_clip_wake();
     while (!g_wl.cmd_done && g_wl.ready) pthread_cond_wait(&g_wl.cv, &g_wl.mu);
+    int ok = g_wl.cmd_done && g_wl.cmd_ok && g_wl.ready;
+    g_wl.cmd_buf = NULL;
     pthread_mutex_unlock(&g_wl.mu);
-    return 1;
+    return ok;
 }
 
 static uint8_t *read_fd_bounded(int fd, size_t max_bytes, size_t *out_len) {

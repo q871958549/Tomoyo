@@ -44,6 +44,8 @@ mod linux_scroll_input;
 mod linux_scroll_render;
 #[cfg(target_os = "linux")]
 mod linux_scroll_session;
+#[cfg(target_os = "linux")]
+mod linux_scroll_worker;
 #[cfg(windows)]
 mod overlay;
 #[cfg(windows)]
@@ -219,18 +221,11 @@ fn run_windows_main() {
 }
 
 #[cfg(target_os = "linux")]
-fn save_and_copy_dialog(save_dir: &str, width: u32, height: u32, bgra: &[u8]) {
-    if let Some(dest) = save_dialog::prompt_save_image_path(save_dir) {
-        let _ = export::save_bgra_by_path(&dest, width, height, bgra);
-        let _ = export::copy_bgra_to_clipboard(width, height, bgra);
-    }
-}
-
-#[cfg(target_os = "linux")]
 fn run_windows_main() {
     use annotate::{AnnotColor, Annotation, AnnotationStack};
     use annotate_render::render_annotations;
     use export::{load_png_as_bgra, save_bgra_as_png};
+    use linux_clip::save_and_copy_dialog;
     use linux_overlay::{run_capture_overlay, CaptureMode, CaptureOutcome};
     use linux_pin::{read_latest_clipboard_for_pin, render_text_or_color_pin_card, run_pin_window, run_pin_window_with_text};
     use screen::{synthetic_dib_snapshot, ScreenRect};
@@ -303,7 +298,7 @@ fn run_windows_main() {
         if rel.is_valid()
             && let Some((cw, ch, buf)) = snap.crop_bgra(rel)
         {
-            let _ = export::copy_bgra_to_clipboard(cw, ch, &buf);
+            linux_clip::copy_or_notify(cw, ch, &buf);
             return;
         }
     }
@@ -363,6 +358,7 @@ fn run_windows_main() {
                 let _ = std::process::Command::new("notify-send").args(["Tomoyo 录屏提示", &e]).spawn();
             }
         }
+        Err(e) => { let _ = std::process::Command::new("notify-send").args(["Tomoyo 截图失败", &e]).spawn(); }
         _ => {}
     }
 }

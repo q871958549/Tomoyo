@@ -21,7 +21,6 @@ pub(crate) fn normalize_frame_bgra(buf: &mut [u8], is_rgb0: bool) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FrameFeed {
     Idle,
-    Moving,
     Stitched(StitchOutcome),
     Missed(&'static str),
 }
@@ -31,9 +30,11 @@ pub(crate) struct ScrollSession {
     pub frame_w: u32,
     pub frame_h: u32,
     pub last_raw: Vec<u8>,
-    pub last_stitched: Vec<u8>,
-    pub moving_ticks: u32,
-    pub quiet_ticks: u32,
+    pending_since: Option<Instant>,
+    changed_at: Option<Instant>,
+    pub attempts: u32,
+    pub match_time: Duration,
+    pub rejected: u32,
     pub consecutive_miss: u32,
     pub limit_hit: bool,
     pub alert_until: Option<Instant>,
@@ -43,15 +44,16 @@ pub(crate) struct ScrollSession {
 impl ScrollSession {
     pub fn new(axis: ScrollAxis, w: u32, h: u32, first: Vec<u8>) -> Self {
         let last_raw = first.clone();
-        let last_stitched = first.clone();
         Self {
             canvas: StitchCanvas::new(axis, w, h, first),
             frame_w: w,
             frame_h: h,
             last_raw,
-            last_stitched,
-            moving_ticks: 0,
-            quiet_ticks: 0,
+            pending_since: None,
+            changed_at: None,
+            attempts: 0,
+            match_time: Duration::ZERO,
+            rejected: 0,
             consecutive_miss: 0,
             limit_hit: false,
             alert_until: None,
@@ -76,10 +78,9 @@ impl ScrollSession {
         let need = (self.frame_w as usize) * (self.frame_h as usize) * 4;
         let frame = if fresh.len() >= need { fresh[..need].to_vec() } else { self.last_raw.clone() };
         self.last_raw = frame.clone();
-        self.last_stitched = frame.clone();
         self.canvas = StitchCanvas::new(next, self.frame_w, self.frame_h, frame);
-        self.moving_ticks = 0;
-        self.quiet_ticks = 0;
+        self.pending_since = None;
+        self.changed_at = None;
         self.consecutive_miss = 0;
         self.limit_hit = false;
         self.alert_until = None;
@@ -90,11 +91,9 @@ impl ScrollSession {
         if !self.canvas.undo_last() {
             return false;
         }
-        let prev = self.canvas.prev_frame_slice().to_vec();
-        self.last_raw = prev.clone();
-        self.last_stitched = prev;
-        self.moving_ticks = 0;
-        self.quiet_ticks = 0;
+        // Keep the displayed raw frame so the very next duplicate cannot redo the undo.
+        self.pending_since = None;
+        self.changed_at = None;
         self.consecutive_miss = 0;
         self.limit_hit = false;
         self.alert_until = None;
@@ -102,53 +101,47 @@ impl ScrollSession {
         true
     }
 
-    pub fn feed_live_frame(&mut self, frame: &[u8], w: u32, h: u32) -> FrameFeed {
-        let need = (self.frame_w as usize) * (self.frame_h as usize) * 4;
-        if self.limit_hit || w != self.frame_w || h != self.frame_h || frame.len() < need {
-            return FrameFeed::Idle;
+    // A timeout and an identical buffer both mean silence. Only changed
+    // content creates a candidate, and even a failed match consumes it.
+    pub fn observe(&mut self, frame: Option<&[u8]>, now: Instant) -> bool {
+        let Some(f) = frame.filter(|f| f.len() == self.last_raw.len()) else { return false; };
+        if self.limit_hit || frame_changed_ratio(&self.last_raw, f, self.frame_w, self.frame_h) <= CHANGE {
+            return false;
         }
-        let frame = &frame[..need];
-        let delta_raw = frame_changed_ratio(&self.last_raw, frame, w, h);
-        if delta_raw > 0.0005 {
-            self.last_raw.copy_from_slice(frame);
-            self.moving_ticks = self.moving_ticks.saturating_add(1);
-            self.quiet_ticks = 0;
-            if self.moving_ticks >= 2 && frame_changed_ratio(&self.last_stitched, frame, w, h) >= 0.015 {
-                return self.try_stitch(frame, true);
-            }
-            return FrameFeed::Moving;
-        }
-        self.moving_ticks = 0;
-        self.quiet_ticks = self.quiet_ticks.saturating_add(1);
-        if frame_changed_ratio(&self.last_stitched, frame, w, h) > 0.0005 {
-            return self.try_stitch(frame, false);
+        self.last_raw.copy_from_slice(f);
+        self.pending_since.get_or_insert(now);
+        self.changed_at = Some(now);
+        true
+    }
+
+    fn manual(&mut self, now: Instant) -> FrameFeed {
+        let (Some(start), Some(last)) = (self.pending_since, self.changed_at) else { return FrameFeed::Idle; };
+        let quiet = now.duration_since(last) >= Duration::from_millis(40);
+        if quiet || now.duration_since(start) >= Duration::from_millis(85) {
+            return self.settle(!quiet);
         }
         FrameFeed::Idle
     }
 
-    pub fn feed_quiet_tick(&mut self) -> FrameFeed {
-        let need = (self.frame_w as usize) * (self.frame_h as usize) * 4;
-        if self.limit_hit || self.last_raw.len() < need {
-            return FrameFeed::Idle;
-        }
-        self.moving_ticks = 0;
-        self.quiet_ticks = self.quiet_ticks.saturating_add(1);
-        if frame_changed_ratio(&self.last_stitched, &self.last_raw, self.frame_w, self.frame_h) > 0.0005 {
-            let raw = self.last_raw.clone();
-            return self.try_stitch(&raw, false);
-        }
-        FrameFeed::Idle
+    pub fn settle(&mut self, streaming: bool) -> FrameFeed {
+        if self.pending_since.take().is_none() || self.limit_hit { return FrameFeed::Idle; }
+        let delta = frame_changed_ratio(self.canvas.prev_frame_slice(), &self.last_raw, self.frame_w, self.frame_h);
+        if delta <= CHANGE { return FrameFeed::Idle; }
+        let start = Instant::now();
+        self.attempts += 1;
+        let outcome = self.try_stitch(streaming, delta);
+        self.match_time += start.elapsed();
+        outcome
     }
 
-    pub fn try_stitch(&mut self, frame: &[u8], streaming: bool) -> FrameFeed {
+    fn try_stitch(&mut self, streaming: bool, chg: f32) -> FrameFeed {
+        let frame = &self.last_raw;
         let (w, h) = (self.frame_w, self.frame_h);
         let res = self.canvas.push_frame(frame, w, h);
         match res {
             StitchOutcome::Appended { .. } => {
-                self.last_stitched.copy_from_slice(frame);
-                self.moving_ticks = 0;
                 self.consecutive_miss = 0;
-                self.alert_until = None;
+                if self.alert_until.take().is_some() { self.note = None; }
                 FrameFeed::Stitched(res)
             }
             StitchOutcome::LimitReached => {
@@ -158,7 +151,12 @@ impl ScrollSession {
                 FrameFeed::Stitched(res)
             }
             StitchOutcome::Unchanged => {
-                let chg = frame_changed_ratio(&self.last_stitched, frame, w, h);
+                self.rejected += 1;
+                // A blinking caret or a highlighted card is not a failed scroll.
+                // Always try the match first to preserve sparse text pages.
+                if !distributed_change(self.canvas.prev_frame_slice(), frame, w, h, self.canvas.axis) {
+                    return FrameFeed::Idle;
+                }
                 if self.canvas.is_reverse_scroll(frame, w, h) {
                     self.consecutive_miss = 0;
                     self.set_note("检测到反向回滚 · 请向目标方向滚", 1400);
@@ -179,6 +177,27 @@ impl ScrollSession {
     }
 }
 
+const CHANGE: f32 = 0.0005;
+
+fn distributed_change(a: &[u8], b: &[u8], w: u32, h: u32, axis: ScrollAxis) -> bool {
+    let vertical = axis == ScrollAxis::Vertical;
+    let extent = if vertical { h } else { w };
+    let (mut lo, mut hi) = (extent, 0);
+    for y in (0..h).step_by(2) {
+        for x in (0..w).step_by(2) {
+            let i = (y as usize * w as usize + x as usize) * 4;
+            if (0..3).map(|k| a[i+k].abs_diff(b[i+k]) as u32).sum::<u32>() > 12 {
+                let p = if vertical { y } else { x };
+                lo = lo.min(p);
+                hi = hi.max(p);
+                if hi - lo >= extent / 3 { return true; }
+                if vertical { break; }
+            }
+        }
+    }
+    false
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AutoAction {
     None,
@@ -189,9 +208,8 @@ pub(crate) enum AutoAction {
 
 pub(crate) struct AutoScrollState {
     pub enabled: bool,
-    pub awaiting_settle: bool,
-    pub settle_ticks: u32,
-    pub quiet_ticks: u32,
+    sent_at: Option<Instant>,
+    last_motion: Option<Instant>,
     pub wheel_steps: i32,
     pub no_move_steps: u32,
     pub no_stitch_steps: u32,
@@ -205,9 +223,8 @@ impl AutoScrollState {
         let ext = if axis == ScrollAxis::Vertical { region.h } else { region.w };
         Self {
             enabled: false,
-            awaiting_settle: false,
-            settle_ticks: 0,
-            quiet_ticks: 0,
+            sent_at: None,
+            last_motion: None,
             wheel_steps: if ext >= 700 { 2 } else { 1 },
             no_move_steps: 0,
             no_stitch_steps: 0,
@@ -219,6 +236,11 @@ impl AutoScrollState {
 
     pub fn reset(&mut self, axis: ScrollAxis, region: ScreenRect) {
         *self = Self::new(axis, region);
+    }
+
+    pub fn sent(&mut self, now: Instant) {
+        self.sent_at = Some(now);
+        self.last_motion = None;
     }
 
     pub fn on_settled(
@@ -280,7 +302,9 @@ impl AutoScrollState {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn drive_scroll_tick(
+    now: Instant,
     session: &mut ScrollSession,
     auto: &mut AutoScrollState,
     frame_opt: Option<&[u8]>,
@@ -289,14 +313,10 @@ pub(crate) fn drive_scroll_tick(
     prev_rect: Option<ScreenRect>,
     cursor: Option<(i32, i32)>,
 ) -> (bool, AutoAction) {
-    let (fw, fh) = (session.frame_w, session.frame_h);
-    let need = (fw as usize) * (fh as usize) * 4;
+    let changed = session.observe(frame_opt, now);
     if !auto.enabled {
-        let feed = match frame_opt {
-            Some(frame) if frame.len() >= need => session.feed_live_frame(&frame[..need], fw, fh),
-            _ => session.feed_quiet_tick(),
-        };
-        return (matches!(feed, FrameFeed::Stitched(_) | FrameFeed::Missed(_)), AutoAction::None);
+        let feed = session.manual(now);
+        return (feed != FrameFeed::Idle, AutoAction::None);
     }
     if session.limit_hit {
         auto.enabled = false;
@@ -304,16 +324,7 @@ pub(crate) fn drive_scroll_tick(
         session.set_note(msg, 2400);
         return (true, AutoAction::Stop(msg));
     }
-    let delta_raw = match frame_opt {
-        Some(frame) if frame.len() >= need => {
-            let f = &frame[..need];
-            let d = frame_changed_ratio(&session.last_raw, f, fw, fh);
-            session.last_raw.copy_from_slice(f);
-            d
-        }
-        _ => 0.0,
-    };
-    if !auto.awaiting_settle {
+    let Some(sent) = auto.sent_at else {
         if let Some((lx, ly)) = auto.last_cursor
             && let Some((mx, my)) = cursor
             && ((mx - lx).abs() > 36 || (my - ly).abs() > 36 || hud_rect.contains(mx, my))
@@ -325,25 +336,42 @@ pub(crate) fn drive_scroll_tick(
         }
         let (tx, ty) = pick_scroll_target(region, auto.target_attempt, hud_rect, prev_rect);
         auto.last_cursor = cursor.or(Some((tx, ty)));
-        auto.awaiting_settle = true;
-        auto.settle_ticks = 0;
-        auto.quiet_ticks = 0;
+        auto.sent(now);
         return (false, AutoAction::ScrollWheel {
             x: tx, y: ty, axis: session.canvas.axis, steps: auto.wheel_steps, shift_mode: auto.horiz_shift_mode,
         });
+    };
+    // Hover changes caused by positioning the pointer are not evidence
+    // that the target handled the wheel event.
+    if changed && (auto.last_motion.is_some() || distributed_change(
+        session.canvas.prev_frame_slice(), &session.last_raw, session.frame_w, session.frame_h, session.canvas.axis,
+    )) {
+        auto.last_motion = Some(now);
     }
-    auto.settle_ticks += 1;
-    if delta_raw <= 0.0005 { auto.quiet_ticks += 1; } else { auto.quiet_ticks = 0; }
-    if !((auto.settle_ticks >= 2 && auto.quiet_ticks >= 2) || auto.settle_ticks >= 12) {
+    // Wait longer for the first response than for the end of an animation.
+    // A truly static page may never send another PipeWire buffer.
+    let elapsed = now.duration_since(sent);
+    let ready = match auto.last_motion {
+        Some(last) => now.duration_since(last) >= Duration::from_millis(90),
+        None => elapsed >= Duration::from_millis(360),
+    };
+    if !ready && elapsed < Duration::from_millis(600) {
         return (false, AutoAction::None);
     }
-    auto.awaiting_settle = false;
-    let delta_st = frame_changed_ratio(&session.last_stitched, &session.last_raw, fw, fh);
-    let feed = if delta_st > 0.0005 {
-        let raw = session.last_raw.clone();
-        Some(session.try_stitch(&raw, false))
-    } else {
-        None
-    };
-    auto.on_settled(session, feed, delta_st, region)
+    auto.sent_at = None;
+    let delta = if auto.last_motion.is_some() {
+        frame_changed_ratio(session.canvas.prev_frame_slice(), &session.last_raw, session.frame_w, session.frame_h)
+    } else { 0.0 };
+    let feed = session.settle(false);
+    if !ready {
+        auto.enabled = false;
+        let msg = "页面仍在变化 · 已暂停自动滚动";
+        session.set_note(msg, 2200);
+        return (true, AutoAction::Stop(msg));
+    }
+    let (dirty, action) = auto.on_settled(session, Some(feed), delta, region);
+    if matches!(action, AutoAction::ScrollKey { .. }) {
+        auto.sent(now);
+    }
+    (dirty, action)
 }

@@ -149,7 +149,15 @@ static void on_dev_selection(void *ud, void *dev, void *id) {
     pthread_mutex_unlock(&g_wl.mu);
     if (!sup && has_sel && cb) cb();
 }
-static void on_dev_finished(void *ud, void *dev) { (void)ud; (void)dev; g_wl.ready = 0; }
+static void clipboard_offline(void) {
+    pthread_mutex_lock(&g_wl.mu);
+    g_wl.ready = 0;
+    g_wl.cmd_kind = 0;
+    pthread_cond_broadcast(&g_wl.cv);
+    pthread_mutex_unlock(&g_wl.mu);
+}
+
+static void on_dev_finished(void *ud, void *dev) { (void)ud; (void)dev; clipboard_offline(); }
 static void on_dev_primary(void *ud, void *dev, void *id) {
     (void)ud; (void)dev;
     pthread_mutex_lock(&g_wl.mu);
@@ -182,16 +190,20 @@ static const struct wl_registry_listener reg_cbs = { on_reg_global, on_reg_remov
 static void process_pending_cmd(void) {
     pthread_mutex_lock(&g_wl.mu);
     int kind = g_wl.cmd_kind;
-    if (kind == 1 && g_wl.mgr && g_wl.dev) {
-        if (g_wl.our_src) { wl_proxy_destroy(g_wl.our_src); g_wl.our_src = NULL; }
-        free(g_wl.our_data);
-        g_wl.our_data = (uint8_t *)malloc(g_wl.cmd_len > 0 ? g_wl.cmd_len : 1);
-        if (g_wl.our_data && g_wl.cmd_len > 0) memcpy(g_wl.our_data, g_wl.cmd_buf, g_wl.cmd_len);
-        g_wl.our_len = g_wl.cmd_len;
+    if (kind == 1 && g_wl.ready && g_wl.mgr && g_wl.dev) {
+        uint8_t *data = (uint8_t *)malloc(g_wl.cmd_len > 0 ? g_wl.cmd_len : 1);
         const struct wl_interface *si = g_wl.is_ext ? &ext_src_iface : &wlr_src_iface;
-        g_wl.our_src = wl_proxy_marshal_constructor(g_wl.mgr, 0, si, NULL);
-        if (g_wl.our_src) {
-            wl_proxy_add_listener(g_wl.our_src, src_cbs, NULL);
+        struct wl_proxy *src = data ? wl_proxy_marshal_constructor(g_wl.mgr, 0, si, NULL) : NULL;
+        if (!src || wl_proxy_add_listener(src, src_cbs, NULL) != 0) {
+            if (src) wl_proxy_destroy(src);
+            free(data);
+        } else {
+            if (g_wl.cmd_len > 0) memcpy(data, g_wl.cmd_buf, g_wl.cmd_len);
+            if (g_wl.our_src) wl_proxy_destroy(g_wl.our_src);
+            free(g_wl.our_data);
+            g_wl.our_data = data;
+            g_wl.our_len = g_wl.cmd_len;
+            g_wl.our_src = src;
             if (g_wl.cmd_m1[0]) wl_proxy_marshal(g_wl.our_src, 0, g_wl.cmd_m1);
             if (g_wl.cmd_m2[0]) wl_proxy_marshal(g_wl.our_src, 0, g_wl.cmd_m2);
             g_wl.cur_cnt = 0;
@@ -199,7 +211,7 @@ static void process_pending_cmd(void) {
             if (g_wl.cmd_m2[0]) snprintf(g_wl.cur_mimes[g_wl.cur_cnt++], 96, "%s", g_wl.cmd_m2);
             g_wl.suppress_next = 1;
             wl_proxy_marshal(g_wl.dev, 0, g_wl.our_src);
-            wl_display_flush(g_wl.dpy);
+            g_wl.cmd_ok = wl_display_flush(g_wl.dpy) >= 0;
         }
     } else if (kind == 2 || kind == 3) {
         g_wl.cmd_fd = -1;
@@ -230,20 +242,27 @@ static void *wl_thread_main(void *arg) {
     };
     while (!g_wl.stop) {
         while (wl_display_prepare_read(g_wl.dpy) != 0) {
-            wl_display_dispatch_pending(g_wl.dpy);
+            if (wl_display_dispatch_pending(g_wl.dpy) < 0) goto disconnected;
             process_pending_cmd();
             if (g_wl.stop) { wl_display_cancel_read(g_wl.dpy); return NULL; }
         }
         wl_display_flush(g_wl.dpy);
         int rc = poll(pfds, 2, -1);
-        if (rc > 0 && (pfds[0].revents & POLLIN)) wl_display_read_events(g_wl.dpy);
-        else wl_display_cancel_read(g_wl.dpy);
+        if (rc > 0 && (pfds[0].revents & POLLIN)) {
+            if (wl_display_read_events(g_wl.dpy) < 0) break;
+        } else {
+            wl_display_cancel_read(g_wl.dpy);
+            if (rc < 0 && errno == EINTR) continue;
+            if (rc < 0 || (pfds[0].revents & (POLLHUP | POLLERR | POLLNVAL))) break;
+        }
         if (rc > 0 && (pfds[1].revents & POLLIN)) {
             char tmp[32]; ssize_t r = read(g_wl.pipe_rd, tmp, sizeof(tmp)); (void)r;
         }
         if (wl_display_dispatch_pending(g_wl.dpy) < 0) break;
         process_pending_cmd();
     }
+disconnected:
+    clipboard_offline();
     return NULL;
 }
 
@@ -277,7 +296,7 @@ void tomoyo_wl_clip_start(wl_clip_notify_cb on_change) {
 
 void tomoyo_wl_clip_stop(void) {
     if (!g_wl.started) return;
-    g_wl.stop = 1; g_wl.ready = 0;
+    g_wl.stop = 1; clipboard_offline();
     tomoyo_wl_clip_wake();
     pthread_join(g_wl.thr, NULL);
     g_wl.started = 0;

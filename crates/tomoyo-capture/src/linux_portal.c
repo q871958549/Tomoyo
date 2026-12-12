@@ -139,8 +139,7 @@ uint8_t *tomoyo_cap_kwin_grab(int *ow, int *oh, size_t *olen) {
     GVariant *res = g_dbus_connection_call_with_unix_fd_list_sync(
         bus, "org.kde.KWin", "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2", "CaptureWorkspace",
         g_variant_new("(a{sv}h)", &b, 0), G_VARIANT_TYPE("(a{sv})"), G_DBUS_CALL_FLAGS_NONE, 1500, fdl, NULL, NULL, NULL);
-    g_object_unref(fdl);
-    close(pfd[1]);
+    g_object_unref(fdl); /* The list owns the write end. */
     if (!res) { close(pfd[0]); return NULL; }
     GVariant *dict = g_variant_get_child_value(res, 0);
     guint32 w = 0, h = 0, stride = 0, fmt = 0;
