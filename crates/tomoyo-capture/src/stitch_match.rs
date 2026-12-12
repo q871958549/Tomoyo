@@ -3,63 +3,12 @@
 //! Pixel diff, luminance detection, static-chrome detection, and full-overlap 16-bin
 //! row/column signature matching for vertical & horizontal `stitch.rs`.
 
-#[derive(Clone, Copy)]
-struct LineSig {
-    bins: [u16; 16],
-    edge: u16,
-}
-
-fn build_row_sigs(buf: &[u8], fw: u32, ax0: u32, ax1: u32, ay0: u32, ay1: u32) -> Vec<LineSig> {
-    let act_w = ax1.saturating_sub(ax0).max(1);
-    let dx_step = (act_w / 128).clamp(1, 3);
-    let mut out = Vec::with_capacity((ay1 - ay0) as usize);
-    for y in ay0..ay1 {
-        let row = (y as usize) * (fw as usize) * 4;
-        let (mut sums, mut cnts, mut edge, mut prev_luma) = ([0u32; 16], [0u32; 16], 0u16, None::<i32>);
-        let mut x = ax0;
-        while x < ax1 {
-            let o = row + (x as usize) * 4;
-            let s = buf[o] as i32 + buf[o + 1] as i32 + buf[o + 2] as i32;
-            let b = (((x - ax0) * 16) / act_w).min(15) as usize;
-            sums[b] += s as u32;
-            cnts[b] += 1;
-            if let Some(pl) = prev_luma && (s - pl).abs() > 36 { edge = edge.saturating_add(1); }
-            prev_luma = Some(s);
-            x += dx_step;
-        }
-        let mut bins = [0u16; 16];
-        for i in 0..16 { if let Some(v) = sums[i].checked_div(cnts[i]) { bins[i] = v as u16; } }
-        out.push(LineSig { bins, edge });
-    }
-    out
-}
-
-fn build_col_sigs(buf: &[u8], fw: u32, ax0: u32, ax1: u32, ay0: u32, ay1: u32) -> Vec<LineSig> {
-    let act_h = ay1.saturating_sub(ay0).max(1);
-    let dy_step = (act_h / 128).clamp(1, 3);
-    let mut out = Vec::with_capacity((ax1 - ax0) as usize);
-    for x in ax0..ax1 {
-        let (mut sums, mut cnts, mut edge, mut prev_luma) = ([0u32; 16], [0u32; 16], 0u16, None::<i32>);
-        let mut y = ay0;
-        while y < ay1 {
-            let o = ((y as usize) * (fw as usize) + (x as usize)) * 4;
-            let s = buf[o] as i32 + buf[o + 1] as i32 + buf[o + 2] as i32;
-            let b = (((y - ay0) * 16) / act_h).min(15) as usize;
-            sums[b] += s as u32;
-            cnts[b] += 1;
-            if let Some(pl) = prev_luma && (s - pl).abs() > 36 { edge = edge.saturating_add(1); }
-            prev_luma = Some(s);
-            y += dy_step;
-        }
-        let mut bins = [0u16; 16];
-        for i in 0..16 { if let Some(v) = sums[i].checked_div(cnts[i]) { bins[i] = v as u16; } }
-        out.push(LineSig { bins, edge });
-    }
-    out
-}
+#[path = "stitch_lines.rs"]
+mod lines;
+use lines::{LineSig, build_col_sigs, build_row_sigs, detail_shift};
 
 fn find_axis_delta(
-    prev_sigs: &[LineSig], curr_sigs: &[LineSig], act_ext: u32, eval_sad: impl Fn(u32, u32, bool) -> f32,
+    prev_sigs: &[LineSig], curr_sigs: &[LineSig], act_ext: u32, vertical: bool, eval_sad: impl Fn(u32, u32, bool) -> f32,
 ) -> Option<(u32, f32, f32, f32)> {
     let max_delta = (act_ext * 82 / 100).min(act_ext.saturating_sub(32));
     if max_delta < 4 || prev_sigs.len() < act_ext as usize || curr_sigs.len() < act_ext as usize {
@@ -115,6 +64,15 @@ fn find_axis_delta(
             if score < full_best { best_d = d; full_best = score; }
         }
     }
+    // Re-rank ambiguous vertical matches before checking stationary lines.
+    // Retain full-resolution colour, contrast and text-edge validation.
+    if vertical && full_best >= 1.0
+        && let Some(d) = detail_shift(prev_sigs, curr_sigs, &refined)
+        && d != best_d
+    {
+        best_d = d;
+        full_best = eval_sad(d, 1, true);
+    }
     // A hover can change the colour of a whole card. A repeating list
     // still aligns better at rest. Count detailed, unchanged lines only,
     // excluding blank space and ties, before accepting apparent motion.
@@ -123,8 +81,7 @@ fn find_axis_delta(
         let (mut stationary, mut moved) = (0, 0);
         for (i, current) in curr_sigs[..act_ext as usize - d].iter().enumerate() {
             if current.edge == 0 { continue; }
-            let same = |p: &LineSig| p.edge == current.edge && p.bins == current.bins;
-            match (same(&prev_sigs[i]), same(&prev_sigs[i + d])) {
+            match (current == &prev_sigs[i], current == &prev_sigs[i + d]) {
                 (true, false) => stationary += 1,
                 (false, true) => moved += 1,
                 _ => {}
@@ -148,7 +105,7 @@ pub(crate) fn find_vertical_delta(
     let act_h = ay1.saturating_sub(ay0);
     let prev_sigs = build_row_sigs(prev, fw, ax0, ax1, ay0, ay1);
     let curr_sigs = build_row_sigs(curr, fw, ax0, ax1, ay0, ay1);
-    find_axis_delta(&prev_sigs, &curr_sigs, act_h, |d, step, trim_out| {
+    find_axis_delta(&prev_sigs, &curr_sigs, act_h, true, |d, step, trim_out| {
         let trim = 2u32.min((act_h.saturating_sub(d)) / 8);
         let ov_h = act_h.saturating_sub(d).saturating_sub(trim * 2).max(12);
         sad_v(prev, fw, ay0 + d + trim, curr, fw, ay0 + trim, ov_h, ax0, ax1, step, trim_out)
@@ -161,7 +118,7 @@ pub(crate) fn find_horizontal_delta(
     let act_w = ax1.saturating_sub(ax0);
     let prev_sigs = build_col_sigs(prev, fw, ax0, ax1, ay0, ay1);
     let curr_sigs = build_col_sigs(curr, fw, ax0, ax1, ay0, ay1);
-    find_axis_delta(&prev_sigs, &curr_sigs, act_w, |d, step, trim_out| {
+    find_axis_delta(&prev_sigs, &curr_sigs, act_w, false, |d, step, trim_out| {
         let trim = 2u32.min((act_w.saturating_sub(d)) / 8);
         let ov_w = act_w.saturating_sub(d).saturating_sub(trim * 2).max(12);
         sad_h(prev, fw, ax0 + d + trim, curr, fw, ax0 + trim, ov_w, ay0, ay1, step, trim_out)

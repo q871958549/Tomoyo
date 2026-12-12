@@ -1,10 +1,12 @@
 //! Native Linux Wayland (`libpipewire-0.3`) & X11 screen recording engine (MP4 H.264 & crisp GIF).
 
+use crate::linux_portal::{Stream, load_matching_token};
 use crate::linux_rec_hud::run_recording_hud_loop;
 pub use crate::linux_record_export::concat_and_export_recording;
 use crate::linux_record_export::{close_ffmpeg, spawn_ffmpeg_segment, update_bytes_stat, SegmentCfg};
 use crate::screen::ScreenRect;
-use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::ffi::{c_char, c_int, c_void, CStr};
+use std::os::fd::IntoRawFd;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -14,18 +16,12 @@ use std::time::{Duration, Instant};
 use tomoyo_core::logs_dir;
 
 unsafe extern "C" {
-    fn tomoyo_cap_portal_screencast(
-        cursor_mode: c_int, restore_tok: *const c_char,
-        out_node: *mut u32, out_w: *mut c_int, out_h: *mut c_int,
-        out_tok: *mut *mut c_char, out_err: *mut *mut c_char,
-    ) -> c_int;
     fn tomoyo_cap_portal_close_session();
     fn tomoyo_cap_rec_borders_show(x: c_int, y: c_int, w: c_int, h: c_int, sw: c_int, sh: c_int);
     fn tomoyo_cap_rec_borders_hide();
     fn tomoyo_cap_install_rec_signals();
     fn tomoyo_cap_pid_alive(pid: c_int) -> c_int;
     fn tomoyo_cap_send_usr1(pid: c_int);
-    fn tomoyo_cap_free(p: *mut c_void);
     fn tomoyo_pw_rec_start(pw_fd: c_int, node_id: u32, cx: c_int, cy: c_int, cw: c_int, ch: c_int, fps: c_int) -> *mut c_void;
     fn tomoyo_pw_rec_wait_first(h: *mut c_void, timeout_ms: c_int, ow: *mut c_int, oh: *mut c_int, is_rgb0: *mut c_int) -> c_int;
     fn tomoyo_pw_rec_copy_latest(h: *mut c_void, dst: *mut u8, dst_len: usize) -> c_int;
@@ -60,13 +56,6 @@ pub(crate) struct SharedRecState {
     pub copied_flash: AtomicBool,
 }
 
-pub(crate) fn take_cstr(p: *mut c_char) -> Option<String> {
-    if p.is_null() { return None; }
-    let s = unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
-    unsafe { tomoyo_cap_free(p.cast()); }
-    Some(s)
-}
-
 fn pid_file_path() -> PathBuf { logs_dir().join("active_rec.pid") }
 
 struct ActivePidGuard(PathBuf);
@@ -89,22 +78,6 @@ pub fn has_valid_monitor_token() -> bool {
     std::fs::read_to_string(logs_dir().join("screencast_token"))
         .map(|s| s.trim().starts_with("v2:"))
         .unwrap_or(false)
-}
-
-pub(crate) fn load_matching_token(snap_w: i32, snap_h: i32, monitors: &[ScreenRect]) -> String {
-    let tok_path = logs_dir().join("screencast_token");
-    let raw = std::fs::read_to_string(&tok_path).unwrap_or_default();
-    let trimmed = raw.trim();
-    let Some(rest) = trimmed.strip_prefix("v2:") else {
-        if !trimmed.is_empty() { let _ = std::fs::remove_file(&tok_path); }
-        return String::new();
-    };
-    let Some((dims, tok)) = rest.split_once(':') else { return String::new(); };
-    let Some((ws, hs)) = dims.split_once('x') else { return String::new(); };
-    let (Ok(tw), Ok(th)) = (ws.parse::<i32>(), hs.parse::<i32>()) else { return String::new(); };
-    let matches_desktop = (tw - snap_w).abs() <= 4 && (th - snap_h).abs() <= 4;
-    let matches_mon = monitors.iter().any(|m| (m.w - tw).abs() <= 4 && (m.h - th).abs() <= 4);
-    if (matches_desktop || matches_mon) && !tok.is_empty() { tok.to_string() } else { String::new() }
 }
 
 fn clamp_even_crop(r: ScreenRect, max_w: i32, max_h: i32) -> ScreenRect {
@@ -172,29 +145,12 @@ pub fn run_screen_recording(mut req: RecordRequest) -> Result<(), String> {
 
     let tmp_dir = std::env::temp_dir().join(format!("tomoyo_rec_{}", std::process::id()));
     let _ = std::fs::create_dir_all(&tmp_dir);
-    let prev_tok = load_matching_token(req.snap_w, req.snap_h, &req.monitors);
+    let prev_tok = load_matching_token(&logs_dir().join("screencast_token"), req.snap_w, req.snap_h, &req.monitors);
 
     let (pw_fd, node_id, stream_w, stream_h, tok_opt) = if has_wayland {
-        let mut node = 0u32;
-        let (mut sw, mut sh) = (req.snap_w, req.snap_h);
-        let mut new_tok: *mut c_char = std::ptr::null_mut();
-        let mut err_p: *mut c_char = std::ptr::null_mut();
-        let c_tok = CString::new(prev_tok.as_str()).unwrap_or_default();
-        let fd = unsafe {
-            tomoyo_cap_portal_screencast(
-                c_int::from(req.include_cursor),
-                if prev_tok.is_empty() { std::ptr::null() } else { c_tok.as_ptr() },
-                &mut node, &mut sw, &mut sh, &mut new_tok, &mut err_p,
-            )
-        };
-        let ntok = take_cstr(new_tok).filter(|s| !s.is_empty());
-        if fd < 0 || node == 0 {
-            let msg = take_cstr(err_p).unwrap_or_else(|| "Wayland ScreenCast 启动失败".into());
-            let _ = std::fs::remove_dir_all(&tmp_dir);
-            return Err(msg);
-        }
-        let _ = take_cstr(err_p);
-        (fd, node, sw.max(16), sh.max(16), ntok)
+        let (fd, stream, token) = Stream::request(false, req.include_cursor, &prev_tok, req.snap_w, req.snap_h)
+            .inspect_err(|_| { let _ = std::fs::remove_dir_all(&tmp_dir); })?;
+        (fd.into_raw_fd(), stream.node, stream.bounds.w.max(16), stream.bounds.h.max(16), token)
     } else {
         (-1, 0, req.snap_w.max(16), req.snap_h.max(16), None)
     };

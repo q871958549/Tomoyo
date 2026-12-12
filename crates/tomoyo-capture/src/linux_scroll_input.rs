@@ -1,19 +1,20 @@
 //! PipeWire (`ScreenCast` + `RemoteDesktop`) & X11 (`XTest` + `XGetImage`) source/input adapter.
 
-use crate::linux_record::{load_matching_token, resolve_portal_crop, take_cstr};
+use crate::linux_portal::{Stream, load_matching_token, target_monitor};
+use crate::linux_record::resolve_portal_crop;
 use crate::linux_scroll::ScrollRequest;
 use crate::linux_scroll_session::normalize_frame_bgra;
 use crate::screen::ScreenRect;
 use crate::stitch::ScrollAxis;
-use std::ffi::{c_char, c_int, c_void, CString};
+use std::ffi::{c_char, c_int, c_void};
+use std::os::fd::IntoRawFd;
 use std::path::PathBuf;
 use tomoyo_core::logs_dir;
 
 unsafe extern "C" {
-    fn tomoyo_cap_portal_screencast(cursor_mode: c_int, restore_tok: *const c_char, out_node: *mut u32, out_w: *mut c_int, out_h: *mut c_int, out_tok: *mut *mut c_char, out_err: *mut *mut c_char) -> c_int;
     fn tomoyo_cap_portal_close_session();
-    fn tomoyo_cap_portal_remotedesktop_start(restore_tok: *const c_char, out_node: *mut u32, out_w: *mut c_int, out_h: *mut c_int, out_devices: *mut u32, out_tok: *mut *mut c_char, out_err: *mut *mut c_char) -> c_int;
     fn tomoyo_cap_portal_rd_close();
+    fn tomoyo_cap_scroll_reselect() -> c_int;
     fn tomoyo_cap_rd_scroll_wheel(x: f64, y: f64, horiz: c_int, steps: c_int, shift_mode: c_int) -> c_int;
     fn tomoyo_cap_rd_scroll_key(horiz: c_int) -> c_int;
     fn tomoyo_cap_x11_cursor_pos(ox: *mut c_int, oy: *mut c_int) -> c_int;
@@ -66,8 +67,7 @@ impl CaptureSource {
         if self.pw.is_null() { return; }
         unsafe {
             tomoyo_pw_rec_stop(std::mem::replace(&mut self.pw, std::ptr::null_mut()));
-            if self.rd_active { tomoyo_cap_portal_rd_close(); }
-            else { tomoyo_cap_portal_close_session(); }
+            close_portal(self.rd_active);
         }
         self.rd_active = false;
     }
@@ -98,19 +98,19 @@ impl Drop for CaptureSource {
     fn drop(&mut self) { self.close(); }
 }
 
-pub(crate) fn rd_token_path() -> PathBuf {
-    logs_dir().join("remotedesktop_token")
+fn token_path(remote: bool) -> PathBuf {
+    logs_dir().join(if remote { "remotedesktop_token" } else { "screencast_token" })
 }
 
-pub(crate) fn load_rd_token(sw: i32, sh: i32, monitors: &[ScreenRect]) -> String {
-    let raw = std::fs::read_to_string(rd_token_path()).unwrap_or_default();
-    let Some(rest) = raw.trim().strip_prefix("v2:") else { return String::new(); };
-    let Some((dims, tok)) = rest.split_once(':') else { return String::new(); };
-    let Some((ws, hs)) = dims.split_once('x') else { return String::new(); };
-    let (Ok(tw), Ok(th)) = (ws.parse::<i32>(), hs.parse::<i32>()) else { return String::new(); };
-    let ok_size = ((tw - sw).abs() <= 4 && (th - sh).abs() <= 4)
-        || monitors.iter().any(|m| (m.w - tw).abs() <= 4 && (m.h - th).abs() <= 4);
-    if ok_size && !tok.is_empty() { tok.to_string() } else { String::new() }
+fn saved_source(req: &ScrollRequest, remote: bool) -> String {
+    load_matching_token(&token_path(remote), req.snap_w, req.snap_h, &req.monitors)
+}
+
+fn close_portal(remote: bool) {
+    unsafe {
+        if remote { tomoyo_cap_portal_rd_close(); }
+        else { tomoyo_cap_portal_close_session(); }
+    }
 }
 
 pub(crate) fn grab_x11_crop(r: ScreenRect, dst: &mut Vec<u8>) -> Option<(u32, u32)> {
@@ -130,71 +130,81 @@ pub(crate) fn grab_x11_crop(r: ScreenRect, dst: &mut Vec<u8>) -> Option<(u32, u3
     Some((cr.w as u32, cr.h as u32))
 }
 
-pub(crate) fn open_pipewire_source(req: &ScrollRequest, prefer_rd: bool, rd_tok_str: &str) -> Result<(CaptureSource, Vec<u8>), String> {
-    let (mut node, mut sw, mut sh, mut devs) = (0u32, req.snap_w, req.snap_h, 0u32);
-    let (mut new_tok, mut err_p) = (std::ptr::null_mut(), std::ptr::null_mut());
-    let (fd, rd_ok) = if prefer_rd {
-        let c_tok = CString::new(rd_tok_str).unwrap_or_default();
-        let f = unsafe { tomoyo_cap_portal_remotedesktop_start(if rd_tok_str.is_empty() { std::ptr::null() } else { c_tok.as_ptr() }, &mut node, &mut sw, &mut sh, &mut devs, &mut new_tok, &mut err_p) };
-        let nt = take_cstr(new_tok).filter(|s| !s.is_empty());
-        if f >= 0 && node != 0 {
-            let _ = take_cstr(err_p);
-            let _ = std::fs::create_dir_all(logs_dir());
-            if let Some(t) = nt { let _ = std::fs::write(rd_token_path(), format!("v2:{sw}x{sh}:{t}")); }
-            (f, true)
-        } else {
-            let err = take_cstr(err_p).unwrap_or_else(|| "RemoteDesktop 启动失败".into());
-            log_scroll_event(&format!("RemoteDesktop start failed: {err}"));
-            return Err(err);
+fn open_pipewire_source(req: &ScrollRequest, remote: bool, mut restore: String) -> Result<(CaptureSource, Vec<u8>), String> {
+    let target = target_monitor(req.rect, req.snap_w, req.snap_h);
+    let path = token_path(remote);
+    loop {
+        let (fd, stream, token) = Stream::request(remote, false, &restore, req.snap_w, req.snap_h)
+            .inspect_err(|e| log_scroll_event(e))?;
+        let (sw, sh) = (stream.bounds.w, stream.bounds.h);
+        let (crop, border, _) = resolve_portal_crop(req.rect, req.snap_w, req.snap_h, sw, sh, &req.monitors);
+        if !stream.matches_monitor(target, &req.monitors) || border.is_none() {
+            drop(fd);
+            close_portal(remote);
+            log_scroll_event("rejected mismatched scroll source before preview");
+            if !restore.is_empty() {
+                let _ = std::fs::remove_file(&path);
+                restore.clear();
+            }
+            // A virtual source can be restored silently. Keep the selection
+            // and re-open the chooser only when the user explicitly retries.
+            if unsafe { tomoyo_cap_scroll_reselect() } == 0 {
+                return Err("已取消重新选择共享屏幕".into());
+            }
+            continue;
         }
-    } else {
-        let sc_tok = load_matching_token(req.snap_w, req.snap_h, &req.monitors);
-        let c_tok = CString::new(sc_tok.as_str()).unwrap_or_default();
-        let f = unsafe { tomoyo_cap_portal_screencast(0, if sc_tok.is_empty() { std::ptr::null() } else { c_tok.as_ptr() }, &mut node, &mut sw, &mut sh, &mut new_tok, &mut err_p) };
-        let nt = take_cstr(new_tok).filter(|s| !s.is_empty());
-        if f < 0 || node == 0 {
-            let err = take_cstr(err_p).unwrap_or_else(|| "Wayland ScreenCast 启动失败".into());
-            log_scroll_event(&format!("ScreenCast start failed: {err}"));
-            return Err(err);
+        let pw = unsafe {
+            tomoyo_pw_scroll_start(fd.into_raw_fd(), stream.node, crop.x, crop.y, crop.w, crop.h, sw, sh)
+        };
+        if pw.is_null() {
+            close_portal(remote);
+            return Err("PipeWire 长截图流初始化失败".into());
         }
-        let _ = take_cstr(err_p);
-        let (_, _, save_sc) = resolve_portal_crop(req.rect, req.snap_w, req.snap_h, sw.max(16), sh.max(16), &req.monitors);
-        let _ = std::fs::create_dir_all(logs_dir());
-        if save_sc && let Some(t) = nt { let _ = std::fs::write(logs_dir().join("screencast_token"), format!("v2:{sw}x{sh}:{t}")); }
-        (f, false)
-    };
-    let (sw, sh) = (sw.max(16), sh.max(16));
-    let (crop, br_opt, _) = resolve_portal_crop(req.rect, req.snap_w, req.snap_h, sw, sh, &req.monitors);
-    let pw = unsafe { tomoyo_pw_scroll_start(fd, node, crop.x, crop.y, crop.w, crop.h, sw, sh) };
-    if pw.is_null() {
-        unsafe { if rd_ok { tomoyo_cap_portal_rd_close(); } else { tomoyo_cap_portal_close_session(); } }
-        return Err("PipeWire 长截图流初始化失败".into());
+        let mut src = CaptureSource {
+            has_wayland: true, pw, rd_active: remote, is_rgb0: false, crop, border: req.rect,
+            fw: 0, fh: 0,
+        };
+        let first = src.first_frame()?;
+        // Do not persist a rejected source or a stream with no usable frames.
+        if let Some(t) = token {
+            let _ = std::fs::write(&path, format!("v2:{sw}x{sh}:{t}"));
+        } else if !restore.is_empty() {
+            let _ = std::fs::remove_file(&path);
+        }
+        return Ok((src, first));
     }
-    let (mut aw, mut ah, mut rgb0) = (0 as c_int, 0 as c_int, 0 as c_int);
-    if unsafe { tomoyo_pw_rec_wait_first(pw, 5000, &mut aw, &mut ah, &mut rgb0) } == 0 || aw < 32 || ah < 32 {
-        let ep = unsafe { tomoyo_pw_rec_error(pw) };
-        let msg = if ep.is_null() { "未收到桌面画面帧".into() } else { unsafe { std::ffi::CStr::from_ptr(ep) }.to_string_lossy().into_owned() };
-        unsafe { tomoyo_pw_rec_stop(pw); if rd_ok { tomoyo_cap_portal_rd_close(); } else { tomoyo_cap_portal_close_session(); } }
-        log_scroll_event(&format!("PipeWire wait_first failed: {msg}"));
-        return Err(msg);
+}
+
+impl CaptureSource {
+    fn first_frame(&mut self) -> Result<Vec<u8>, String> {
+        let (mut aw, mut ah, mut rgb0) = (0, 0, 0);
+        if unsafe { tomoyo_pw_rec_wait_first(self.pw, 5000, &mut aw, &mut ah, &mut rgb0) } == 0 || aw < 32 || ah < 32 {
+            let ep = unsafe { tomoyo_pw_rec_error(self.pw) };
+            let msg = if ep.is_null() { "未收到桌面画面帧".into() } else { unsafe { std::ffi::CStr::from_ptr(ep) }.to_string_lossy().into_owned() };
+            log_scroll_event(&msg);
+            return Err(msg);
+        }
+        let mut first = vec![255u8; (aw as usize) * (ah as usize) * 4];
+        if unsafe { tomoyo_pw_rec_copy_latest(self.pw, first.as_mut_ptr(), first.len()) } == 0 {
+            return Err("读取首帧画面失败".into());
+        }
+        self.fw = aw as u32;
+        self.fh = ah as u32;
+        self.is_rgb0 = rgb0 != 0;
+        normalize_frame_bgra(&mut first, self.is_rgb0);
+        Ok(first)
     }
-    let mut first = vec![255u8; (aw as usize) * (ah as usize) * 4];
-    if unsafe { tomoyo_pw_rec_copy_latest(pw, first.as_mut_ptr(), first.len()) } == 0 {
-        unsafe { tomoyo_pw_rec_stop(pw); if rd_ok { tomoyo_cap_portal_rd_close(); } else { tomoyo_cap_portal_close_session(); } }
-        return Err("读取首帧画面失败".into());
-    }
-    normalize_frame_bgra(&mut first, rgb0 != 0);
-    Ok((CaptureSource { has_wayland: true, pw, rd_active: rd_ok, is_rgb0: rgb0 != 0, crop, border: br_opt.unwrap_or(crop), fw: aw as u32, fh: ah as u32 }, first))
 }
 
 pub(crate) fn reopen_rd_or_screencast(req: &ScrollRequest) -> Result<(CaptureSource, Vec<u8>, Option<String>), String> {
-    let tok = load_rd_token(req.snap_w, req.snap_h, &req.monitors);
-    match open_pipewire_source(req, true, &tok) {
+    let tok = saved_source(req, true);
+    let restored = !tok.is_empty();
+    match open_pipewire_source(req, true, tok) {
         Ok((src, first)) => Ok((src, first, None)),
         Err(e) => {
             log_scroll_event(&format!("upgrade_to_remote_desktop failed: {e}"));
-            if !tok.is_empty() { let _ = std::fs::remove_file(rd_token_path()); }
-            let (src, first) = open_pipewire_source(req, false, "")?;
+            if restored { let _ = std::fs::remove_file(token_path(true)); }
+            let (src, first) = open_pipewire_source(req, false, saved_source(req, false))?;
             Ok((src, first, Some(e)))
         }
     }
@@ -202,15 +212,15 @@ pub(crate) fn reopen_rd_or_screencast(req: &ScrollRequest) -> Result<(CaptureSou
 
 pub(crate) fn open_initial_source(req: &mut ScrollRequest) -> Result<(CaptureSource, Vec<u8>), String> {
     if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) {
-        let tok = load_rd_token(req.snap_w, req.snap_h, &req.monitors);
+        let tok = saved_source(req, true);
         if !tok.is_empty() {
-            return open_pipewire_source(req, true, &tok).or_else(|e| {
+            return open_pipewire_source(req, true, tok).or_else(|e| {
                 log_scroll_event(&format!("initial rd token fallback to screencast: {e}"));
-                let _ = std::fs::remove_file(rd_token_path());
-                open_pipewire_source(req, false, "")
+                let _ = std::fs::remove_file(token_path(true));
+                open_pipewire_source(req, false, saved_source(req, false))
             });
         }
-        open_pipewire_source(req, false, "")
+        open_pipewire_source(req, false, saved_source(req, false))
     } else {
         let cr = req.rect.clamp_to(req.snap_w, req.snap_h);
         let mut first = req.initial_x11.take().unwrap_or_default();

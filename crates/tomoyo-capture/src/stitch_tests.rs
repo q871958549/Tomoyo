@@ -345,3 +345,32 @@ fn moving_hover_between_stacked_cards_cannot_append_a_duplicate() {
     assert!(canvas.bgra == cards(2));
     assert!(!canvas.can_undo());
 }
+
+#[test]
+fn highlighted_repeated_cards_use_the_text_shift_instead_of_skipping_rows() {
+    let (w, h) = (360, 480);
+    let cards = |offset: u32| {
+        let mut page = vec![255u8; (w * h * 4) as usize];
+        let hover = (210 + offset) / 80;
+        for row in 0..h {
+            let (n, y) = ((row + offset) / 80, (row + offset) % 80);
+            for x in 0..w {
+                let c = if x < 6 || (230..299).contains(&x) && (23..56).contains(&y) {
+                    ((n * 71 + 43) % 256) as u8
+                } else if (19..206).contains(&x) && (13..67).contains(&y) {
+                    if (x + y + n * 3) % 13 < 3 && y % 16 < 10 && x < 162 + n * 4 { 20 } else { 255 }
+                } else if n == hover { 222 } else { 255 };
+                let i = ((row * w + x) * 4) as usize;
+                page[i..i + 3].fill(c);
+            }
+        }
+        page
+    };
+    for delta_px in [42, 120, 180] {
+        let mut canvas = StitchCanvas::new(ScrollAxis::Vertical, w, h, cards(0));
+        let frame = cards(delta_px);
+        assert_eq!(canvas.push_frame(&frame, w, h), StitchOutcome::Appended { delta_px });
+        assert_eq!(canvas.height, h + delta_px);
+        assert!(canvas.bgra[(w*h*4) as usize..] == frame[(w*(h-delta_px)*4) as usize..]);
+    }
+}

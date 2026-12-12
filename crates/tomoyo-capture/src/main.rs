@@ -33,6 +33,8 @@ mod linux_pin;
 #[cfg(target_os = "linux")]
 mod linux_pin_wm;
 #[cfg(target_os = "linux")]
+mod linux_portal;
+#[cfg(target_os = "linux")]
 mod linux_rec_hud;
 #[cfg(target_os = "linux")]
 mod linux_record;
