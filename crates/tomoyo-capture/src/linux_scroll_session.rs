@@ -212,7 +212,6 @@ pub(crate) struct AutoScrollState {
     last_motion: Option<Instant>,
     pub wheel_steps: i32,
     pub no_move_steps: u32,
-    pub no_stitch_steps: u32,
     pub target_attempt: u8,
     pub horiz_shift_mode: bool,
     pub last_cursor: Option<(i32, i32)>,
@@ -227,7 +226,6 @@ impl AutoScrollState {
             last_motion: None,
             wheel_steps: if ext >= 700 { 2 } else { 1 },
             no_move_steps: 0,
-            no_stitch_steps: 0,
             target_attempt: 0,
             horiz_shift_mode: false,
             last_cursor: None,
@@ -255,10 +253,9 @@ impl AutoScrollState {
             Some(FrameFeed::Stitched(o)) => Some(o),
             _ => None,
         };
-        let base_dirty = matches!(feed, Some(FrameFeed::Stitched(_) | FrameFeed::Missed(_)));
         match outcome {
             Some(StitchOutcome::Appended { delta_px }) => {
-                (self.no_move_steps, self.no_stitch_steps) = (0, 0);
+                self.no_move_steps = 0;
                 let ext = if axis == ScrollAxis::Vertical { region.h } else { region.w }.max(1) as u32;
                 if delta_px < ext / 7 { self.wheel_steps = (self.wheel_steps + 1).min(3); }
                 else if delta_px > ext * 45 / 100 { self.wheel_steps = (self.wheel_steps - 1).max(1); }
@@ -287,16 +284,11 @@ impl AutoScrollState {
                 }
             }
             _ => {
-                self.wheel_steps = 1;
-                self.no_stitch_steps += 1;
-                if self.no_stitch_steps >= 4 {
-                    self.enabled = false;
-                    let msg = "拼接未对齐 · 请手动微调";
-                    session.set_note(msg, 2000);
-                    (true, AutoAction::Stop(msg))
-                } else {
-                    (base_dirty, AutoAction::None)
-                }
+                // More wheel events can only widen an unaligned gap.
+                self.enabled = false;
+                let msg = "未对齐，已暂停 · 请回滚续拼";
+                session.set_note(msg, 3000);
+                (true, AutoAction::Stop(msg))
             }
         }
     }
@@ -363,6 +355,15 @@ pub(crate) fn drive_scroll_tick(
         frame_changed_ratio(session.canvas.prev_frame_slice(), &session.last_raw, session.frame_w, session.frame_h)
     } else { 0.0 };
     let feed = session.settle(false);
+    // A compositor stall can make an intermediate frame look settled. Keep
+    // waiting for this wheel's response without retrying the same frame or
+    // injecting more input. A genuine gap still pauses at the deadline.
+    if ready && delta > CHANGE && !matches!(feed, FrameFeed::Stitched(_))
+        && elapsed < Duration::from_millis(420)
+    {
+        auto.sent_at = Some(sent);
+        return (false, AutoAction::None);
+    }
     if !ready {
         auto.enabled = false;
         let msg = "页面仍在变化 · 已暂停自动滚动";

@@ -65,8 +65,8 @@ fn find_axis_delta(
     if max_delta < 4 || prev_sigs.len() < act_ext as usize || curr_sigs.len() < act_ext as usize {
         return None;
     }
-    let mut sig_scores: Vec<(u32, f32)> = Vec::with_capacity((max_delta - 3) as usize);
-    for d in 4..=max_delta {
+    let mut sig_scores: Vec<(u32, f32)> = Vec::with_capacity(max_delta as usize);
+    for d in 1..=max_delta {
         let ov = (act_ext - d) as usize;
         let step = if ov > 180 { 2 } else { 1 };
         let (mut num, mut den, mut r) = (0u64, 0u64, 0usize);
@@ -94,7 +94,7 @@ fn find_axis_delta(
     let (mut best_d, mut best_sad) = (0u32, f32::MAX);
     let mut refined: Vec<(u32, f32)> = Vec::with_capacity(seeds.len() * 9);
     for seed in seeds {
-        let lo = seed.saturating_sub(4).max(4);
+        let lo = seed.saturating_sub(4).max(1);
         let hi = (seed + 4).min(max_delta);
         for d in lo..=hi {
             let s = eval_sad(d, 2, true);
@@ -104,7 +104,34 @@ fn find_axis_delta(
     }
     if best_d == 0 { return None; }
 
-    let full_best = eval_sad(best_d, 1, true);
+    // A smooth wheel animation often ends with only 1–3 pixels of motion.
+    // Resolve adjacent candidates at full resolution before committing a seam.
+    let mut full_best = eval_sad(best_d, 1, true);
+    if full_best > 0.0 {
+        let center = best_d;
+        for d in center.saturating_sub(1).max(1)..=(center + 1).min(max_delta) {
+            if d == center { continue; }
+            let score = eval_sad(d, 1, true);
+            if score < full_best { best_d = d; full_best = score; }
+        }
+    }
+    // A hover can change the colour of a whole card. A repeating list
+    // still aligns better at rest. Count detailed, unchanged lines only,
+    // excluding blank space and ties, before accepting apparent motion.
+    if full_best > 0.0 {
+        let d = best_d as usize;
+        let (mut stationary, mut moved) = (0, 0);
+        for (i, current) in curr_sigs[..act_ext as usize - d].iter().enumerate() {
+            if current.edge == 0 { continue; }
+            let same = |p: &LineSig| p.edge == current.edge && p.bins == current.bins;
+            match (same(&prev_sigs[i]), same(&prev_sigs[i + d])) {
+                (true, false) => stationary += 1,
+                (false, true) => moved += 1,
+                _ => {}
+            }
+        }
+        if stationary >= 8 && stationary > moved * 2 { return None; }
+    }
     let full_zero = eval_sad(0, 1, false);
     let mut second_sad = refined.iter().filter(|&&(d, _)| d.abs_diff(best_d) >= 10).map(|&(_, s)| s).fold(f32::MAX, f32::min);
     if !second_sad.is_finite()

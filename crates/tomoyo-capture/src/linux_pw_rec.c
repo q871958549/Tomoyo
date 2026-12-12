@@ -28,7 +28,7 @@ typedef struct {
     int active;
     uint64_t seq;
     int failed;
-    int scroll_format_changed;
+    int scroll, scroll_format_changed;
     char err[256];
 } pw_rec_t;
 
@@ -67,6 +67,11 @@ static void on_param_changed(void *ud, uint32_t id, const struct spa_pod *param)
     r->is_rgb0 = rgb;
     if (r->crop_w <= 0 || r->crop_h <= 0 || r->crop_x < 0 || r->crop_y < 0 ||
         r->crop_x + r->crop_w > r->src_w || r->crop_y + r->crop_h > r->src_h) {
+        if (r->scroll) {
+            pthread_mutex_unlock(&r->mu);
+            set_err(r, "视频尺寸与选区不符，请重新选择屏幕");
+            return;
+        }
         r->crop_x = 0; r->crop_y = 0;
         r->crop_w = (r->src_w & ~1);
         r->crop_h = (r->src_h & ~1);
@@ -143,7 +148,7 @@ static const struct pw_stream_events g_pw_ev = {
     .process = on_process,
 };
 
-static void *start_stream(int pw_fd, uint32_t node_id, int cx, int cy, int cw, int ch, int fps, int scroll) {
+static void *start_stream(int pw_fd, uint32_t node_id, int cx, int cy, int cw, int ch, int fps, int scroll, int sw, int sh) {
     pw_init(NULL, NULL);
     pw_rec_t *r = (pw_rec_t *)calloc(1, sizeof(pw_rec_t));
     if (!r) return NULL;
@@ -151,6 +156,7 @@ static void *start_stream(int pw_fd, uint32_t node_id, int cx, int cy, int cw, i
     pthread_cond_init(&r->cv, NULL);
     r->crop_x = cx; r->crop_y = cy; r->crop_w = cw; r->crop_h = ch;
     r->active = 1;
+    r->scroll = scroll;
 
     r->loop = pw_thread_loop_new("tomoyo-pw-rec", NULL);
     if (!r->loop) { free(r); return NULL; }
@@ -172,6 +178,11 @@ static void *start_stream(int pw_fd, uint32_t node_id, int cx, int cy, int cw, i
     uint8_t pod[1024];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod, sizeof(pod));
     struct spa_rectangle def_sz = SPA_RECTANGLE(320, 240), min_sz = SPA_RECTANGLE(1, 1), max_sz = SPA_RECTANGLE(8192, 8192);
+    // Virtual outputs can adopt the consumer's preference. Use the portal's
+    // full source size, never the selection size or the recording fallback.
+    if (scroll && sw > 0 && sh > 0 && sw <= 8192 && sh <= 8192) {
+        def_sz = SPA_RECTANGLE((uint32_t)sw, (uint32_t)sh);
+    }
     struct spa_fraction def_fr = SPA_FRACTION((uint32_t)(fps > 0 ? fps : 30), 1);
     struct spa_fraction min_fr = SPA_FRACTION(0, 1), max_fr = SPA_FRACTION(240, 1);
     const struct spa_pod *params[1];
@@ -196,11 +207,11 @@ static void *start_stream(int pw_fd, uint32_t node_id, int cx, int cy, int cw, i
 }
 
 void *tomoyo_pw_rec_start(int pw_fd, uint32_t node_id, int cx, int cy, int cw, int ch, int fps) {
-    return start_stream(pw_fd, node_id, cx, cy, cw, ch, fps, 0);
+    return start_stream(pw_fd, node_id, cx, cy, cw, ch, fps, 0, 0, 0);
 }
 
-void *tomoyo_pw_scroll_start(int pw_fd, uint32_t node_id, int cx, int cy, int cw, int ch) {
-    return start_stream(pw_fd, node_id, cx, cy, cw, ch, 30, 1);
+void *tomoyo_pw_scroll_start(int pw_fd, uint32_t node_id, int cx, int cy, int cw, int ch, int sw, int sh) {
+    return start_stream(pw_fd, node_id, cx, cy, cw, ch, 30, 1, sw, sh);
 }
 
 static void add_timeout_ms(struct timespec *ts, int timeout_ms) {

@@ -21,6 +21,7 @@ jobs:
             build-essential pkg-config desktop-file-utils \
             libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
             libcurl4-openssl-dev libsecret-1-dev libx11-dev libxext-dev libxtst-dev libdbus-1-dev libwayland-dev libpipewire-0.3-dev \
+            xvfb xdotool dbus-x11 python3-gi gir1.2-gtk-3.0 python3-pil python3-xlib fonts-dejavu-core \
             tesseract-ocr tesseract-ocr-eng
 
       - name: Setup Node.js for Svelte 5 WebView frontend
@@ -79,6 +80,10 @@ jobs:
 
       - name: Enforce release binary size ceilings
         run: node scripts/check_hygiene.mjs --check-binaries
+
+      - name: Validate scrolling Chrome pages in an isolated X11 desktop
+        timeout-minutes: 3
+        run: scripts/capture/run.sh
 
       - name: Run strict anti-leak resource budget & subsystem self-tests
         run: |

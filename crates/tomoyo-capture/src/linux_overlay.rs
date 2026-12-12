@@ -73,7 +73,7 @@ pub(super) struct OverlayState {
     pub drag: Drag,
     pub cursor: (i32, i32),
     pub cursor_kind: c_int,
-    pub copy_on_exit: bool,
+    pub export_on_exit: Option<ToolbarCmd>,
     pub tool: ToolKind,
     pub color_idx: usize,
     pub thickness: i32,
@@ -259,31 +259,19 @@ impl OverlayState {
             ToolbarCmd::MosaicBlur(b) => { self.mosaic_blur = b; self.rebuild_layout(); }
             ToolbarCmd::Undo => { self.ann_stack.undo(); }
             ToolbarCmd::Cancel => { self.outcome = CaptureOutcome::Done; return true; }
-            ToolbarCmd::Copy => {
-                self.copy_on_exit = self.sel.is_some_and(ScreenRect::is_valid);
-                return self.copy_on_exit;
-            }
-            ToolbarCmd::Save => {
-                if let Some((w, h, buf, _)) = self.export_sel() {
-                    self.outcome = CaptureOutcome::SaveAs { width: w, height: h, bgra: buf, save_dir: self.save_dir.clone() };
+            ToolbarCmd::Copy | ToolbarCmd::Save | ToolbarCmd::Pin |
+            ToolbarCmd::Ocr | ToolbarCmd::OcrCopy | ToolbarCmd::Translate => {
+                if self.sel.is_some_and(ScreenRect::is_valid) {
+                    self.export_on_exit = Some(cmd);
                     return true;
                 }
             }
-            ToolbarCmd::Pin => {
-                if let Some((w, h, buf, r)) = self.export_sel() {
-                    self.outcome = CaptureOutcome::Pin { width: w, height: h, bgra: buf, screen_x: r.x, screen_y: r.y };
-                    return true;
-                }
-            }
-            ToolbarCmd::Ocr => { if let Some((w, h, buf, _)) = self.export_sel() { let _ = handoff_to_ocr_or_translate(w, h, &buf, false); } self.outcome = CaptureOutcome::Done; return true; }
-            ToolbarCmd::OcrCopy => { if let Some((w, h, buf, _)) = self.export_sel() { let _ = handoff_ocr_copy_direct(w, h, &buf); } self.outcome = CaptureOutcome::Done; return true; }
-            ToolbarCmd::Translate => { if let Some((w, h, buf, _)) = self.export_sel() { let _ = handoff_to_ocr_or_translate(w, h, &buf, true); } self.outcome = CaptureOutcome::Done; return true; }
             ToolbarCmd::ScrollLong => {
                 if let Some(r) = self.sel.filter(|s| s.is_valid()) {
                     let cl = r.clamp_to(self.snap.width, self.snap.height);
                     crate::region_prefs::save_last_region(self.snap.origin_x, self.snap.origin_y, cl);
                     self.outcome = CaptureOutcome::ScrollLong(crate::linux_scroll::ScrollRequest {
-                        rect: cl, snap_w: self.snap.width, snap_h: self.snap.height,
+                        rect: cl, snap_w: self.snap.width, snap_h: self.snap.height, initial_x11: None,
                         monitors: self.snap_ctx.monitors.clone(), save_dir: self.save_dir.clone(),
                     });
                     return true;
@@ -325,7 +313,7 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
         drag: Drag::None,
         cursor: init_cursor,
         cursor_kind: 0,
-        copy_on_exit: false,
+        export_on_exit: None,
         tool: ToolKind::Select,
         color_idx: 0,
         thickness: 4,
@@ -359,11 +347,28 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
     unsafe { tomoyo_cap_win_run(w, h, 1, 0, 0, ptr, on_draw, on_key_cb, on_mouse_cb); }
     // GTK has destroyed and flushed the overlay. Keep the helper alive
     // through annotation rendering, PNG encoding and clipboard handoff.
-    if state.copy_on_exit {
-        let (w, h, buf, _) = state.export_sel().ok_or("无法导出选区")?;
+    if let Some(cmd) = state.export_on_exit {
+        let (width, height, bgra, r) = state.export_sel().ok_or("无法导出选区")?;
+        let (screen_x, screen_y) = (state.snap.origin_x + r.x, state.snap.origin_y + r.y);
+        let save_dir = std::mem::take(&mut state.save_dir);
         drop(state);
-        copy_bgra_to_clipboard(w, h, &buf)?;
+        match cmd {
+            ToolbarCmd::Pin => return Ok(CaptureOutcome::Pin { width, height, bgra, screen_x, screen_y }),
+            ToolbarCmd::Save => return Ok(CaptureOutcome::SaveAs { width, height, bgra, save_dir }),
+            ToolbarCmd::Copy => copy_bgra_to_clipboard(width, height, &bgra)?,
+            ToolbarCmd::OcrCopy => handoff_ocr_copy_direct(width, height, &bgra)?,
+            ToolbarCmd::Ocr | ToolbarCmd::Translate =>
+                handoff_to_ocr_or_translate(width, height, &bgra, cmd == ToolbarCmd::Translate)?,
+            _ => unreachable!("only export actions are deferred"),
+        }
         return Ok(CaptureOutcome::Done);
+    }
+    // X11 clients (notably Chrome) may not have repainted after the fullscreen
+    // overlay was unmapped. Start from the exact pixels the user selected.
+    if let CaptureOutcome::ScrollLong(req) = &mut state.outcome
+        && std::env::var_os("WAYLAND_DISPLAY").is_none_or(|v| v.is_empty())
+    {
+        req.initial_x11 = state.snap.crop_bgra(req.rect).map(|(_, _, pixels)| pixels);
     }
     Ok(state.outcome)
 }

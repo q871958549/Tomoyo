@@ -289,3 +289,59 @@ fn golden_five_step_undo_and_horizontal_panorama_determinism() {
     assert!(!cv.can_undo());
     assert_eq!((cv.frames, cv.height), (2, 292));
 }
+
+#[test]
+fn smooth_scroll_final_pixels_never_round_up_to_four() {
+    let (w, h) = (280, 240);
+    let doc = sparse_white_settings_doc(w, 540);
+    let mut canvas = StitchCanvas::new(ScrollAxis::Vertical, w, h, crop_doc(&doc, w, 0, h));
+    let mut offset = 0;
+    for delta in [71, 3, 84, 1, 92, 2] {
+        offset += delta;
+        assert_eq!(canvas.push_frame(&crop_doc(&doc, w, offset, h), w, h),
+            StitchOutcome::Appended { delta_px: delta });
+    }
+    assert!(canvas.bgra == crop_doc(&doc, w, 0, h + offset));
+}
+
+#[test]
+fn later_scroll_refreshes_lazy_pixels_and_undo_restores_the_placeholder() {
+    let (w, h) = (320, 300);
+    let doc = sparse_white_settings_doc(w, 620);
+    let mut canvas = StitchCanvas::new(ScrollAxis::Vertical, w, h, crop_doc(&doc, w, 0, h));
+    let mut pending = crop_doc(&doc, w, 96, h);
+    fill_box(&mut pending, w, 45, h - 31, 99, h - 8, 203);
+    assert_eq!(canvas.push_frame(&pending, w, h), StitchOutcome::Appended { delta_px: 96 });
+    let first = canvas.bgra.clone();
+    let loaded = crop_doc(&doc, w, 178, h);
+    assert_eq!(canvas.push_frame(&loaded, w, h), StitchOutcome::Appended { delta_px: 82 });
+    assert!(canvas.bgra == crop_doc(&doc, w, 0, h + 178));
+    assert!(canvas.undo_last());
+    assert!(canvas.bgra == first);
+    assert!(canvas.prev_frame_slice() == pending);
+    assert_eq!(canvas.push_frame(&loaded, w, h), StitchOutcome::Appended { delta_px: 82 });
+    assert!(canvas.bgra == crop_doc(&doc, w, 0, h + 178));
+}
+
+#[test]
+fn moving_hover_between_stacked_cards_cannot_append_a_duplicate() {
+    let (w, h) = (320, 480);
+    let cards = |hover: u32| {
+        let mut page = vec![255; (w * h * 4) as usize];
+        for n in 0..8 {
+            let y = n * 60;
+            if n == hover { fill_box(&mut page, w, 10, y, w, y + 60, 217); }
+            fill_box(&mut page, w, 0, y, 10, y + 60, (n * 29) as u8);
+            fill_box(&mut page, w, 34, y+12, 180, y+48, 255);
+            fill_box(&mut page, w, 42, y+17, 140+n*4, y+23, 40);
+            fill_box(&mut page, w, 42, y+32, 102+n*2, y+38, 80);
+            fill_box(&mut page, w, 202, y+18, 266, y+42, (n * 29) as u8);
+        }
+        page
+    };
+    let mut canvas = StitchCanvas::new(ScrollAxis::Vertical, w, h, cards(2));
+    assert_eq!(canvas.push_frame(&cards(3), w, h), StitchOutcome::Unchanged);
+    assert_eq!((canvas.act_y0, canvas.act_y1), (0, h));
+    assert!(canvas.bgra == cards(2));
+    assert!(!canvas.can_undo());
+}

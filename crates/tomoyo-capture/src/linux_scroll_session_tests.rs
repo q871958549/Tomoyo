@@ -333,3 +333,47 @@ fn continuously_animating_page_pauses_instead_of_stacking_inputs() {
     assert!(!a.enabled);
     assert!(s.canvas.bgra == page);
 }
+
+#[test]
+fn failed_auto_step_pauses_before_next_wheel_and_manual_recovery_keeps_the_anchor() {
+    let (w, h) = (180, 140);
+    let region = ScreenRect { x: 0, y: 0, w: 180, h: 140 };
+    let page = textured_page(w, h + 60);
+    let mut s = ScrollSession::new(ScrollAxis::Vertical, w, h, slice_view(&page, w, 0, h));
+    let mut a = AutoScrollState::new(ScrollAxis::Vertical, region);
+    let start = Instant::now();
+    a.enabled = true; a.sent(start);
+    let jump = vec![255; (w * h * 4) as usize];
+    let mut step = |ms, frame: Option<&[u8]>| drive_scroll_tick(start + Duration::from_millis(ms),
+        &mut s, &mut a, frame, region, ScreenRect::default(), None, None);
+    assert_eq!(step(20, Some(&jump)), (false, AutoAction::None));
+    assert_eq!(step(120, None), (false, AutoAction::None));
+    assert_eq!(step(300, None), (false, AutoAction::None));
+    assert!(matches!(step(420, None), (true, AutoAction::Stop(_))));
+    assert_eq!(step(490, None), (false, AutoAction::None));
+    assert_eq!(step(530, Some(&slice_view(&page, w, 60, h))), (false, AutoAction::None));
+    assert_eq!(step(580, None), (true, AutoAction::None));
+    assert_eq!(s.attempts, 2);
+    assert!(!a.enabled);
+    assert!(s.canvas.bgra == page);
+    assert!(s.alert_until.is_none());
+}
+
+#[test]
+fn delayed_final_frame_recovers_without_an_extra_wheel() {
+    let (w, h) = (180, 140);
+    let region = ScreenRect { x: 0, y: 0, w: 180, h: 140 };
+    let page = textured_page(w, h + 60);
+    let mut s = ScrollSession::new(ScrollAxis::Vertical, w, h, slice_view(&page, w, 0, h));
+    let mut a = AutoScrollState::new(ScrollAxis::Vertical, region);
+    let start = Instant::now();
+    a.enabled = true; a.sent(start);
+    let mut step = |ms, frame: Option<&[u8]>| drive_scroll_tick(start + Duration::from_millis(ms),
+        &mut s, &mut a, frame, region, ScreenRect::default(), None, None);
+    assert_eq!(step(25, Some(&vec![255; (w * h * 4) as usize])), (false, AutoAction::None));
+    assert_eq!(step(130, None), (false, AutoAction::None));
+    assert_eq!(step(260, Some(&slice_view(&page, w, 60, h))), (false, AutoAction::None));
+    assert_eq!(step(360, None), (true, AutoAction::None));
+    assert!(a.enabled && s.alert_until.is_none());
+    assert!(s.canvas.bgra == page);
+}

@@ -17,7 +17,7 @@ unsafe extern "C" {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScrollCmd { Axis, Auto, Preview, Undo, Pin, Save, Copy, Cancel }
+pub(crate) enum ScrollCmd { Axis, Auto, Preview, Undo, Pin, Text, Translate, Save, Copy, Cancel }
 
 pub(crate) const HUD_W: i32 = 648;
 pub(crate) const HUD_H: i32 = 44;
@@ -27,20 +27,25 @@ pub(crate) struct HudBtn {
     pub accent: bool, pub active: bool, pub enabled: bool, pub danger: bool,
 }
 
-pub(crate) fn build_hud_buttons(axis: ScrollAxis, auto_scroll: bool, preview_open: bool, can_undo: bool) -> [HudBtn; 8] {
+pub(crate) fn build_hud_buttons(axis: ScrollAxis, auto_scroll: bool, preview_open: bool, can_undo: bool) -> [HudBtn; 10] {
     let ax = if axis == ScrollAxis::Vertical { "纵向" } else { "横向" };
     let au = if auto_scroll { "暂停" } else { "自动" };
     let pv = if preview_open { "收起" } else { "预览" };
-    let y = 8;
+    let button = |idx, cmd, label, active| HudBtn {
+        cmd, rect: ScreenRect { x: 210 + 43 * idx, y: 8, w: 39, h: 28 }, label,
+        accent: false, active, enabled: cmd != ScrollCmd::Undo || can_undo, danger: false,
+    };
     [
-        HudBtn { cmd: ScrollCmd::Axis, rect: ScreenRect { x: HUD_W - 418, y, w: 46, h: 28 }, label: ax, accent: false, active: false, enabled: true, danger: false },
-        HudBtn { cmd: ScrollCmd::Auto, rect: ScreenRect { x: HUD_W - 367, y, w: 48, h: 28 }, label: au, accent: false, active: auto_scroll, enabled: true, danger: false },
-        HudBtn { cmd: ScrollCmd::Preview, rect: ScreenRect { x: HUD_W - 314, y, w: 46, h: 28 }, label: pv, accent: false, active: preview_open, enabled: true, danger: false },
-        HudBtn { cmd: ScrollCmd::Undo, rect: ScreenRect { x: HUD_W - 263, y, w: 46, h: 28 }, label: "撤销", accent: false, active: false, enabled: can_undo, danger: false },
-        HudBtn { cmd: ScrollCmd::Pin, rect: ScreenRect { x: HUD_W - 212, y, w: 46, h: 28 }, label: "贴图", accent: false, active: false, enabled: true, danger: false },
-        HudBtn { cmd: ScrollCmd::Save, rect: ScreenRect { x: HUD_W - 161, y, w: 46, h: 28 }, label: "另存", accent: false, active: false, enabled: true, danger: false },
-        HudBtn { cmd: ScrollCmd::Copy, rect: ScreenRect { x: HUD_W - 110, y, w: 72, h: 28 }, label: "✓ 复制", accent: true, active: false, enabled: true, danger: false },
-        HudBtn { cmd: ScrollCmd::Cancel, rect: ScreenRect { x: HUD_W - 32, y, w: 24, h: 28 }, label: "✕", accent: false, active: false, enabled: true, danger: true },
+        button(0, ScrollCmd::Axis, ax, false),
+        button(1, ScrollCmd::Auto, au, auto_scroll),
+        button(2, ScrollCmd::Preview, pv, preview_open),
+        button(3, ScrollCmd::Undo, "撤销", false),
+        button(4, ScrollCmd::Pin, "贴图", false),
+        button(5, ScrollCmd::Text, "取字", false),
+        button(6, ScrollCmd::Translate, "翻译", false),
+        button(7, ScrollCmd::Save, "另存", false),
+        HudBtn { cmd: ScrollCmd::Copy, rect: ScreenRect { x: HUD_W - 94, y: 8, w: 58, h: 28 }, label: "✓ 复制", accent: true, active: false, enabled: true, danger: false },
+        HudBtn { cmd: ScrollCmd::Cancel, rect: ScreenRect { x: HUD_W - 32, y: 8, w: 24, h: 28 }, label: "✕", accent: false, active: false, enabled: true, danger: true },
     ]
 }
 
@@ -104,7 +109,7 @@ fn rgb_u32(c: (u8, u8, u8)) -> u32 { ((c.0 as u32) << 16) | ((c.1 as u32) << 8) 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_linux_hud(
     cr: *mut c_void, w: i32, h: i32, buf: &mut Vec<u8>,
-    is_light: bool, metrics: &str, dot_kind: u8, btns: &[HudBtn; 8], hovered: Option<usize>,
+    is_light: bool, metrics: &str, dot_kind: u8, btns: &[HudBtn; 10], hovered: Option<usize>,
 ) {
     let need = (w.max(1) as usize) * (h.max(1) as usize) * 4;
     if buf.len() != need { buf.resize(need, 0); }
@@ -136,7 +141,7 @@ pub(crate) fn paint_linux_hud(
     let fnt = CString::new("sans-serif 11.5px").unwrap();
     let txt_rgb = if dot_kind == 2 { 0xF59E0B } else { rgb_u32(pal.text) };
     if let Ok(cs) = CString::new(metrics) {
-        unsafe { tomoyo_cap_pango_draw(cr, fnt.as_ptr(), txt_rgb, 0, 0, cs.as_ptr(), 27.0, 0.0, (HUD_W - 450).max(80) as f64, h as f64); }
+        unsafe { tomoyo_cap_pango_draw(cr, fnt.as_ptr(), txt_rgb, 0, 0, cs.as_ptr(), 27.0, 0.0, (btns[0].rect.x - 31) as f64, h as f64); }
     }
     for b in btns {
         let rgb = if !b.enabled { rgb_u32(pal.muted) } else if b.accent { 0xFFFFFF } else if b.danger { if is_light { 0xDC2626 } else { 0xFCA5A5 } } else if b.active { rgb_u32((pal.accent.0, pal.accent.1, pal.accent.2)) } else { rgb_u32(pal.text) };

@@ -129,10 +129,19 @@ impl StitchCanvas {
         if frame.len() < (fw as usize) * (fh as usize) * 4 || fw < 32 || fh < 32 {
             return StitchOutcome::Unchanged;
         }
-        match self.axis {
+        // A rejected candidate must not change the match area for a retry.
+        let area = (self.act_x0, self.act_x1, self.act_y0, self.act_y1);
+        let fixed = (self.has_fixed_left, self.has_fixed_right);
+        let result = match self.axis {
             ScrollAxis::Vertical => self.push_vertical(frame, fw, fh),
             ScrollAxis::Horizontal => self.push_horizontal(frame, fw, fh),
+        };
+        if !matches!(result, StitchOutcome::Appended { .. }) {
+            (self.act_x0, self.act_x1, self.act_y0, self.act_y1) = area;
+            (self.has_fixed_left, self.has_fixed_right) = fixed;
+            if !self.chrome_locked { self.sidebar_fill_row.clear(); }
         }
+        result
     }
 
     fn push_vertical(&mut self, frame: &[u8], fw: u32, fh: u32) -> StitchOutcome {
@@ -191,6 +200,13 @@ impl StitchCanvas {
             self.last_diag = format!("v:find=None act=({ax0}..{ax1},{ay0}..{ay1}) det=({dx0}..{dx1},{dy0}..{dy1})");
             return StitchOutcome::Unchanged;
         };
+        // Adjacent hover highlights can resemble a whole-card scroll, especially
+        // before fixed bars are known. Local motion needs matching text edges.
+        let local = dy1 - dy0 < fh / 3;
+        if accepted && (local || best_sad >= 1.0) {
+            let rows = if local { 0..fh } else { ay0..ay1 };
+            accepted = motion_agrees(&self.prev_frame, frame, fw, rows, delta, local);
+        }
         self.last_diag = format!(
             "v:ok={accepted} d={delta} bs={best_sad:.3} ss={second_sad:.3} fz={full_zero:.3} act=({ax0}..{ax1},{ay0}..{ay1}) det=({dx0}..{dx1},{dy0}..{dy1})"
         );
@@ -200,16 +216,25 @@ impl StitchCanvas {
         let bot_static = fh.saturating_sub(ay1) as usize;
         let stride = (fw as usize) * 4;
         let (old_h, new_h) = (self.height as usize, self.height as usize + delta as usize);
-        let prev_tail = if bot_static > 0 { self.bgra[(old_h - bot_static) * stride..old_h * stride].to_vec() } else { Vec::new() };
-        self.save_undo_snapshot(prev_state, prev_tail);
+        // A browser may paint placeholders at the leading edge while scrolling.
+        // Reuse confirmed overlap from the newer frame, away from the header.
+        // Keep the replaced pixels in the same undo entry as the fixed footer.
+        let overlap = (ay1 - ay0).saturating_sub(delta);
+        let refresh = (overlap / 2).min(160).min(self.height - fh) as usize;
+        let insert_y = old_h - bot_static;
+        let src_base = (ay1 - delta) as usize;
+        let fresh = &frame[(src_base - refresh) * stride..src_base * stride];
+        let start = if fresh == &self.bgra[(insert_y - refresh) * stride..insert_y * stride] {
+            insert_y
+        } else { insert_y - refresh };
+        self.save_undo_snapshot(prev_state, self.bgra[start * stride..].to_vec());
 
         self.chrome_locked = true;
         self.bgra.resize(new_h * stride, 255);
         let (cx0, cx1) = (if self.has_fixed_left { ax0 as usize } else { 0 }, if self.has_fixed_right { ax1 as usize } else { fw as usize });
-        let (insert_y, src_base) = (old_h.saturating_sub(bot_static), (ay1 - delta) as usize);
-        for row in 0..delta as usize {
-            let (dst_off, src_off) = ((insert_y + row) * stride, (src_base + row) * stride);
-            if !self.sidebar_fill_row.is_empty() {
+        for row in start..insert_y + delta as usize {
+            let (dst_off, src_off) = (row * stride, (src_base + row - insert_y) * stride);
+            if row >= insert_y && !self.sidebar_fill_row.is_empty() {
                 if cx0 > 0 { self.bgra[dst_off..dst_off + cx0 * 4].copy_from_slice(&self.sidebar_fill_row[..cx0 * 4]); }
                 if cx1 < fw as usize { self.bgra[dst_off + cx1 * 4..dst_off + stride].copy_from_slice(&self.sidebar_fill_row[cx1 * 4..stride]); }
             }
@@ -292,6 +317,31 @@ impl StitchCanvas {
             prev_chrome_locked: prev_state.0, prev_act: prev_state.1, prev_fixed: prev_state.2,
         });
     }
+}
+
+// Flat card backgrounds can hide mismatched titles in the mean colour error.
+// Look at contrasting edges in the overlap. Count only lines that changed,
+// including sparse text outside the initial block when motion is localized.
+fn motion_agrees(prev: &[u8], curr: &[u8], w: u32, rows: std::ops::Range<u32>, delta: u32, local: bool) -> bool {
+    let stride = w as usize * 4;
+    let shift = delta as usize * stride;
+    let (mut still, mut moved, mut different) = (0, 0, 0);
+    for y in rows.start..rows.end.saturating_sub(delta) {
+        let start = y as usize * stride;
+        if curr[start..start+stride] == prev[start..start+stride] { continue; }
+        for i in (start + 4..start + stride).step_by(4) {
+            if (0..3).all(|k| curr[i+k].abs_diff(curr[i+k-4]) < 32) { continue; }
+            let aligned = |off| (0..3).all(|k: usize| curr[i+k].abs_diff(prev[i+off+k]) <= 15
+                && curr[i+k-4].abs_diff(prev[i+off+k-4]) <= 15);
+            match (aligned(0), aligned(shift)) {
+                (true, false) => still += 1,
+                (false, true) => moved += 1,
+                (false, false) => different += 1,
+                _ => {}
+            }
+        }
+    }
+    (!local || moved > 0) && moved * 2 >= still && (different < 32 || moved >= different * 2)
 }
 
 fn accept_delta(best_sad: f32, second_sad: f32, full_zero: f32) -> bool {

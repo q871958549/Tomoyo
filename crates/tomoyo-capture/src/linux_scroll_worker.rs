@@ -129,7 +129,16 @@ impl Worker {
 
     fn tick(&mut self, frame: Option<&[u8]>) -> (bool, AutoAction) {
         let cursor = if self.auto.enabled { query_cursor_if_x11(self.src.has_wayland) } else { None };
-        drive_scroll_tick(Instant::now(), &mut self.session, &mut self.auto, frame, self.region, self.hud, self.preview_rect, cursor)
+        let attempts = self.session.attempts;
+        let tick = drive_scroll_tick(Instant::now(), &mut self.session, &mut self.auto, frame, self.region, self.hud, self.preview_rect, cursor);
+        if (attempts != self.session.attempts || matches!(tick.1, AutoAction::Stop(_)))
+            && std::env::var_os("TOMOYO_SCROLL_TRACE").is_some()
+        {
+            let canvas = &self.session.canvas;
+            let stop = if let AutoAction::Stop(msg) = tick.1 { msg } else { "" };
+            log_scroll_event(&format!("frames={} {} {stop}", canvas.frames, canvas.last_match_diag()));
+        }
+        tick
     }
 
     fn send_input(&mut self, action: AutoAction) -> bool {

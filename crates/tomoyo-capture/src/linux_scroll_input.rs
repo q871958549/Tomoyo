@@ -19,7 +19,7 @@ unsafe extern "C" {
     fn tomoyo_cap_x11_cursor_pos(ox: *mut c_int, oy: *mut c_int) -> c_int;
     fn tomoyo_cap_x11_scroll_wheel(x: c_int, y: c_int, horiz: c_int, steps: c_int, shift_mode: c_int) -> c_int;
     fn tomoyo_cap_x11_scroll_key(horiz: c_int) -> c_int;
-    fn tomoyo_pw_scroll_start(pw_fd: c_int, node_id: u32, cx: c_int, cy: c_int, cw: c_int, ch: c_int) -> *mut c_void;
+    fn tomoyo_pw_scroll_start(pw_fd: c_int, node_id: u32, cx: c_int, cy: c_int, cw: c_int, ch: c_int, sw: c_int, sh: c_int) -> *mut c_void;
     fn tomoyo_pw_rec_wait_first(h: *mut c_void, timeout_ms: c_int, ow: *mut c_int, oh: *mut c_int, is_rgb0: *mut c_int) -> c_int;
     fn tomoyo_pw_rec_wait_next(h: *mut c_void, last_seq: u64, timeout_ms: c_int, dst: *mut u8, dst_len: usize, out_seq: *mut u64) -> c_int;
     fn tomoyo_pw_rec_copy_latest(h: *mut c_void, dst: *mut u8, dst_len: usize) -> c_int;
@@ -165,7 +165,7 @@ pub(crate) fn open_pipewire_source(req: &ScrollRequest, prefer_rd: bool, rd_tok_
     };
     let (sw, sh) = (sw.max(16), sh.max(16));
     let (crop, br_opt, _) = resolve_portal_crop(req.rect, req.snap_w, req.snap_h, sw, sh, &req.monitors);
-    let pw = unsafe { tomoyo_pw_scroll_start(fd, node, crop.x, crop.y, crop.w, crop.h) };
+    let pw = unsafe { tomoyo_pw_scroll_start(fd, node, crop.x, crop.y, crop.w, crop.h, sw, sh) };
     if pw.is_null() {
         unsafe { if rd_ok { tomoyo_cap_portal_rd_close(); } else { tomoyo_cap_portal_close_session(); } }
         return Err("PipeWire 长截图流初始化失败".into());
@@ -200,7 +200,7 @@ pub(crate) fn reopen_rd_or_screencast(req: &ScrollRequest) -> Result<(CaptureSou
     }
 }
 
-pub(crate) fn open_initial_source(req: &ScrollRequest) -> Result<(CaptureSource, Vec<u8>), String> {
+pub(crate) fn open_initial_source(req: &mut ScrollRequest) -> Result<(CaptureSource, Vec<u8>), String> {
     if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) {
         let tok = load_rd_token(req.snap_w, req.snap_h, &req.monitors);
         if !tok.is_empty() {
@@ -213,8 +213,14 @@ pub(crate) fn open_initial_source(req: &ScrollRequest) -> Result<(CaptureSource,
         open_pipewire_source(req, false, "")
     } else {
         let cr = req.rect.clamp_to(req.snap_w, req.snap_h);
-        let mut first = Vec::new();
-        let (fw, fh) = grab_x11_crop(cr, &mut first).ok_or_else(|| "X11 长截图抓帧失败".to_string())?;
+        let mut first = req.initial_x11.take().unwrap_or_default();
+        let (fw, fh) = if !first.is_empty() {
+            // The HUD can trim the bottom of the selection after the snapshot.
+            first.truncate(cr.w as usize * cr.h as usize * 4);
+            (cr.w as u32, cr.h as u32)
+        } else {
+            grab_x11_crop(cr, &mut first).ok_or_else(|| "X11 长截图抓帧失败".to_string())?
+        };
         Ok((CaptureSource { has_wayland: false, pw: std::ptr::null_mut(), rd_active: true, is_rgb0: false, crop: cr, border: cr, fw, fh }, first))
     }
 }

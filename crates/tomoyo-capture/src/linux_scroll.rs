@@ -1,6 +1,6 @@
 //! Live Linux Wayland (`libpipewire-0.3` + `RemoteDesktop`) & X11 (`XTest`) scrolling capture.
 
-use crate::export::copy_bgra_to_clipboard;
+use crate::export::{copy_bgra_to_clipboard, handoff_ocr_copy_direct, handoff_to_ocr_or_translate};
 use crate::linux_scroll_input::{log_scroll_event, open_initial_source, reopen_rd_or_screencast};
 use crate::linux_scroll_worker::{Command, Mailbox, Snapshot, Worker};
 use crate::linux_scroll_render::{
@@ -25,7 +25,11 @@ unsafe extern "C" {
     fn tomoyo_cap_scroll_ui_get_hud_rect(ox: *mut c_int, oy: *mut c_int, ow: *mut c_int, oh: *mut c_int);
 }
 
-pub struct ScrollRequest { pub rect: ScreenRect, pub snap_w: i32, pub snap_h: i32, pub monitors: Vec<ScreenRect>, pub save_dir: String }
+pub struct ScrollRequest {
+    pub rect: ScreenRect, pub snap_w: i32, pub snap_h: i32,
+    pub monitors: Vec<ScreenRect>, pub save_dir: String,
+    pub initial_x11: Option<Vec<u8>>,
+}
 pub enum ScrollOutcome { Done, SaveAs { width: u32, height: u32, bgra: Vec<u8>, save_dir: String }, Pin { width: u32, height: u32, bgra: Vec<u8>, screen_x: i32, screen_y: i32 } }
 
 fn current_hud_rect() -> ScreenRect {
@@ -43,7 +47,7 @@ fn compute_mon_metrics(rect: ScreenRect, snap_w: i32, snap_h: i32) -> (ScreenRec
 struct UiCtx {
     mailbox: Arc<Mailbox>, view: Snapshot,
     needs_permission: bool, region: ScreenRect, screen: ScreenRect,
-    hud_buf: Vec<u8>, buttons: [HudBtn; 8], hovered: Option<usize>,
+    hud_buf: Vec<u8>, buttons: [HudBtn; 10], hovered: Option<usize>,
     open: bool, collapsed: bool, ratio: Option<f32>, overlaps: bool,
     hud: ScreenRect, preview: Option<ScreenRect>, tone: (bool, bool), note_active: bool,
     hint: Option<Instant>, exit: ScrollCmd,
@@ -200,7 +204,7 @@ fn run_panels(mut worker: Box<Worker>, req: &ScrollRequest, open: &mut bool) -> 
     Ok((worker, ctx.exit))
 }
 
-fn reopen(worker: &mut Worker, req: &ScrollRequest) {
+fn reopen(worker: &mut Worker, req: &mut ScrollRequest) {
     let retry = worker.offline;
     let s = &mut worker.session;
     let old_border = worker.src.border;
@@ -240,7 +244,7 @@ pub fn run_scroll_capture(mut req: ScrollRequest) -> Result<ScrollOutcome, Strin
             if new_h >= 60 && new_h < req.rect.h { req.rect.h = new_h; hud_inset = true; }
         }
     }
-    let (src, first) = open_initial_source(&req)?;
+    let (src, first) = open_initial_source(&mut req)?;
     let (region, screen, _, _) = compute_mon_metrics(src.border, req.snap_w, req.snap_h);
     let hud = place_hud_outside(region, screen, HUD_W, HUD_H).rect;
     let mut session = ScrollSession::new(ScrollAxis::Vertical, src.fw, src.fh, first);
@@ -256,7 +260,7 @@ pub fn run_scroll_capture(mut req: ScrollRequest) -> Result<ScrollOutcome, Strin
         if matches!(cmd, ScrollCmd::Cancel) { return Ok(ScrollOutcome::Done); }
         worker.session.settle(false);
         if matches!(cmd, ScrollCmd::Auto) {
-            reopen(&mut worker, &req);
+            reopen(&mut worker, &mut req);
             continue;
         }
         let br = worker.src.border;
@@ -266,6 +270,14 @@ pub fn run_scroll_capture(mut req: ScrollRequest) -> Result<ScrollOutcome, Strin
         return match cmd {
             ScrollCmd::Pin => Ok(ScrollOutcome::Pin { width, height, bgra, screen_x: br.x, screen_y: br.y }),
             ScrollCmd::Save => Ok(ScrollOutcome::SaveAs { width, height, bgra, save_dir: req.save_dir }),
+            ScrollCmd::Text | ScrollCmd::Translate => {
+                if matches!(cmd, ScrollCmd::Text) {
+                    handoff_ocr_copy_direct(width, height, &bgra)?;
+                } else {
+                    handoff_to_ocr_or_translate(width, height, &bgra, true)?;
+                }
+                Ok(ScrollOutcome::Done)
+            }
             ScrollCmd::Copy => {
                 copy_bgra_to_clipboard(width, height, &bgra).map_err(|e| format!("复制失败 · {e}"))?;
                 let _ = std::process::Command::new("notify-send").args(["Tomoyo 长截图已复制", &format!("{width}×{height}（{}帧）", c.frames)]).spawn();
