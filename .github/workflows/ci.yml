@@ -82,8 +82,19 @@ jobs:
         run: node scripts/check_hygiene.mjs --check-binaries
 
       - name: Validate scrolling Chrome pages in an isolated X11 desktop
+        id: chrome-capture
         timeout-minutes: 3
+        env:
+          CAPTURE_FAILURE_DIR: ${{ runner.temp }}/capture-failure
         run: scripts/capture/run.sh
+
+      - name: Preserve isolated test images on Chrome capture failure
+        if: failure() && steps.chrome-capture.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: chrome-capture-failure
+          path: ${{ runner.temp }}/capture-failure/*.png
+          retention-days: 3
 
       - name: Run strict anti-leak resource budget & subsystem self-tests
         run: |

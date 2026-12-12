@@ -61,21 +61,34 @@ def loaded(first):
                for n in range(6))
 
 
+def scroll_offset():
+    # The first colour change in the left margin gives the exact rendered
+    # offset, even mid-animation. Stay clear of the selection border.
+    strip = read(X0+6, Y0+48+6, 1, 81)
+    for n in range(20):
+        if strip.getpixel((0, 0)) == ((n*71+43) % 256, 102, 143):
+            for height in range(1, 81):
+                if strip.getpixel((0, height)) != strip.getpixel((0, 0)):
+                    return n*80 + 80 - height - 6
+    return None
+
+
 def ready():
-    return read(X0+2, Y0+2, 1, 1).getpixel((0, 0)) == (18, 54, 81) and loaded(0)
+    return scroll_offset() == 0 and loaded(0)
 
 
 def at_end():
-    return read(15, 15, 1, 1).getpixel((0, 0)) == (252, 22, 126)
+    return scroll_offset() == 1120 and loaded(14)
 
 
 def reference():
     # Twenty numbered cards plus a single header and footer.
     image = Image.new('RGB', (W, 48 + 20*80 + 32))
-    image.paste(read(), (0, 0))
+    first_page = read()
+    image.paste(first_page, (0, 0))
     for key, offset in [('1', 480), ('2', 960), ('3', 1120)]:
         x('key', key)
-        until(lambda: loaded(offset//80))
+        until(lambda: scroll_offset() == offset and loaded(offset//80))
         image.paste(read().crop((0, 48, W, H)), (0, 48 + offset))
     assert at_end()
     for n in range(20):
@@ -83,7 +96,7 @@ def reference():
         assert image.getpixel((6, 88+n*80)) == (tone, 102, 143)
         assert image.getpixel((500, 88+n*80)) == (37, tone, 126)
     image.save(HOME / 'reference.png')
-    return image
+    return image, first_page
 
 
 def process_ready(cap):
@@ -110,10 +123,12 @@ def verify(kind, expected):
     print(kind, actual.size, 'all 20 cards, lazy content and fixed bars matched')
 
 
-def capture(kind, browser, expected):
-    x('mousemove', 40, 50, 'windowfocus', browser, 'key', '0', 'key', 'ctrl+r')
-    sleep(.45)
-    until(ready)
+def capture(kind, browser, expected, first_page):
+    # Build fresh, unloaded cards in this tab. A browser reload can leave
+    # the previous page visible while the capture overlay is starting.
+    x('mousemove', 40, 50, 'windowfocus', browser, 'key', 'r')
+    until(lambda: ready() and ImageChops.difference(first_page, read()).getbbox() is None)
+    print(kind, 'first page matched')
     # Every export must actually acquire the clipboard, even if the previous
     # case produced exactly the same picture.
     selection = DESKTOP.intern_atom('CLIPBOARD')
@@ -128,7 +143,8 @@ def capture(kind, browser, expected):
         x('mousemove', X0, Y0, 'mousedown', 1, 'sleep', .08,
           'mousemove', X0+W, Y0+H, 'sleep', .18, 'mouseup', 1)
         _, hx, hy = until(lambda: window('--name', '^Tomoyo 长截图$'))
-        sleep(.3)
+        x('windowfocus', browser)
+        until(ready)
         if os.getenv('KEEP_CAPTURE_TEST'):
             read(0, 0, 1280, 900).save(HOME/'hud.png')
         if kind == 'resume':
@@ -147,11 +163,16 @@ def capture(kind, browser, expected):
             sleep(.27)
             x('mousemove', X0+330, Y0+245)
             sleep(.3)
-            for _ in range(15):
+            offsets = []
+            for _ in range(40):
                 x('click', 5)
                 sleep(.30)
+                offsets.append(scroll_offset())
                 if at_end():
                     break
+                if len(offsets) >= 5 and len(set(offsets[-5:])) == 1:
+                    break
+            print(kind, 'wheel offsets', offsets)
         until(at_end, 20)
         sleep(.55)
         button = {'text': 444, 'translate': 487}.get(kind, 570)
@@ -170,6 +191,12 @@ def capture(kind, browser, expected):
             print(kind, 'OCR handoff matched', len(recognized), 'characters')
         else:
             verify(kind, expected)
+    except Exception:
+        read(0, 0, 1280, 900).save(HOME/'failure.png')
+        print(kind, 'rendered offset', scroll_offset(), 'pointer', x('getmouselocation'))
+        if LOG.exists():
+            print(LOG.read_text()[-2000:])
+        raise
     finally:
         if cap.poll() is None:
             cap.terminate()
@@ -193,20 +220,28 @@ def main():
                         Path(__file__).with_name('scroll.html').as_uri()], stderr=(HOME/'chrome.log').open('w'))
     try:
         until(SOCK.exists)
-        until(ready, 12)
+        until(ready, 30)
         wid, _, _ = until(lambda: window('--name', 'Tomoyo capture fixture'))
         x('windowfocus', wid)
         if os.getenv('CAPTURE_LATENCY'):
             from latency import measure
             measure(BIN/'tomoyo-capture', x, window, until)
             return
-        expected = reference()
+        expected, first_page = reference()
         cases = os.getenv('CAPTURE_CASES', 'manual auto resume').split()
         assert cases and set(cases) <= {'manual', 'auto', 'resume', 'text', 'translate'}
         for kind in cases:
-            capture(kind, wid, expected)
+            capture(kind, wid, expected, first_page)
     except Exception:
-        read(0, 0, 1280, 900).save(HOME/'failure.png')
+        if not (HOME/'failure.png').exists():
+            read(0, 0, 1280, 900).save(HOME/'failure.png')
+        if os.getenv('CAPTURE_FAILURE_DIR'):
+            out = Path(os.environ['CAPTURE_FAILURE_DIR'])
+            out.mkdir(parents=True, exist_ok=True)
+            for name in ('failure', 'reference', 'manual', 'auto', 'resume'):
+                path = HOME/f'{name}.png'
+                if path.is_file():
+                    shutil.copyfile(path, out/path.name)
         print((HOME/'chrome.log').read_text()[-600:])
         raise
     finally:

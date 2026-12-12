@@ -14,9 +14,7 @@
   span { width: 400px; height: 42px; background: white; padding: 6px }
   small { color: #375990; display: block; margin-top: 6px }
   b { width: 140px; height: 32px; background: #ddd }
-  #end { position: absolute; top: 10px; left: 10px; width: 20px; height: 20px }
 </style>
-<div id="end"></div>
 <main>
   <header>Field journal</header>
   <section tabindex="0"></section>
@@ -33,22 +31,25 @@ const swatches = new IntersectionObserver(entries => {
   }
 }, {root: list})
 const words = ['Alpine', 'River delta', 'Fjord', 'Plateau', 'Coastal', 'Forest', 'Meadow']
-for (let n = 0; n < 20; ++n) {
-  const card = document.createElement('article')
-  const tone = (n * 71 + 43) % 256
-  card.innerHTML = `<aside style="background:rgb(${tone},102,143)"></aside>
-    <span>${n+1}. ${words[n%7]} field observations
-    <small>Collection ${n*137+17} · ${words[(n*3+2)%7]} · ${(n*23)%39+4} samples</small></span>
-    <b data-color="rgb(37,${tone},126)"></b>`
-  list.append(card)
-  swatches.observe(card.querySelector('b'))
+function reset() {
+  list.scrollTop = 0
+  swatches.disconnect()
+  list.replaceChildren()
+  for (let n = 0; n < 20; ++n) {
+    const card = document.createElement('article')
+    const tone = (n * 71 + 43) % 256
+    card.innerHTML = `<aside style="background:rgb(${tone},102,143)"></aside>
+      <span>${n+1}. ${words[n%7]} field observations
+      <small>Collection ${n*137+17} · ${words[(n*3+2)%7]} · ${(n*23)%39+4} samples</small></span>
+      <b data-color="rgb(37,${tone},126)"></b>`
+    list.append(card)
+    swatches.observe(card.querySelector('b'))
+  }
 }
-list.onscroll = () => {
-  document.querySelector('#end').style.background =
-    list.scrollHeight - list.clientHeight === list.scrollTop ? '#fc167e' : 'transparent'
-}
+reset()
 // Reference slices are read from the browser before starting a fresh capture.
 document.onkeydown = event => {
+  if (event.key === 'r') reset()
   if (event.key === 'j') list.scrollTop = 120
   if (event.key === 'k') list.scrollTop = 240
   if (event.key >= '0' && event.key <= '3') list.scrollTop = Number(event.key) * 480
