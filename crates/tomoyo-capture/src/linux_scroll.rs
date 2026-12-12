@@ -1,6 +1,7 @@
 //! Live Linux Wayland (`libpipewire-0.3` + `RemoteDesktop`) & X11 (`XTest`) scrolling capture.
 
 use crate::export::{copy_bgra_to_clipboard, handoff_ocr_copy_direct, handoff_to_ocr_or_translate};
+use crate::linux_portal::SourceError;
 use crate::linux_scroll_input::{log_scroll_event, open_initial_source, reopen_rd_or_screencast};
 use crate::linux_scroll_worker::{Command, Mailbox, Snapshot, Worker};
 use crate::linux_scroll_render::{
@@ -218,7 +219,7 @@ fn reopen(worker: &mut Worker, req: &mut ScrollRequest) {
     };
     let (src, first, rd_err) = match result {
         Ok(parts) => parts,
-        Err(e) => { log_scroll_event(&format!("restore failed: {e}")); return; }
+        Err(e) => { log_scroll_event(&format!("restore failed: {}", e.message())); return; }
     };
     if (src.fw, src.fh) != (s.frame_w, s.frame_h) || src.border != old_border {
         log_scroll_event("source dimensions changed; kept previous canvas");
@@ -244,7 +245,11 @@ pub fn run_scroll_capture(mut req: ScrollRequest) -> Result<ScrollOutcome, Strin
             if new_h >= 60 && new_h < req.rect.h { req.rect.h = new_h; hud_inset = true; }
         }
     }
-    let (src, first) = open_initial_source(&mut req)?;
+    let (src, first) = match open_initial_source(&mut req) {
+        Ok(parts) => parts,
+        Err(SourceError::Cancelled) => return Ok(ScrollOutcome::Done),
+        Err(e) => return Err(e.message().to_owned()),
+    };
     let (region, screen, _, _) = compute_mon_metrics(src.border, req.snap_w, req.snap_h);
     let hud = place_hud_outside(region, screen, HUD_W, HUD_H).rect;
     let mut session = ScrollSession::new(ScrollAxis::Vertical, src.fw, src.fh, first);

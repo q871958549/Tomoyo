@@ -11,8 +11,10 @@
 #include <string.h>
 #include <unistd.h>
 
-typedef struct { GMainLoop *loop; const char *suffix; uint32_t code; GVariant *results; } portal_wait_t;
-typedef struct { GMainLoop *lp; guint tid; } portal_to_t;
+/* Negative results from portal_start are distinct from owned PipeWire fds.
+   Keep these in sync with SourceError::from_portal in linux_portal.rs. */
+enum { PORTAL_CANCELLED = -2, PORTAL_INCOMPLETE = -3, PORTAL_TIMEOUT = -4 };
+typedef struct { GMainLoop *loop; const char *path; uint32_t code; GVariant *results; } portal_wait_t;
 
 static pthread_mutex_t g_rd_mu = PTHREAD_MUTEX_INITIALIZER;
 static unsigned int g_portal_seq = 0;
@@ -30,12 +32,8 @@ static GDBusConnection *portal_bus(void) {
 }
 
 static gboolean on_portal_timeout(gpointer ud) {
-    portal_to_t *t = (portal_to_t *)ud;
-    if (t) {
-        t->tid = 0;
-        if (t->lp && g_main_loop_is_running(t->lp)) g_main_loop_quit(t->lp);
-    }
-    return G_SOURCE_REMOVE;
+    g_main_loop_quit(ud);
+    return G_SOURCE_CONTINUE; /* removed by portal_step after the loop */
 }
 
 static void on_portal_resp(
@@ -44,7 +42,7 @@ static void on_portal_resp(
 ) {
     (void)c; (void)s; (void)i; (void)sig;
     portal_wait_t *w = (portal_wait_t *)ud;
-    if (!p || !w->suffix || !g_str_has_suffix(p, w->suffix)) return;
+    if (!p || !w->path || strcmp(p, w->path) != 0) return;
     guint32 rc = 2;
     GVariant *dict = NULL;
     g_variant_get(params, "(u@a{sv})", &rc, &dict);
@@ -56,9 +54,9 @@ static void on_portal_resp(
 
 static int portal_step(
     GDBusConnection *bus, const char *iface, const char *method, GVariant *args,
-    const char *tok_suffix, int timeout_ms, GVariant **out_dict, char **out_err
+    int timeout_ms, GVariant **out_dict, char **out_err
 ) {
-    portal_wait_t pw = { g_main_loop_new(NULL, FALSE), tok_suffix, 99, NULL };
+    portal_wait_t pw = { .loop = g_main_loop_new(NULL, FALSE) };
     guint sub = g_dbus_connection_signal_subscribe(
         bus, "org.freedesktop.portal.Desktop", "org.freedesktop.portal.Request", "Response",
         NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_portal_resp, &pw, NULL);
@@ -67,23 +65,38 @@ static int portal_step(
         bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
         iface, method, args, G_VARIANT_TYPE("(o)"), G_DBUS_CALL_FLAGS_NONE, 4000, NULL, &err);
     if (!reply) {
-        if (out_err) *out_err = strdup(err ? err->message : "Portal call failed");
-        if (err) g_error_free(err);
         g_dbus_connection_signal_unsubscribe(bus, sub);
         g_main_loop_unref(pw.loop);
-        return -1;
+        int status = -1;
+        if (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_TIMED_OUT) ||
+            g_error_matches(err, G_DBUS_ERROR, G_DBUS_ERROR_TIMED_OUT) ||
+            g_error_matches(err, G_DBUS_ERROR, G_DBUS_ERROR_TIMEOUT))
+            status = PORTAL_TIMEOUT;
+        else if (g_error_matches(err, G_DBUS_ERROR, G_DBUS_ERROR_NO_REPLY))
+            status = PORTAL_INCOMPLETE;
+        else if (out_err) *out_err = strdup(err ? err->message : "Portal call failed");
+        g_clear_error(&err);
+        return status;
     }
-    g_variant_unref(reply);
-    portal_to_t to = { pw.loop, 0 };
-    to.tid = g_timeout_add((guint)timeout_ms, on_portal_timeout, &to);
+    /* Subscribe before the call. Dispatch only the returned request path. */
+    g_variant_get(reply, "(&o)", &pw.path);
+    guint tid = g_timeout_add((guint)timeout_ms, on_portal_timeout, pw.loop);
     g_main_loop_run(pw.loop);
-    if (to.tid) g_source_remove(to.tid);
+    g_source_remove(tid);
     g_dbus_connection_signal_unsubscribe(bus, sub);
     g_main_loop_unref(pw.loop);
+    if (!pw.results) {
+        g_dbus_connection_call(bus, "org.freedesktop.portal.Desktop", pw.path,
+            "org.freedesktop.portal.Request", "Close", NULL, NULL, G_DBUS_CALL_FLAGS_NONE,
+            400, NULL, NULL, NULL);
+        g_variant_unref(reply);
+        return PORTAL_TIMEOUT;
+    }
+    g_variant_unref(reply);
     if (pw.code != 0) {
-        if (pw.results) g_variant_unref(pw.results);
-        if (out_err) *out_err = strdup(pw.code == 1 ? "已取消共享授权" : "共享授权被拒绝或超时");
-        return -1;
+        g_variant_unref(pw.results);
+        /* Response 2 also occurs if the backend disappears during selection. */
+        return pw.code == 1 ? PORTAL_CANCELLED : PORTAL_INCOMPLETE;
     }
     *out_dict = pw.results;
     return 0;
@@ -161,8 +174,9 @@ int tomoyo_cap_portal_start(
     g_variant_builder_add(&b1, "{sv}", "handle_token", g_variant_new_string(r1));
     g_variant_builder_add(&b1, "{sv}", "session_handle_token", g_variant_new_string(s1));
     GVariant *d1 = NULL;
-    if (portal_step(bus, iface, "CreateSession",
-                g_variant_new("(a{sv})", &b1), r1, 5000, &d1, out_err) != 0) return -1;
+    int status = portal_step(bus, iface, "CreateSession",
+                g_variant_new("(a{sv})", &b1), 5000, &d1, out_err);
+    if (status != 0) return status;
     const gchar *sp = NULL;
     if (d1) g_variant_lookup(d1, "session_handle", "&s", &sp);
     char *sess = sp ? strdup(sp) : NULL;
@@ -177,8 +191,9 @@ int tomoyo_cap_portal_start(
         g_variant_builder_add(&b2, "{sv}", "persist_mode", g_variant_new_uint32(2u));
         if (restore_tok && restore_tok[0]) g_variant_builder_add(&b2, "{sv}", "restore_token", g_variant_new_string(restore_tok));
         GVariant *d2 = NULL;
-        if (portal_step(bus, "org.freedesktop.portal.RemoteDesktop", "SelectDevices",
-                    g_variant_new("(oa{sv})", sess, &b2), r2, 5000, &d2, out_err) != 0) goto fail;
+        status = portal_step(bus, "org.freedesktop.portal.RemoteDesktop", "SelectDevices",
+                    g_variant_new("(oa{sv})", sess, &b2), 5000, &d2, out_err);
+        if (status != 0) goto fail;
         if (d2) g_variant_unref(d2);
     }
 
@@ -192,15 +207,17 @@ int tomoyo_cap_portal_start(
         if (restore_tok && restore_tok[0]) g_variant_builder_add(&b3, "{sv}", "restore_token", g_variant_new_string(restore_tok));
     }
     GVariant *d3 = NULL;
-    if (portal_step(bus, "org.freedesktop.portal.ScreenCast", "SelectSources",
-                g_variant_new("(oa{sv})", sess, &b3), r3, 5000, &d3, out_err) != 0) goto fail;
+    status = portal_step(bus, "org.freedesktop.portal.ScreenCast", "SelectSources",
+                g_variant_new("(oa{sv})", sess, &b3), 5000, &d3, out_err);
+    if (status != 0) goto fail;
     if (d3) g_variant_unref(d3);
 
     GVariantBuilder b4; g_variant_builder_init(&b4, G_VARIANT_TYPE("a{sv}"));
     g_variant_builder_add(&b4, "{sv}", "handle_token", g_variant_new_string(r4));
     GVariant *d4 = NULL;
-    if (portal_step(bus, iface, "Start",
-                g_variant_new("(osa{sv})", sess, "", &b4), r4, 120000, &d4, out_err) != 0) goto fail;
+    status = portal_step(bus, iface, "Start",
+                g_variant_new("(osa{sv})", sess, "", &b4), 120000, &d4, out_err);
+    if (status != 0) goto fail;
     uint32_t devs = 0;
     if (d4) {
         g_variant_lookup(d4, "devices", "u", &devs);
@@ -236,7 +253,7 @@ int tomoyo_cap_portal_start(
 fail:
     portal_close_session_path(bus, sess);
     free(sess);
-    return -1;
+    return status < 0 ? status : -1;
 }
 
 static int rd_call(GDBusConnection *bus, const char *method, GVariant *params) {

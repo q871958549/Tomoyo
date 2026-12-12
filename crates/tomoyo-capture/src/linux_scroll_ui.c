@@ -30,13 +30,15 @@ typedef struct {
 
 static scroll_ui_t *g_ui = NULL;
 
-/* Only retry on an explicit choice, after closing the mismatched session. */
-int tomoyo_cap_scroll_reselect(void) {
+/* The previous request and session are closed before offering another. */
+int tomoyo_cap_scroll_reselect(const char *interruption) {
     GtkWidget *d = gtk_message_dialog_new(NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
-        "请共享长截图选区所在的显示器");
-    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d),
+        "%s", interruption ? interruption : "请共享长截图选区所在的显示器");
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", interruption ?
+        "已保留长截图选区。重新共享时，请选择带有当前桌面预览的屏幕。" :
         "请点击带有当前桌面预览的屏幕。“共享虚拟屏幕”会新建空白桌面。");
-    gtk_dialog_add_buttons(GTK_DIALOG(d), "取消", GTK_RESPONSE_CANCEL, "重新选择", GTK_RESPONSE_ACCEPT, NULL);
+    gtk_dialog_add_buttons(GTK_DIALOG(d), "取消", GTK_RESPONSE_CANCEL,
+        interruption ? "重新共享" : "重新选择", GTK_RESPONSE_ACCEPT, NULL);
     gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_ACCEPT);
     int response = gtk_dialog_run(GTK_DIALOG(d));
     gtk_widget_destroy(d);

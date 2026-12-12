@@ -149,7 +149,7 @@ pub fn run_screen_recording(mut req: RecordRequest) -> Result<(), String> {
 
     let (pw_fd, node_id, stream_w, stream_h, tok_opt) = if has_wayland {
         let (fd, stream, token) = Stream::request(false, req.include_cursor, &prev_tok, req.snap_w, req.snap_h)
-            .inspect_err(|_| { let _ = std::fs::remove_dir_all(&tmp_dir); })?;
+            .map_err(|e| { let _ = std::fs::remove_dir_all(&tmp_dir); e.message().to_owned() })?;
         (fd.into_raw_fd(), stream.node, stream.bounds.w.max(16), stream.bounds.h.max(16), token)
     } else {
         (-1, 0, req.snap_w.max(16), req.snap_h.max(16), None)

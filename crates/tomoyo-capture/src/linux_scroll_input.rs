@@ -1,12 +1,12 @@
 //! PipeWire (`ScreenCast` + `RemoteDesktop`) & X11 (`XTest` + `XGetImage`) source/input adapter.
 
-use crate::linux_portal::{Stream, load_matching_token, target_monitor};
+use crate::linux_portal::{SourceError, Stream, load_matching_token, target_monitor};
 use crate::linux_record::resolve_portal_crop;
 use crate::linux_scroll::ScrollRequest;
 use crate::linux_scroll_session::normalize_frame_bgra;
 use crate::screen::ScreenRect;
 use crate::stitch::ScrollAxis;
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{CString, c_char, c_int, c_void};
 use std::os::fd::IntoRawFd;
 use std::path::PathBuf;
 use tomoyo_core::logs_dir;
@@ -14,7 +14,7 @@ use tomoyo_core::logs_dir;
 unsafe extern "C" {
     fn tomoyo_cap_portal_close_session();
     fn tomoyo_cap_portal_rd_close();
-    fn tomoyo_cap_scroll_reselect() -> c_int;
+    fn tomoyo_cap_scroll_reselect(interruption: *const c_char) -> c_int;
     fn tomoyo_cap_rd_scroll_wheel(x: f64, y: f64, horiz: c_int, steps: c_int, shift_mode: c_int) -> c_int;
     fn tomoyo_cap_rd_scroll_key(horiz: c_int) -> c_int;
     fn tomoyo_cap_x11_cursor_pos(ox: *mut c_int, oy: *mut c_int) -> c_int;
@@ -151,12 +151,23 @@ impl ScrollRequest {
     }
 }
 
-fn open_pipewire_source(req: &mut ScrollRequest, remote: bool, mut restore: String) -> Result<(CaptureSource, Vec<u8>), String> {
+fn open_pipewire_source(req: &mut ScrollRequest, remote: bool, mut restore: String) -> Result<(CaptureSource, Vec<u8>), SourceError> {
     let target = target_monitor(req.rect, req.snap_w, req.snap_h);
     let path = token_path(remote);
     loop {
-        let (fd, stream, token) = Stream::request(remote, false, &restore, req.snap_w, req.snap_h)
-            .inspect_err(|e| log_scroll_event(e))?;
+        let (fd, stream, token) = match Stream::request(remote, false, &restore, req.snap_w, req.snap_h) {
+            Ok(parts) => parts,
+            Err(e) => {
+                log_scroll_event(e.message());
+                e.offer_retry(|message| {
+                    let title = CString::new(message).unwrap_or_default();
+                    unsafe { tomoyo_cap_scroll_reselect(title.as_ptr()) != 0 }
+                })?;
+                // A failed request may already have consumed its one-shot token.
+                restore.clear();
+                continue;
+            }
+        };
         let (sw, sh) = (stream.bounds.w, stream.bounds.h);
         let (crop, border, _) = resolve_portal_crop(req.rect, req.snap_w, req.snap_h, sw, sh, &req.monitors);
         if !stream.matches_monitor(target, &req.monitors) || border.is_none() {
@@ -169,8 +180,8 @@ fn open_pipewire_source(req: &mut ScrollRequest, remote: bool, mut restore: Stri
             }
             // A virtual source can be restored silently. Keep the selection
             // and re-open the chooser only when the user explicitly retries.
-            if unsafe { tomoyo_cap_scroll_reselect() } == 0 {
-                return Err("已取消重新选择共享屏幕".into());
+            if unsafe { tomoyo_cap_scroll_reselect(std::ptr::null()) } == 0 {
+                return Err(SourceError::Cancelled);
             }
             continue;
         }
@@ -179,13 +190,13 @@ fn open_pipewire_source(req: &mut ScrollRequest, remote: bool, mut restore: Stri
         };
         if pw.is_null() {
             close_portal(remote);
-            return Err("PipeWire 长截图流初始化失败".into());
+            return Err(SourceError::Failed("PipeWire 长截图流初始化失败".into()));
         }
         let mut src = CaptureSource {
             has_wayland: true, pw, rd_active: remote, is_rgb0: false, crop, border: req.rect,
             fw: 0, fh: 0,
         };
-        let first = src.first_frame(req)?;
+        let first = src.first_frame(req).map_err(SourceError::Failed)?;
         // Do not persist a rejected source or a stream with no usable frames.
         if let Some(t) = token {
             let _ = std::fs::write(&path, format!("v2:{sw}x{sh}:{t}"));
@@ -220,25 +231,27 @@ impl CaptureSource {
     }
 }
 
-pub(crate) fn reopen_rd_or_screencast(req: &mut ScrollRequest) -> Result<(CaptureSource, Vec<u8>, Option<String>), String> {
+pub(crate) fn reopen_rd_or_screencast(req: &mut ScrollRequest) -> Result<(CaptureSource, Vec<u8>, Option<String>), SourceError> {
     let tok = saved_source(req, true);
     let restored = !tok.is_empty();
     match open_pipewire_source(req, true, tok) {
         Ok((src, first)) => Ok((src, first, None)),
-        Err(e) => {
+        Err(SourceError::Failed(e)) => {
             log_scroll_event(&format!("upgrade_to_remote_desktop failed: {e}"));
             if restored { let _ = std::fs::remove_file(token_path(true)); }
             let (src, first) = open_pipewire_source(req, false, saved_source(req, false))?;
             Ok((src, first, Some(e)))
         }
+        Err(e) => Err(e),
     }
 }
 
-pub(crate) fn open_initial_source(req: &mut ScrollRequest) -> Result<(CaptureSource, Vec<u8>), String> {
+pub(crate) fn open_initial_source(req: &mut ScrollRequest) -> Result<(CaptureSource, Vec<u8>), SourceError> {
     if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) {
         let tok = saved_source(req, true);
         if !tok.is_empty() {
             return open_pipewire_source(req, true, tok).or_else(|e| {
+                let SourceError::Failed(e) = e else { return Err(e); };
                 log_scroll_event(&format!("initial rd token fallback to screencast: {e}"));
                 let _ = std::fs::remove_file(token_path(true));
                 open_pipewire_source(req, false, saved_source(req, false))
@@ -252,7 +265,7 @@ pub(crate) fn open_initial_source(req: &mut ScrollRequest) -> Result<(CaptureSou
             frozen
         } else {
             let mut live = Vec::new();
-            grab_x11_crop(cr, &mut live).ok_or_else(|| "X11 长截图抓帧失败".to_string())?;
+            grab_x11_crop(cr, &mut live).ok_or_else(|| SourceError::Failed("X11 长截图抓帧失败".into()))?;
             live
         };
         Ok((CaptureSource { has_wayland: false, pw: std::ptr::null_mut(), rd_active: true, is_rgb0: false, crop: cr, border: cr, fw, fh }, first))

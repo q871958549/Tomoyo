@@ -17,6 +17,43 @@ unsafe extern "C" {
     ) -> *mut c_void;
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SourceError {
+    Cancelled,
+    Incomplete,
+    TimedOut,
+    Failed(String),
+}
+
+impl SourceError {
+    fn from_portal(status: c_int, detail: Option<String>) -> Self {
+        match status {
+            -2 => Self::Cancelled,
+            -3 => Self::Incomplete,
+            -4 => Self::TimedOut,
+            _ => Self::Failed(detail.unwrap_or_else(|| "屏幕共享失败".into())),
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Cancelled => "已取消共享授权",
+            Self::Incomplete => "系统未完成屏幕共享",
+            Self::TimedOut => "等待屏幕共享超时",
+            Self::Failed(message) => message,
+        }
+    }
+
+    pub fn offer_retry(self, ask: impl FnOnce(&str) -> bool) -> Result<(), Self> {
+        match self {
+            Self::Incomplete | Self::TimedOut => {
+                if ask(self.message()) { Ok(()) } else { Err(Self::Cancelled) }
+            }
+            _ => Err(self),
+        }
+    }
+}
+
 #[repr(C)]
 pub(crate) struct Stream {
     pub node: u32,
@@ -27,7 +64,7 @@ pub(crate) struct Stream {
 impl Stream {
     pub fn request(
         remote: bool, cursor: bool, restore: &str, w: i32, h: i32,
-    ) -> Result<(OwnedFd, Self, Option<String>), String> {
+    ) -> Result<(OwnedFd, Self, Option<String>), SourceError> {
         let restore = CString::new(restore).unwrap_or_default();
         let mut stream = Self {
             node: 0,
@@ -43,7 +80,7 @@ impl Stream {
         let token = take_cstr(token).filter(|s| !s.is_empty());
         let error = take_cstr(error);
         if fd < 0 {
-            return Err(error.unwrap_or_else(|| "屏幕共享失败".into()));
+            return Err(SourceError::from_portal(fd, error));
         }
         // OpenPipeWireRemote returns an owned descriptor. A rejected source
         // must release it before the user selects a different display.
@@ -108,6 +145,24 @@ mod tests {
 
     fn source(kind: u32, bounds: ScreenRect) -> Stream {
         Stream { node: 105, kind, bounds }
+    }
+
+    #[test]
+    fn incomplete_and_timed_out_requests_require_an_explicit_retry() {
+        for (status, expected) in [(-3, SourceError::Incomplete), (-4, SourceError::TimedOut)] {
+            let error = || SourceError::from_portal(status, None);
+            assert_eq!(error(), expected);
+            assert_eq!(error().offer_retry(|_| false), Err(SourceError::Cancelled));
+            assert!(error().offer_retry(|message| message == expected.message()).is_ok());
+        }
+    }
+
+    #[test]
+    fn explicit_cancel_and_capture_errors_never_open_another_picker() {
+        for (status, expected) in [(-2, SourceError::Cancelled), (-1, SourceError::Failed("detail".into()))] {
+            let error = SourceError::from_portal(status, Some("detail".into()));
+            assert_eq!(error.offer_retry(|_| panic!("unexpected retry")), Err(expected));
+        }
     }
 
     #[test]
