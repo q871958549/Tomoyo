@@ -130,7 +130,28 @@ pub(crate) fn grab_x11_crop(r: ScreenRect, dst: &mut Vec<u8>) -> Option<(u32, u3
     Some((cr.w as u32, cr.h as u32))
 }
 
-fn open_pipewire_source(req: &ScrollRequest, remote: bool, mut restore: String) -> Result<(CaptureSource, Vec<u8>), String> {
+impl ScrollRequest {
+    // Use the exact unmarked selection only once. The HUD may trim the
+    // bottom, and PipeWire rounds odd dimensions down to an even extent.
+    // Never reinterpret a rescaled stream or reuse the snapshot on reconnect.
+    fn take_frozen(&mut self, w: u32, h: u32) -> Option<Vec<u8>> {
+        let (sw, sh, mut pixels) = self.frozen.take()?;
+        let fits = |full: u32, actual: u32| actual == full || actual == full & !1;
+        if sw != self.rect.w as u32 || h > sh || !fits(sw, w) || !fits(self.rect.h as u32, h) {
+            return None;
+        }
+        let (stride, row) = (sw as usize * 4, w as usize * 4);
+        if stride != row {
+            for y in 1..h as usize {
+                pixels.copy_within(y * stride..y * stride + row, y * row);
+            }
+        }
+        pixels.truncate(row * h as usize);
+        Some(pixels)
+    }
+}
+
+fn open_pipewire_source(req: &mut ScrollRequest, remote: bool, mut restore: String) -> Result<(CaptureSource, Vec<u8>), String> {
     let target = target_monitor(req.rect, req.snap_w, req.snap_h);
     let path = token_path(remote);
     loop {
@@ -164,7 +185,7 @@ fn open_pipewire_source(req: &ScrollRequest, remote: bool, mut restore: String) 
             has_wayland: true, pw, rd_active: remote, is_rgb0: false, crop, border: req.rect,
             fw: 0, fh: 0,
         };
-        let first = src.first_frame()?;
+        let first = src.first_frame(req)?;
         // Do not persist a rejected source or a stream with no usable frames.
         if let Some(t) = token {
             let _ = std::fs::write(&path, format!("v2:{sw}x{sh}:{t}"));
@@ -176,7 +197,7 @@ fn open_pipewire_source(req: &ScrollRequest, remote: bool, mut restore: String) 
 }
 
 impl CaptureSource {
-    fn first_frame(&mut self) -> Result<Vec<u8>, String> {
+    fn first_frame(&mut self, req: &mut ScrollRequest) -> Result<Vec<u8>, String> {
         let (mut aw, mut ah, mut rgb0) = (0, 0, 0);
         if unsafe { tomoyo_pw_rec_wait_first(self.pw, 5000, &mut aw, &mut ah, &mut rgb0) } == 0 || aw < 32 || ah < 32 {
             let ep = unsafe { tomoyo_pw_rec_error(self.pw) };
@@ -184,19 +205,22 @@ impl CaptureSource {
             log_scroll_event(&msg);
             return Err(msg);
         }
+        self.fw = aw as u32;
+        self.fh = ah as u32;
+        self.is_rgb0 = rgb0 != 0;
+        if let Some(frozen) = req.take_frozen(self.fw, self.fh) {
+            return Ok(frozen);
+        }
         let mut first = vec![255u8; (aw as usize) * (ah as usize) * 4];
         if unsafe { tomoyo_pw_rec_copy_latest(self.pw, first.as_mut_ptr(), first.len()) } == 0 {
             return Err("读取首帧画面失败".into());
         }
-        self.fw = aw as u32;
-        self.fh = ah as u32;
-        self.is_rgb0 = rgb0 != 0;
         normalize_frame_bgra(&mut first, self.is_rgb0);
         Ok(first)
     }
 }
 
-pub(crate) fn reopen_rd_or_screencast(req: &ScrollRequest) -> Result<(CaptureSource, Vec<u8>, Option<String>), String> {
+pub(crate) fn reopen_rd_or_screencast(req: &mut ScrollRequest) -> Result<(CaptureSource, Vec<u8>, Option<String>), String> {
     let tok = saved_source(req, true);
     let restored = !tok.is_empty();
     match open_pipewire_source(req, true, tok) {
@@ -223,13 +247,13 @@ pub(crate) fn open_initial_source(req: &mut ScrollRequest) -> Result<(CaptureSou
         open_pipewire_source(req, false, saved_source(req, false))
     } else {
         let cr = req.rect.clamp_to(req.snap_w, req.snap_h);
-        let mut first = req.initial_x11.take().unwrap_or_default();
-        let (fw, fh) = if !first.is_empty() {
-            // The HUD can trim the bottom of the selection after the snapshot.
-            first.truncate(cr.w as usize * cr.h as usize * 4);
-            (cr.w as u32, cr.h as u32)
+        let (fw, fh) = (cr.w as u32, cr.h as u32);
+        let first = if let Some(frozen) = req.take_frozen(fw, fh) {
+            frozen
         } else {
-            grab_x11_crop(cr, &mut first).ok_or_else(|| "X11 长截图抓帧失败".to_string())?
+            let mut live = Vec::new();
+            grab_x11_crop(cr, &mut live).ok_or_else(|| "X11 长截图抓帧失败".to_string())?;
+            live
         };
         Ok((CaptureSource { has_wayland: false, pw: std::ptr::null_mut(), rd_active: true, is_rgb0: false, crop: cr, border: cr, fw, fh }, first))
     }
@@ -269,5 +293,37 @@ pub(crate) fn emit_auto_action(
             else { false }
         }
         AutoAction::Stop(_) | AutoAction::None => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request() -> ScrollRequest {
+        ScrollRequest {
+            rect: ScreenRect { x: 7, y: 2, w: 35, h: 33 },
+            snap_w: 100, snap_h: 80, monitors: vec![], save_dir: String::new(),
+            frozen: Some((35, 40, (0..35 * 40).flat_map(|i| [i as u8; 4]).collect())),
+        }
+    }
+
+    #[test]
+    fn clean_first_frame_trims_hud_and_odd_stride_only_once() {
+        let mut req = request();
+        let actual = req.take_frozen(34, 32).unwrap();
+        let expected: Vec<u8> = (0..32).flat_map(|y| {
+            (0..34).flat_map(move |x| [(35 * y + x) as u8; 4])
+        }).collect();
+        assert!(actual == expected);
+        assert!(req.take_frozen(34, 32).is_none());
+    }
+
+    #[test]
+    fn a_scaled_stream_never_reuses_the_unscaled_selection() {
+        let mut req = request();
+        assert!(req.take_frozen(70, 66).is_none());
+        assert!(req.take_frozen(35, 33).is_none());
+        assert!(request().take_frozen(34, 30).is_none());
     }
 }

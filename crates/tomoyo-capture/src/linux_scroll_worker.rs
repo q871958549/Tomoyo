@@ -157,7 +157,9 @@ impl Worker {
 
     pub fn run(mut self: Box<Self>, mailbox: Arc<Mailbox>) -> Box<Self> {
         let mut scratch = Vec::new();
-        let mut seq = 0;
+        // wait_first has already consumed the initial PipeWire frame.
+        // Do not feed the compositor's outgoing selection back to the matcher.
+        let mut seq = u64::from(self.src.has_wayland);
         let mut stats = Stats::default();
         let mut batch = Vec::new();
         'capture: loop {

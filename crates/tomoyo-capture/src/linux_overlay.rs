@@ -257,7 +257,7 @@ impl OverlayState {
                     let cl = r.clamp_to(self.snap.width, self.snap.height);
                     crate::region_prefs::save_last_region(self.snap.origin_x, self.snap.origin_y, cl);
                     self.outcome = CaptureOutcome::ScrollLong(crate::linux_scroll::ScrollRequest {
-                        rect: cl, snap_w: self.snap.width, snap_h: self.snap.height, initial_x11: None,
+                        rect: cl, snap_w: self.snap.width, snap_h: self.snap.height, frozen: None,
                         monitors: self.snap_ctx.monitors.clone(), save_dir: self.save_dir.clone(),
                     });
                     return true;
@@ -354,12 +354,10 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
         }
         return Ok(CaptureOutcome::Done);
     }
-    // X11 clients (notably Chrome) may not have repainted after the fullscreen
-    // overlay was unmapped. Start from the exact pixels the user selected.
-    if let CaptureOutcome::ScrollLong(req) = &mut state.outcome
-        && std::env::var_os("WAYLAND_DISPLAY").is_none_or(|v| v.is_empty())
-    {
-        req.initial_x11 = state.snap.crop_bgra(req.rect).map(|(_, _, pixels)| pixels);
+    // A restored Wayland session can start while the compositor still
+    // shows selection handles. X11 may likewise have an unmapped first frame.
+    if let CaptureOutcome::ScrollLong(req) = &mut state.outcome {
+        req.frozen = state.snap.crop_bgra(req.rect);
     }
     Ok(state.outcome)
 }

@@ -28,7 +28,7 @@ unsafe extern "C" {
 pub struct ScrollRequest {
     pub rect: ScreenRect, pub snap_w: i32, pub snap_h: i32,
     pub monitors: Vec<ScreenRect>, pub save_dir: String,
-    pub initial_x11: Option<Vec<u8>>,
+    pub frozen: Option<(u32, u32, Vec<u8>)>,
 }
 pub enum ScrollOutcome { Done, SaveAs { width: u32, height: u32, bgra: Vec<u8>, save_dir: String }, Pin { width: u32, height: u32, bgra: Vec<u8>, screen_x: i32, screen_y: i32 } }
 
