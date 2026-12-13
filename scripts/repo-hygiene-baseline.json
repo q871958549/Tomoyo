@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "description": "仓内非代码资产抗膨胀棘轮基线（只减不增；存量迁移归档后可刷新收紧）",
+  "docsRootLegacyAdhoc": [],
+  "legacyRestrictedBinaries": [],
+  "scriptsTopLevelLegacyNonStandard": [
+    "scripts/check_hygiene.mjs",
+    "scripts/check_hygiene.ps1",
+    "scripts/check_webview_ui.mjs",
+    "scripts/daily-smoke-check.mjs",
+    "scripts/setup-governance.mjs",
+    "scripts/uninstall-local.ps1",
+    "scripts/uninstall-local.sh",
+    "scripts/workspace-gc.mjs"
+  ]
+}
