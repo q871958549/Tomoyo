@@ -158,7 +158,7 @@ pub struct ClipboardConfig {
     pub excluded_apps: Vec<String>,
 }
 
-fn default_clip_max() -> usize { 500 }
+fn default_clip_max() -> usize { 1000 }
 fn default_clip_hotkey() -> String { "Alt+V".into() }
 
 impl Default for ClipboardConfig {

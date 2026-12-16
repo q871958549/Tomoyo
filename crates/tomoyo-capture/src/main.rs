@@ -94,6 +94,8 @@ mod scroll_hud;
 #[cfg(windows)]
 mod scroll_preview;
 mod scroll_preview_core;
+#[cfg(windows)]
+mod scroll_state;
 mod stitch;
 mod stitch_match;
 #[cfg(windows)]

@@ -5,92 +5,40 @@
 
 #![cfg(windows)]
 
-use crate::export::{copy_bgra_to_clipboard, save_bgra_by_path};
 use crate::pin_card::resolve_ui_font_face;
-use crate::save_dialog::prompt_save_image_path;
 use crate::screen::ScreenRect;
 use crate::scroll_hud::{
-    apply_scroll_dwm, build_hud_buttons, capture_region_bgra, cursor_pos, frame_wndproc,
-    init_scroll_log, install_scroll_key_hook, log_scroll_event, paint_hud_canvas,
-    pick_scroll_target, send_scroll_key_fallback, send_scroll_step, send_scroll_wm_wheel,
-    set_scroll_key_hook_paused, HudBtn, HudCmd, HUD_H, HUD_W, WM_APP_SCROLL_CMD,
+    apply_scroll_dwm, capture_region_bgra, cursor_pos, frame_wndproc, init_scroll_log,
+    install_scroll_key_hook, log_scroll_event, paint_hud_canvas, pick_scroll_target,
+    send_scroll_step, HudCmd, HUD_H, HUD_W, WM_APP_SCROLL_CMD,
 };
 use crate::scroll_preview::{LivePreviewStrip, WM_APP_PREVIEW_TOGGLE, WM_APP_PREVIEW_WHEEL};
-use crate::stitch::{frame_changed_ratio, ScrollAxis, StitchCanvas, StitchOutcome};
+use crate::scroll_state::{
+    initial_wheel_delta, ScrollState, HINT_MANUAL, TIMER_CAPTURE, TIMER_INTERVAL_MS,
+};
+use crate::stitch::{frame_changed_ratio, ScrollAxis, StitchCanvas};
 use std::ffi::c_void;
-use tomoyo_core::dwrite::{create_dwrite_font, DWriteFont};
+use tomoyo_core::dwrite::create_dwrite_font;
 use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject,
-    EndPaint, InvalidateRect, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
-    HBITMAP, HDC, PAINTSTRUCT, SRCCOPY,
+    BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, EndPaint, InvalidateRect,
+    SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_SPACE};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    GetSystemMetrics, GetWindowLongPtrW, KillTimer, LoadCursorW, PostQuitMessage, RegisterClassW,
+    GetSystemMetrics, GetWindowLongPtrW, LoadCursorW, PostQuitMessage, RegisterClassW,
     SetLayeredWindowAttributes, SetTimer, SetWindowDisplayAffinity, SetWindowLongPtrW, ShowWindow,
     TranslateMessage, CS_DROPSHADOW, GWLP_USERDATA, IDC_ARROW, LWA_COLORKEY, MA_NOACTIVATE, MSG,
-    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE,
-    SW_SHOW, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOWNOACTIVATE,
+    WDA_EXCLUDEFROMCAPTURE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-const TIMER_CAPTURE: usize = 701;
-const TIMER_INTERVAL_MS: u32 = 85;
-const HINT_MANUAL: &str = "手动滚动或点自动 (Ctrl+Z 撤销)";
-const HINT_AUTO: &str = "自动滚动中… (Space 暂停)";
-
-fn initial_wheel_delta(axis: ScrollAxis, w: i32, h: i32) -> i32 {
-    let ext = if axis == ScrollAxis::Vertical { h } else { w };
-    if ext >= 700 { 240 } else { 120 }
-}
-
-pub enum ScrollOutcome {
-    Done,
-    Pin { width: u32, height: u32, bgra: Vec<u8>, screen_x: i32, screen_y: i32 },
-}
-
-struct ScrollState {
-    region: ScreenRect,
-    hud_rect: ScreenRect,
-    save_dir: String,
-    canvas: StitchCanvas,
-    last_raw: Vec<u8>,
-    last_stitched: Vec<u8>,
-    auto_scroll: bool,
-    awaiting_settle: bool,
-    settle_ticks: u32,
-    quiet_ticks: u32,
-    wheel_delta: i32,
-    no_move_steps: u32,
-    no_stitch_steps: u32,
-    target_attempt: u8,
-    horiz_shift_mode: bool,
-    last_auto_cursor: Option<(i32, i32)>,
-    status_hint: &'static str,
-    hovered: Option<HudCmd>,
-    btns: Vec<HudBtn>,
-    frame_hwnd: HWND,
-    preview: Option<LivePreviewStrip>,
-    mem_dc: HDC,
-    dib_bmp: HBITMAP,
-    dib_bits: *mut u8,
-    font: Option<DWriteFont>,
-    outcome: Option<ScrollOutcome>,
-}
-
-impl Drop for ScrollState {
-    fn drop(&mut self) {
-        unsafe {
-            if !self.dib_bmp.is_invalid() { let _ = DeleteObject(self.dib_bmp.into()); }
-            if !self.mem_dc.is_invalid() { let _ = DeleteDC(self.mem_dc); }
-        }
-    }
-}
+pub use crate::scroll_state::ScrollOutcome;
 
 pub fn run_scroll_capture(
     screen_x: i32, screen_y: i32, w: i32, h: i32, save_dir: String,
@@ -198,144 +146,6 @@ pub fn run_scroll_capture(
     }
 }
 
-impl ScrollState {
-    fn rebuild_btns(&mut self) {
-        self.btns = build_hud_buttons(self.canvas.axis, self.auto_scroll, self.canvas.can_undo());
-    }
-
-    fn stop_auto(&mut self, hwnd: HWND, hint: &'static str) {
-        (self.auto_scroll, self.awaiting_settle, self.settle_ticks, self.quiet_ticks) = (false, false, 0, 0);
-        self.last_auto_cursor = None;
-        self.status_hint = hint;
-        self.rebuild_btns();
-        unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
-    }
-
-    fn feed_settled_frame(&mut self, hwnd: HWND, frame: &[u8]) {
-        match self.canvas.push_frame(frame, self.region.w as u32, self.region.h as u32) {
-            StitchOutcome::Appended { delta_px } => {
-                self.last_stitched = frame.to_vec();
-                (self.no_move_steps, self.no_stitch_steps) = (0, 0);
-                let extent = if self.canvas.axis == ScrollAxis::Vertical { self.region.h } else { self.region.w }.max(1) as u32;
-                if delta_px < extent / 7 { self.wheel_delta = (self.wheel_delta + 120).min(360); }
-                else if delta_px > extent * 45 / 100 { self.wheel_delta = (self.wheel_delta - 120).max(120); }
-                log_scroll_event(&format!("append +{}px ({} frames) wd={}", delta_px, self.canvas.frames, self.wheel_delta));
-                if self.auto_scroll { self.status_hint = HINT_AUTO; }
-                self.rebuild_btns();
-                if let Some(p) = self.preview.as_mut() { p.redraw(&self.canvas, self.font.as_ref()); }
-                unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
-            }
-            StitchOutcome::LimitReached => { self.stop_auto(hwnd, "已达最大高度 · 可复制"); }
-            StitchOutcome::Unchanged => if self.auto_scroll {
-                let moved = frame_changed_ratio(&self.last_stitched, frame, self.region.w as u32, self.region.h as u32) > 0.0003;
-                if !moved {
-                    self.no_move_steps += 1;
-                    let (tx, ty) = pick_scroll_target(self.region, self.target_attempt, self.hud_rect, self.preview.as_ref().map(|p| p.rect()));
-                    if self.canvas.axis == ScrollAxis::Horizontal && !self.horiz_shift_mode && self.no_move_steps == 1 {
-                        (self.horiz_shift_mode, self.target_attempt, self.status_hint) = (true, 0, "切换 Shift+滚轮横滚…");
-                        unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
-                    } else if self.no_move_steps == 1 {
-                        send_scroll_wm_wheel(tx, ty, self.canvas.axis, self.wheel_delta);
-                        self.target_attempt = self.target_attempt.wrapping_add(1);
-                    } else if self.no_move_steps == 4 {
-                        send_scroll_key_fallback(self.canvas.axis);
-                        self.target_attempt = self.target_attempt.wrapping_add(1);
-                    } else if self.no_move_steps >= 5 {
-                        log_scroll_event(&format!("stop nomove frames={}", self.canvas.frames));
-                        self.stop_auto(hwnd, if self.canvas.frames <= 1 { "未响应滚轮 · 先点击网页" } else { "已滚到底部 · 可复制" });
-                    } else {
-                        self.target_attempt = self.target_attempt.wrapping_add(1);
-                    }
-                } else {
-                    self.wheel_delta = 120;
-                    self.no_stitch_steps += 1;
-                    log_scroll_event(&format!("unchanged moved try={} {}", self.no_stitch_steps, self.canvas.last_match_diag()));
-                    if self.no_stitch_steps >= 4 { self.stop_auto(hwnd, "拼接未对齐 · 手动微调"); }
-                }
-            }
-        }
-    }
-
-    fn execute(&mut self, hwnd: HWND, cmd: HudCmd) {
-        match cmd {
-            HudCmd::ToggleAxis => {
-                let next_axis = if self.canvas.axis == ScrollAxis::Vertical { ScrollAxis::Horizontal } else { ScrollAxis::Vertical };
-                unsafe {
-                    SetWindowLongPtrW(self.frame_hwnd, GWLP_USERDATA, i32::from(next_axis == ScrollAxis::Horizontal) as isize);
-                    let _ = InvalidateRect(Some(self.frame_hwnd), None, false);
-                }
-                (self.auto_scroll, self.awaiting_settle, self.settle_ticks, self.quiet_ticks) = (false, false, 0, 0);
-                self.wheel_delta = initial_wheel_delta(next_axis, self.region.w, self.region.h);
-                (self.no_move_steps, self.no_stitch_steps, self.target_attempt, self.horiz_shift_mode) = (0, 0, 0, false);
-                self.last_auto_cursor = None;
-                self.status_hint = HINT_MANUAL;
-                if let Some(first) = capture_region_bgra(self.region.x, self.region.y, self.region.w, self.region.h) {
-                    self.last_raw = first.clone();
-                    self.last_stitched = first.clone();
-                    self.canvas = StitchCanvas::new(next_axis, self.region.w as u32, self.region.h as u32, first);
-                    if let Some(p) = self.preview.as_mut() { p.redraw(&self.canvas, self.font.as_ref()); }
-                }
-                self.rebuild_btns();
-            }
-            HudCmd::ToggleAuto => {
-                self.auto_scroll = !self.auto_scroll;
-                (self.awaiting_settle, self.settle_ticks, self.quiet_ticks) = (false, 0, 0);
-                self.wheel_delta = initial_wheel_delta(self.canvas.axis, self.region.w, self.region.h);
-                (self.no_move_steps, self.no_stitch_steps, self.target_attempt, self.horiz_shift_mode) = (0, 0, 0, false);
-                self.last_auto_cursor = None;
-                self.status_hint = if self.auto_scroll { HINT_AUTO } else { HINT_MANUAL };
-                self.rebuild_btns();
-            }
-            HudCmd::Undo => {
-                if self.canvas.undo_last() {
-                    let prev = self.canvas.prev_frame_slice().to_vec();
-                    self.last_stitched = prev.clone();
-                    self.last_raw = prev;
-                    self.status_hint = "已撤销上一帧";
-                    self.rebuild_btns();
-                    if let Some(p) = self.preview.as_mut() { p.redraw(&self.canvas, self.font.as_ref()); }
-                }
-            }
-            HudCmd::Save => {
-                set_scroll_key_hook_paused(true);
-                unsafe { let _ = KillTimer(Some(hwnd), TIMER_CAPTURE); let _ = ShowWindow(hwnd, SW_HIDE); }
-                if let Some(path) = prompt_save_image_path(None, &self.save_dir) {
-                    let _ = save_bgra_by_path(&path, self.canvas.width, self.canvas.height, &self.canvas.bgra);
-                    let _ = copy_bgra_to_clipboard(self.canvas.width, self.canvas.height, &self.canvas.bgra);
-                    self.outcome = Some(ScrollOutcome::Done);
-                    unsafe { let _ = DestroyWindow(hwnd); }
-                } else {
-                    set_scroll_key_hook_paused(false);
-                    unsafe { let _ = ShowWindow(hwnd, SW_SHOW); let _ = SetTimer(Some(hwnd), TIMER_CAPTURE, TIMER_INTERVAL_MS, None); }
-                }
-                return;
-            }
-            HudCmd::Pin => {
-                let _ = copy_bgra_to_clipboard(self.canvas.width, self.canvas.height, &self.canvas.bgra);
-                self.outcome = Some(ScrollOutcome::Pin {
-                    width: self.canvas.width, height: self.canvas.height,
-                    bgra: std::mem::take(&mut self.canvas.bgra),
-                    screen_x: self.region.x, screen_y: self.region.y,
-                });
-                unsafe { let _ = KillTimer(Some(hwnd), TIMER_CAPTURE); let _ = DestroyWindow(hwnd); }
-                return;
-            }
-            HudCmd::Copy => {
-                let _ = copy_bgra_to_clipboard(self.canvas.width, self.canvas.height, &self.canvas.bgra);
-                self.outcome = Some(ScrollOutcome::Done);
-                unsafe { let _ = KillTimer(Some(hwnd), TIMER_CAPTURE); let _ = DestroyWindow(hwnd); }
-                return;
-            }
-            HudCmd::Cancel => {
-                self.outcome = Some(ScrollOutcome::Done);
-                unsafe { let _ = KillTimer(Some(hwnd), TIMER_CAPTURE); let _ = DestroyWindow(hwnd); }
-                return;
-            }
-        }
-        unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
-    }
-}
-
 unsafe extern "system" fn hud_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut ScrollState;
     if ptr.is_null() { return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }; }
@@ -385,10 +195,13 @@ unsafe extern "system" fn hud_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 } else if changed > 0.0005 && st.settle_ticks < 3 {
                     st.last_raw = frame;
                     st.settle_ticks += 1;
-                } else {
+                } else if frame_changed_ratio(&st.last_stitched, &frame, st.region.w as u32, st.region.h as u32) > 0.0002 {
                     st.last_raw = frame.clone();
                     st.settle_ticks = 0;
                     st.feed_settled_frame(hwnd, &frame);
+                } else {
+                    st.last_raw = frame;
+                    st.settle_ticks = 0;
                 }
             }
             LRESULT(0)

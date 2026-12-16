@@ -7,6 +7,7 @@ mod scanner;
 #[cfg(not(target_os = "linux"))]
 mod uwp_reg;
 mod watcher;
+mod watcher_filter;
 
 #[cfg(not(target_os = "linux"))]
 use scanner::scan_dir_roots;

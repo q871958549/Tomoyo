@@ -348,7 +348,7 @@ mod tests {
 
         let mut legacy = TomoyoConfig::default();
         legacy.clipboard.hotkey = "Alt+C".into();
-        legacy.clipboard.max_persisted_items = 1000;
+        legacy.clipboard.max_persisted_items = 1500;
         legacy.capture.hotkey = "F1".into();
         legacy.capture.pin_hotkey = String::new(); // explicitly unbound before upgrade
         legacy.capture.ocr_hotkey = "F4".into();
@@ -364,7 +364,7 @@ mod tests {
         assert_eq!(legacy.plugin_hotkeys.get("dev.tomoyo.capture:pin_clipboard").map(String::as_str), Some(""));
         assert_eq!(legacy.plugin_hotkeys.get("dev.tomoyo.capture:ocr").map(String::as_str), Some("F4"));
         assert_eq!(legacy.plugin_hotkeys.get("dev.tomoyo.translate:selection_translate").map(String::as_str), Some("Ctrl+Shift+T"));
-        assert_eq!(legacy.plugin_settings[PLUGIN_CLIPBOARD]["max_persisted_items"], serde_json::json!("1000"));
+        assert_eq!(legacy.plugin_settings[PLUGIN_CLIPBOARD]["max_persisted_items"], serde_json::json!("1500"));
         assert_eq!(legacy.plugin_settings[PLUGIN_CAPTURE]["record_format"], serde_json::json!("gif"));
         assert_eq!(legacy.plugin_settings[PLUGIN_CAPTURE]["tool_text"], serde_json::json!("T"));
 

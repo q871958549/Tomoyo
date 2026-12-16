@@ -75,3 +75,38 @@ pub(super) fn detail_shift(prev: &[LineSig], curr: &[LineSig], candidates: &[(u3
     }
     (peak >= 12 && peak > 2 * runner_up).then_some(shift)
 }
+
+#[cfg(test)]
+mod micro_jitter_tests {
+    use crate::stitch::{ScrollAxis, StitchCanvas, StitchOutcome};
+
+    #[test]
+    fn rejects_weak_1px_flicker_while_preserving_clean_1px_scroll() {
+        let (w, h) = (260u32, 220u32);
+        let mut base = vec![250u8; (w * h * 4) as usize];
+        for r in 0..10u32 {
+            let y = r * 20 + 6;
+            for dy in 0..3 {
+                for x in 18..220 {
+                    let o = (((y + dy) * w + x) * 4) as usize;
+                    base[o] = 60; base[o + 1] = 65; base[o + 2] = 75;
+                }
+            }
+        }
+        // Subtle partial anti-aliasing flicker without a clean scroll shift must stay Unchanged.
+        let mut jitter = base.clone();
+        for x in 18..210 {
+            let o = ((20 * w + x) * 4) as usize;
+            jitter[o] = 240; jitter[o + 1] = 240; jitter[o + 2] = 240;
+        }
+        let mut c1 = StitchCanvas::new(ScrollAxis::Vertical, w, h, base.clone());
+        assert_eq!(c1.push_frame(&jitter, w, h), StitchOutcome::Unchanged);
+
+        // Clean full-viewport 1px scroll shift must still append +1px cleanly.
+        let mut shifted = vec![250u8; (w * h * 4) as usize];
+        let row_bytes = (w * 4) as usize;
+        shifted[..(h as usize - 1) * row_bytes].copy_from_slice(&base[row_bytes..]);
+        let mut c2 = StitchCanvas::new(ScrollAxis::Vertical, w, h, base);
+        assert_eq!(c2.push_frame(&shifted, w, h), StitchOutcome::Appended { delta_px: 1 });
+    }
+}

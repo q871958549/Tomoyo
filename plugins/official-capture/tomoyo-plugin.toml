@@ -22,7 +22,7 @@ keywords = ["cap", "shot", "jt", "pin", "jtocr", "jtfy", "rec", "lp", "scroll", 
 
 [resources]
 max_memory_mb = 48
-idle_timeout_secs = 60
+idle_timeout_secs = 600
 query_timeout_ms = 800
 
 [[hotkeys]]

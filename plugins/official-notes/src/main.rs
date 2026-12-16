@@ -165,6 +165,7 @@ impl TomoyoPlugin for NotesPlugin {
         let def_tag = default_tag_from_settings(&req.plugin_settings);
         match req.action_id.as_str() {
             "open_workbench" => {
+                let _ = std::fs::create_dir_all(&dir);
                 let focus_file = if req.payload.get("daily").and_then(Value::as_bool) == Some(true) {
                     open_or_create_daily_note(&dir, &def_tag)
                         .map(|d| d.file_name)

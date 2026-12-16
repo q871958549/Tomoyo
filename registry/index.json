@@ -16,7 +16,7 @@
       "category": "ai",
       "source": "registry/shards/official.json",
       "count": 12,
-      "sha256": "b5d103d0d65b03e708cee22246bc0e6031f33bd50090aefe77943e434a99143f"
+      "sha256": "b31ef0215903c824335b0568387b24c23979ec0fedf8fec01393fe2dbc298977"
     }
   ],
   "plugins": []

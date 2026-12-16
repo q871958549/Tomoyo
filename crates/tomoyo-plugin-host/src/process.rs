@@ -31,7 +31,7 @@ pub enum ProcessError {
 
 pub struct LivePluginProcess {
     child: Child,
-    stdin: ChildStdin,
+    stdin: Option<ChildStdin>,
     raw_lines: Receiver<String>,
     recycle_tx: mpsc::SyncSender<String>,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
@@ -187,7 +187,7 @@ impl LivePluginProcess {
 
         let mut proc = Self {
             child,
-            stdin,
+            stdin: Some(stdin),
             raw_lines: rx,
             recycle_tx,
             stderr_tail,
@@ -261,8 +261,13 @@ impl LivePluginProcess {
         let mut line = serde_json::to_string(&req)?;
         line.push('\n');
 
-        if self.stdin.write_all(line.as_bytes()).and_then(|_| self.stdin.flush()).is_err() {
-            return Err(ProcessError::Closed(self.describe_close_reason()));
+        {
+            let Some(stdin) = self.stdin.as_mut() else {
+                return Err(ProcessError::Closed("stdin closed".into()));
+            };
+            if stdin.write_all(line.as_bytes()).and_then(|_| stdin.flush()).is_err() {
+                return Err(ProcessError::Closed(self.describe_close_reason()));
+            }
         }
 
         let deadline = Instant::now() + timeout;
@@ -302,17 +307,24 @@ impl LivePluginProcess {
     }
 
     pub fn shutdown_gracefully(&mut self) {
-        let _ = self.call(
-            METHOD_SHUTDOWN,
-            serde_json::json!({}),
-            Duration::from_millis(250),
-        );
+        let _ = self.call(METHOD_SHUTDOWN, serde_json::json!({}), Duration::from_millis(250));
+        drop(self.stdin.take());
+        let deadline = Instant::now() + Duration::from_millis(400);
+        while Instant::now() < deadline {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 
 impl Drop for LivePluginProcess {
     fn drop(&mut self) {
-        let _ = self.child.kill();
+        drop(self.stdin.take());
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            let _ = self.child.kill();
+        }
         let _ = self.child.wait();
     }
 }

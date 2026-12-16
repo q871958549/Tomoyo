@@ -200,12 +200,16 @@ impl StitchCanvas {
             self.last_diag = format!("v:find=None act=({ax0}..{ax1},{ay0}..{ay1}) det=({dx0}..{dx1},{dy0}..{dy1})");
             return StitchOutcome::Unchanged;
         };
+        let micro = delta < 4;
+        if accepted && micro && (best_sad >= 0.35 || full_zero < 0.08) {
+            accepted = false;
+        }
         // Adjacent hover highlights can resemble a whole-card scroll, especially
-        // before fixed bars are known. Local motion needs matching text edges.
+        // before fixed bars are known. Local motion or micro-deltas (<4px) need matching text edges.
         let local = dy1 - dy0 < fh / 3;
-        if accepted && (local || best_sad >= 1.0) {
+        if accepted && (local || micro || best_sad >= 1.0) {
             let rows = if local { 0..fh } else { ay0..ay1 };
-            accepted = motion_agrees(&self.prev_frame, frame, fw, rows, delta, local);
+            accepted = motion_agrees(&self.prev_frame, frame, fw, rows, delta, local || micro);
         }
         self.last_diag = format!(
             "v:ok={accepted} d={delta} bs={best_sad:.3} ss={second_sad:.3} fz={full_zero:.3} act=({ax0}..{ax1},{ay0}..{ay1}) det=({dx0}..{dx1},{dy0}..{dy1})"
@@ -278,6 +282,7 @@ impl StitchCanvas {
             return StitchOutcome::Unchanged;
         };
         if !accept_delta(best_sad, second_sad, full_zero) { return StitchOutcome::Unchanged; }
+        if delta < 4 && (best_sad >= 0.35 || full_zero < 0.08) { return StitchOutcome::Unchanged; }
         if self.width + delta > MAX_STITCH_EXTENT { return StitchOutcome::LimitReached; }
 
         let right_static = fw.saturating_sub(ax1) as usize;

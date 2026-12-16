@@ -1,33 +1,152 @@
-//! Kernel-blocked (`FindFirstChangeNotificationW`) incremental directory watcher for installed apps.
+//! Kernel-blocked incremental directory watcher with noise filtering & trailing-edge debounce.
 //!
-//! Spends 0% CPU when idle by sleeping inside `WaitForMultipleObjects` on directory handles and a
-//! manual-reset stop event, automatically refreshing the in-memory app index whenever shortcuts change.
+//! Spends 0% CPU when idle by sleeping inside `WaitForMultipleObjects` / `poll()`, ignoring
+//! `.tmp`/`.log`/`.crdownload` churn and coalescing rapid bursts over a quiet window.
 
 #[cfg(windows)]
 mod win_impl {
+    use super::super::watcher_filter::{is_noise_rel_path, DEBOUNCE_MAX_WAIT_MS, DEBOUNCE_QUIET_MS};
     use std::ffi::c_void;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::thread::JoinHandle;
+    use std::time::{Duration, Instant};
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_IO_PENDING, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
     use windows::Win32::Storage::FileSystem::{
-        FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification,
-        FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
+        CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
+        FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
+        FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_INFORMATION, FILE_SHARE_DELETE,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
+    use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows::Win32::System::Threading::{
-        CreateEventW, SetEvent, WaitForMultipleObjects, WaitForSingleObject, INFINITE,
+        CreateEventW, ResetEvent, SetEvent, WaitForMultipleObjects, INFINITE,
     };
 
-    struct ChangeHandle(HANDLE);
-    impl Drop for ChangeHandle {
+    const WATCH_FLAGS: windows::Win32::Storage::FileSystem::FILE_NOTIFY_CHANGE =
+        windows::Win32::Storage::FileSystem::FILE_NOTIFY_CHANGE(
+            FILE_NOTIFY_CHANGE_FILE_NAME.0
+                | FILE_NOTIFY_CHANGE_DIR_NAME.0
+                | FILE_NOTIFY_CHANGE_LAST_WRITE.0,
+        );
+
+    struct WatchSlot {
+        dir_handle: HANDLE,
+        event: HANDLE,
+        overlapped: OVERLAPPED,
+        buf: [u32; 1024],
+        armed: bool,
+    }
+
+    impl WatchSlot {
+        fn open(dir: &Path) -> Option<Box<Self>> {
+            let wide: Vec<u16> = dir.to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
+            let dir_handle = unsafe {
+                CreateFileW(
+                    PCWSTR(wide.as_ptr()),
+                    FILE_LIST_DIRECTORY.0,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    None,
+                    OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
+                    None,
+                )
+                .ok()?
+            };
+            let Ok(event) = (unsafe { CreateEventW(None, true, false, None) }) else {
+                unsafe { let _ = CloseHandle(dir_handle); }
+                return None;
+            };
+            let mut slot = Box::new(Self {
+                dir_handle,
+                event,
+                overlapped: unsafe { std::mem::zeroed() },
+                buf: [0u32; 1024],
+                armed: false,
+            });
+            if slot.arm() {
+                Some(slot)
+            } else {
+                None
+            }
+        }
+
+        fn arm(&mut self) -> bool {
+            unsafe {
+                let _ = ResetEvent(self.event);
+                self.overlapped = std::mem::zeroed();
+                self.overlapped.hEvent = self.event;
+                let res = ReadDirectoryChangesW(
+                    self.dir_handle,
+                    self.buf.as_mut_ptr().cast::<c_void>(),
+                    (self.buf.len() * 4) as u32,
+                    true,
+                    WATCH_FLAGS,
+                    None,
+                    Some(&mut self.overlapped),
+                    None,
+                );
+                self.armed =
+                    res.is_ok() || res.as_ref().is_err_and(|e| e.code() == ERROR_IO_PENDING.to_hresult());
+                self.armed
+            }
+        }
+    }
+
+    impl Drop for WatchSlot {
         fn drop(&mut self) {
-            if !self.0.is_invalid() {
-                unsafe {
-                    let _ = FindCloseChangeNotification(self.0);
+            unsafe {
+                if self.armed && !self.dir_handle.is_invalid() {
+                    let mut bytes = 0u32;
+                    if CancelIoEx(self.dir_handle, Some(&self.overlapped)).is_ok() {
+                        let _ = GetOverlappedResult(self.dir_handle, &self.overlapped, &mut bytes, true);
+                    }
+                    self.armed = false;
+                }
+                if !self.event.is_invalid() {
+                    let _ = CloseHandle(self.event);
+                }
+                if !self.dir_handle.is_invalid() {
+                    let _ = CloseHandle(self.dir_handle);
                 }
             }
         }
+    }
+
+    fn parse_notify_has_relevant(buf: &[u32], bytes: usize) -> bool {
+        if bytes == 0 {
+            return true;
+        }
+        let raw = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), bytes.min(buf.len() * 4)) };
+        let hdr_size = std::mem::size_of::<FILE_NOTIFY_INFORMATION>();
+        let mut off = 0usize;
+        while off + hdr_size <= raw.len() {
+            let info = unsafe { &*(raw.as_ptr().add(off).cast::<FILE_NOTIFY_INFORMATION>()) };
+            let name_bytes = info.FileNameLength as usize;
+            let name_start = off + std::mem::offset_of!(FILE_NOTIFY_INFORMATION, FileName);
+            if name_start + name_bytes <= raw.len() {
+                let utf16: Vec<u16> = raw[name_start..name_start + name_bytes]
+                    .chunks_exact(2)
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .collect();
+                let rel = String::from_utf16_lossy(&utf16);
+                if !is_noise_rel_path(&rel) {
+                    return true;
+                }
+            } else {
+                return true;
+            }
+            if info.NextEntryOffset == 0 {
+                break;
+            }
+            let next = off + info.NextEntryOffset as usize;
+            if next <= off || next >= raw.len() {
+                break;
+            }
+            off = next;
+        }
+        false
     }
 
     pub struct AppDirWatcher {
@@ -35,7 +154,6 @@ mod win_impl {
         worker: Option<JoinHandle<()>>,
     }
 
-    // SAFETY: Win32 Event handle is thread-safe and signaled only on Drop.
     unsafe impl Send for AppDirWatcher {}
     unsafe impl Sync for AppDirWatcher {}
 
@@ -54,48 +172,70 @@ mod win_impl {
                 .name("tomoyo-apps-watcher".into())
                 .spawn(move || {
                     let stop = HANDLE(stop_raw as *mut c_void);
-                    let mut guards: Vec<ChangeHandle> = Vec::new();
-                    let flags = FILE_NOTIFY_CHANGE_FILE_NAME
-                        | FILE_NOTIFY_CHANGE_LAST_WRITE
-                        | FILE_NOTIFY_CHANGE_DIR_NAME;
-                    for dir in dirs.into_iter().take(32) {
-                        if !dir.is_dir() {
-                            continue;
-                        }
-                        let wide: Vec<u16> = dir
-                            .to_string_lossy()
-                            .encode_utf16()
-                            .chain(std::iter::once(0))
-                            .collect();
-                        if let Ok(h) = unsafe { FindFirstChangeNotificationW(PCWSTR(wide.as_ptr()), true, flags) }
-                            && !h.is_invalid() {
-                                guards.push(ChangeHandle(h));
-                            }
-                    }
-                    if guards.is_empty() {
+                    let mut slots: Vec<Box<WatchSlot>> = dirs
+                        .into_iter()
+                        .filter(|d| d.is_dir())
+                        .take(32)
+                        .filter_map(|d| WatchSlot::open(&d))
+                        .collect();
+                    if slots.is_empty() {
                         return;
                     }
-                    let mut handles: Vec<HANDLE> = Vec::with_capacity(guards.len() + 1);
+                    let mut handles: Vec<HANDLE> = Vec::with_capacity(slots.len() + 1);
                     handles.push(stop);
-                    for g in &guards {
-                        handles.push(g.0);
+                    for s in &slots {
+                        handles.push(s.event);
                     }
+                    let quiet = Duration::from_millis(DEBOUNCE_QUIET_MS);
+                    let max_wait = Duration::from_millis(DEBOUNCE_MAX_WAIT_MS);
+                    let mut pending_since: Option<Instant> = None;
+                    let mut debounce_deadline: Option<Instant> = None;
+
                     loop {
-                        let wait = unsafe { WaitForMultipleObjects(&handles, false, INFINITE) };
+                        let now = Instant::now();
+                        let timeout_ms = match (pending_since, debounce_deadline) {
+                            (Some(since), Some(dl)) => {
+                                let ceiling = dl.min(since + max_wait);
+                                if now >= ceiling {
+                                    pending_since = None;
+                                    debounce_deadline = None;
+                                    cb();
+                                    continue;
+                                }
+                                ceiling.duration_since(now).as_millis().clamp(1, u32::MAX as u128) as u32
+                            }
+                            _ => INFINITE,
+                        };
+
+                        let wait = unsafe { WaitForMultipleObjects(&handles, false, timeout_ms) };
+                        if wait == WAIT_TIMEOUT {
+                            if debounce_deadline.take().is_some() {
+                                pending_since = None;
+                                cb();
+                            }
+                            continue;
+                        }
                         let idx = wait.0.saturating_sub(WAIT_OBJECT_0.0) as usize;
                         if idx == 0 || idx >= handles.len() {
                             break;
                         }
-                        // Coalesce burst writes cleanly without busy polling.
-                        if unsafe { WaitForSingleObject(stop, 1000) } == WAIT_OBJECT_0 {
-                            break;
+                        let slot = &mut slots[idx - 1];
+                        let mut bytes = 0u32;
+                        let ok = unsafe {
+                            GetOverlappedResult(slot.dir_handle, &slot.overlapped, &mut bytes, false).is_ok()
+                        };
+                        slot.armed = false;
+                        let relevant = if ok {
+                            parse_notify_has_relevant(&slot.buf, bytes as usize)
+                        } else {
+                            true
+                        };
+                        let _ = slot.arm();
+                        if relevant {
+                            let hit = Instant::now();
+                            pending_since.get_or_insert(hit);
+                            debounce_deadline = Some(hit + quiet);
                         }
-                        for g in &guards {
-                            unsafe {
-                                let _ = FindNextChangeNotification(g.0);
-                            }
-                        }
-                        cb();
                     }
                 })
                 .ok();
@@ -107,145 +247,21 @@ mod win_impl {
     impl Drop for AppDirWatcher {
         fn drop(&mut self) {
             if !self.stop_event.is_invalid() {
-                unsafe {
-                    let _ = SetEvent(self.stop_event);
-                }
+                unsafe { let _ = SetEvent(self.stop_event); }
             }
             if let Some(handle) = self.worker.take() {
                 let _ = handle.join();
             }
             if !self.stop_event.is_invalid() {
-                unsafe {
-                    let _ = CloseHandle(self.stop_event);
-                }
+                unsafe { let _ = CloseHandle(self.stop_event); }
             }
         }
     }
 }
 
 #[cfg(target_os = "linux")]
-mod win_impl {
-    use std::ffi::{c_char, c_int, c_short, c_void, CString};
-    use std::path::PathBuf;
-    use std::sync::Arc;
-    use std::thread::JoinHandle;
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct PollFd {
-        fd: c_int,
-        events: c_short,
-        revents: c_short,
-    }
-
-    const POLLIN: c_short = 0x0001;
-    const IN_NONBLOCK: c_int = 0o0004000;
-    const IN_CLOEXEC: c_int = 0o2000000;
-    const IN_MODIFY: u32 = 0x0000_0002;
-    const IN_MOVED_FROM: u32 = 0x0000_0040;
-    const IN_MOVED_TO: u32 = 0x0000_0080;
-    const IN_CREATE: u32 = 0x0000_0100;
-    const IN_DELETE: u32 = 0x0000_0200;
-
-    unsafe extern "C" {
-        fn inotify_init1(flags: c_int) -> c_int;
-        fn inotify_add_watch(fd: c_int, pathname: *const c_char, mask: u32) -> c_int;
-        fn pipe2(fds: *mut c_int, flags: c_int) -> c_int;
-        fn poll(fds: *mut PollFd, nfds: usize, timeout: c_int) -> c_int;
-        fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
-        fn write(fd: c_int, buf: *const c_void, count: usize) -> isize;
-        fn close(fd: c_int) -> c_int;
-    }
-
-    pub struct AppDirWatcher {
-        stop_write_fd: c_int,
-        worker: Option<JoinHandle<()>>,
-    }
-
-    impl AppDirWatcher {
-        pub fn start<F>(dirs: Vec<PathBuf>, on_change: F) -> Option<Self>
-        where
-            F: Fn() + Send + Sync + 'static,
-        {
-            if dirs.is_empty() {
-                return None;
-            }
-            let inotify_fd = unsafe { inotify_init1(IN_NONBLOCK | IN_CLOEXEC) };
-            if inotify_fd < 0 {
-                return None;
-            }
-            let mask = IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_MODIFY;
-            let mut watched = 0usize;
-            for dir in dirs.into_iter().take(48) {
-                if dir.is_dir()
-                    && let Ok(c_dir) = CString::new(dir.to_string_lossy().as_bytes())
-                    && unsafe { inotify_add_watch(inotify_fd, c_dir.as_ptr(), mask) } >= 0
-                {
-                    watched += 1;
-                }
-            }
-            if watched == 0 {
-                unsafe { close(inotify_fd); }
-                return None;
-            }
-            let mut pipe_fds = [-1 as c_int; 2];
-            if unsafe { pipe2(pipe_fds.as_mut_ptr(), IN_NONBLOCK | IN_CLOEXEC) } != 0 {
-                unsafe { close(inotify_fd); }
-                return None;
-            }
-            let (stop_read, stop_write) = (pipe_fds[0], pipe_fds[1]);
-            let cb = Arc::new(on_change);
-            let worker = std::thread::Builder::new()
-                .name("tomoyo-apps-inotify".into())
-                .spawn(move || {
-                    let mut fds = [
-                        PollFd { fd: stop_read, events: POLLIN, revents: 0 },
-                        PollFd { fd: inotify_fd, events: POLLIN, revents: 0 },
-                    ];
-                    let mut buf = [0u8; 4096];
-                    loop {
-                        fds[0].revents = 0;
-                        fds[1].revents = 0;
-                        let n = unsafe { poll(fds.as_mut_ptr(), fds.len(), -1) };
-                        if n <= 0 || (fds[0].revents & POLLIN) != 0 {
-                            break;
-                        }
-                        if (fds[1].revents & POLLIN) != 0 {
-                            let mut stop_poll = [PollFd { fd: stop_read, events: POLLIN, revents: 0 }];
-                            let stopped = unsafe { poll(stop_poll.as_mut_ptr(), 1, 800) } > 0;
-                            while unsafe { read(inotify_fd, buf.as_mut_ptr().cast::<c_void>(), buf.len()) } > 0 {}
-                            if stopped {
-                                break;
-                            }
-                            cb();
-                        }
-                    }
-                    unsafe {
-                        close(inotify_fd);
-                        close(stop_read);
-                    }
-                })
-                .ok();
-            Some(Self { stop_write_fd: stop_write, worker })
-        }
-    }
-
-    impl Drop for AppDirWatcher {
-        fn drop(&mut self) {
-            if self.stop_write_fd >= 0 {
-                let b: u8 = 1;
-                unsafe {
-                    let _ = write(self.stop_write_fd, (&b as *const u8).cast::<c_void>(), 1);
-                    close(self.stop_write_fd);
-                }
-                self.stop_write_fd = -1;
-            }
-            if let Some(h) = self.worker.take() {
-                let _ = h.join();
-            }
-        }
-    }
-}
+#[path = "watcher_linux.rs"]
+mod win_impl;
 
 #[cfg(all(not(windows), not(target_os = "linux")))]
 mod win_impl {

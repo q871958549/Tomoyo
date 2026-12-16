@@ -14,6 +14,7 @@ pub mod process;
 mod runtime;
 mod search_meta;
 pub mod v2_support;
+mod v3_actions;
 pub mod v3_support;
 mod v3_text;
 pub mod wasm;

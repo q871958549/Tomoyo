@@ -4,6 +4,7 @@
 //! cascading Level-1/Level-2 submenus, persistent try-before-dismiss mode, and deterministic cleanup.
 
 mod cascade;
+mod cascade_wndproc;
 mod paint;
 mod panel;
 

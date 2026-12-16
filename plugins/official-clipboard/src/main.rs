@@ -13,6 +13,7 @@ mod items;
 mod paste_stack;
 mod secrets_guard;
 mod store;
+mod store_ops;
 
 use config::{toggle_runtime_paused, tomoyo_data_dir, ClipRuntimeConfig};
 use filter::ParsedClipQuery;

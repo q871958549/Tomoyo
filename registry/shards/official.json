@@ -137,7 +137,7 @@
         "shell_exec"
       ],
       "source": "plugins/official-capture",
-      "sha256": "284b64fa4159006c2f22de6de42596c35d03c4a4defcdf99b75343e9ffba1e02",
+      "sha256": "4d61593c4a675033f0f4c36dce344b6f0ed2f894dac93b7210ec2094ba13404c",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",
@@ -176,7 +176,7 @@
         "filesystem_write"
       ],
       "source": "plugins/official-clipboard",
-      "sha256": "8b41a7d4acb11c1af504d5535efa3ddcb5fb4c9f638097c51779041f24f203b0",
+      "sha256": "a7f645038cb5b35cf5293226640f2ada41898d561765c3615ce5b07ffa0826d1",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",
@@ -297,7 +297,7 @@
         "filesystem_write"
       ],
       "source": "plugins/official-notes",
-      "sha256": "04f8b79055763e6a2989f8244f3fa092f8753a4dd438b8ea8386beea3f3c5d80",
+      "sha256": "90a8c1f184ba7215fb60a4052033f57d396a947cd48604ed57016ca457ee7f39",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": null,

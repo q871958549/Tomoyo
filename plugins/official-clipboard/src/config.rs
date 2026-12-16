@@ -32,7 +32,7 @@ impl ClipRuntimeConfig {
         let max_persisted_items = settings
             .get("max_persisted_items")
             .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
-            .unwrap_or(500)
+            .unwrap_or(1000)
             .clamp(50, 2000) as usize;
         let excluded_apps = settings
             .get("excluded_apps")

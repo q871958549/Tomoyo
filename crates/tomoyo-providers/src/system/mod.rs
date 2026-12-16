@@ -1,6 +1,7 @@
 //! System commands, Super Match attached-capsule actions, Auto-Update (`:update`), and Diagnostics.
 
 mod command_hub;
+mod diag_commands;
 mod diagnostics;
 mod font_presets;
 mod plugins_catalog;
