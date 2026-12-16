@@ -137,15 +137,36 @@ pub fn build_toolbar_layout(
         Slot::Btn(ToolbarCmd::Copy, "复制完成 (Enter)".into(), 38, false, true, false),
     ]);
 
-    let mut total_w = 12;
-    for s in &slots {
-        total_w += match s { Slot::Btn(_, _, w, _, _, _) => w + 2, Slot::Sep => 9 };
-    }
-    let bar_h = 40;
+    let row_width = |slice: &[Slot]| -> i32 {
+        12 + slice.iter().map(|s| match s { Slot::Btn(_, _, w, _, _, _) => w + 2, Slot::Sep => 9 }).sum::<i32>()
+    };
+    let max_bar_w = (screen_w - 16).max(200);
+    let total_w = row_width(&slots);
+    let rows: Vec<&[Slot]> = if total_w <= max_bar_w {
+        vec![&slots[..]]
+    } else {
+        let best_sep = slots.iter().enumerate()
+            .filter(|(i, s)| matches!(s, Slot::Sep) && *i > 0 && *i + 1 < slots.len())
+            .min_by_key(|&(i, _)| row_width(&slots[..i]).max(row_width(&slots[i + 1..])))
+            .map(|(i, _)| i);
+        if let Some(si) = best_sep.filter(|&i| row_width(&slots[..i]).max(row_width(&slots[i + 1..])) <= max_bar_w) {
+            vec![&slots[..si], &slots[si + 1..]]
+        } else {
+            let mid_target = total_w / 2;
+            let (mut acc, mut split_at) = (12, slots.len() / 2);
+            for (i, s) in slots.iter().enumerate() {
+                acc += match s { Slot::Btn(_, _, w, _, _, _) => w + 2, Slot::Sep => 9 };
+                if acc >= mid_target && i > 0 { split_at = i; break; }
+            }
+            vec![&slots[..split_at], &slots[split_at..]]
+        }
+    };
+    let bar_w = rows.iter().map(|r| row_width(r)).max().unwrap_or(total_w).min(max_bar_w.max(total_w.min(max_bar_w)));
+    let bar_h = if rows.len() > 1 { 74 } else { 40 };
     let show_sub = (st.allow_record && st.record_open) || st.active_tool != ToolKind::Select;
     let sub_h = 34;
     let stack_h = if show_sub { bar_h + 6 + sub_h } else { bar_h };
-    let bar_x = (sel.right() - total_w).clamp(8, (screen_w - total_w - 8).max(8));
+    let bar_x = (sel.right() - bar_w).clamp(8, (screen_w - bar_w - 8).max(8));
     let below_fits = sel.bottom() + 8 + stack_h <= screen_h - 6;
     let above_fits = sel.y - 8 - stack_h >= 6;
     let (bar_y, sub_above) = if below_fits {
@@ -156,22 +177,25 @@ pub fn build_toolbar_layout(
         ((sel.bottom() - bar_h - 8).max(8), true)
     };
 
-    let main_bar = ScreenRect { x: bar_x, y: bar_y, w: total_w, h: bar_h };
+    let main_bar = ScreenRect { x: bar_x, y: bar_y, w: bar_w, h: bar_h };
     let mut hits = Vec::with_capacity(32);
     let mut dividers = Vec::with_capacity(8);
-    let mut cx = bar_x + 7;
-    for s in slots {
-        match s {
-            Slot::Btn(cmd, tooltip, w, active, accent, danger) => {
-                hits.push(ToolbarHit {
-                    cmd, rect: ScreenRect { x: cx, y: bar_y + 5, w, h: 30 }, tooltip,
-                    pill_text: "", active, accent, danger, swatch: None, thickness_dot: None,
-                });
-                cx += w + 2;
-            }
-            Slot::Sep => {
-                dividers.push((cx + 3, bar_y + 11, bar_y + bar_h - 11));
-                cx += 9;
+    for (row_idx, row) in rows.iter().enumerate() {
+        let row_y = bar_y + 5 + (row_idx as i32) * 34;
+        let mut cx = bar_x + 7;
+        for s in *row {
+            match s {
+                Slot::Btn(cmd, tooltip, w, active, accent, danger) => {
+                    hits.push(ToolbarHit {
+                        cmd: *cmd, rect: ScreenRect { x: cx, y: row_y, w: *w, h: 30 }, tooltip: tooltip.clone(),
+                        pill_text: "", active: *active, accent: *accent, danger: *danger, swatch: None, thickness_dot: None,
+                    });
+                    cx += *w + 2;
+                }
+                Slot::Sep => {
+                    dividers.push((cx + 3, row_y + 6, row_y + 24));
+                    cx += 9;
+                }
             }
         }
     }
@@ -278,5 +302,13 @@ mod tests {
         let loupe_blocking = ScreenRect { x: 200, y: 165, w: 164, h: 192 };
         let reloc = snap_badge_rect_avoiding(snap_r, 1920, 1080, Some(loupe_blocking));
         assert!(!rects_overlap(reloc, loupe_blocking, 4));
+
+        let narrow_lay = build_toolbar_layout(
+            ScreenRect { x: 40, y: 80, w: 300, h: 200 }, 480, 720, &ToolbarStyleState::default(), &CaptureToolHotkeys::default(),
+        );
+        let narrow_bar = narrow_lay.main_bar.expect("narrow main bar");
+        assert_eq!(narrow_bar.h, 74);
+        assert!(narrow_bar.x >= 8 && narrow_bar.right() <= 472);
+        assert!(narrow_lay.hits.iter().all(|h| h.rect.right() <= narrow_bar.right() && h.rect.bottom() <= narrow_bar.bottom()));
     }
 }

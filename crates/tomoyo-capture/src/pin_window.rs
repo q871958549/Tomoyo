@@ -275,12 +275,8 @@ unsafe extern "system" fn pin_wndproc(
     let st = unsafe { &mut *ptr };
 
     if st.toggle_msg != 0 && msg == st.toggle_msg {
-        if st.click_through && !st.hidden_by_boss {
-            st.set_click_through(hwnd, false);
-        } else {
-            st.hidden_by_boss = !st.hidden_by_boss;
-            unsafe { let _ = ShowWindow(hwnd, if st.hidden_by_boss { SW_HIDE } else { SW_SHOWNOACTIVATE }); }
-        }
+        st.hidden_by_boss = !st.hidden_by_boss;
+        unsafe { let _ = ShowWindow(hwnd, if st.hidden_by_boss { SW_HIDE } else { SW_SHOWNOACTIVATE }); }
         return LRESULT(0);
     }
 

@@ -7,7 +7,7 @@
 use crate::overlay::{DragMode, OverlayState};
 use crate::overlay_cursor::draw_active_tool_reticle;
 use crate::overlay_draw::{
-    build_toolbar_layout, compose_overlay_pixels, dim_badge_rect, loupe_rect,
+    build_toolbar_layout, compose_overlay_canvas, compose_overlay_hud, dim_badge_rect, loupe_rect,
     snap_badge_rect_avoiding, tooltip_rect_for, wheel_hud_rect, ToolbarCmd, ToolbarLayout,
     ToolbarStyleState,
 };
@@ -43,12 +43,14 @@ pub(crate) fn paint_overlay_window(st: &mut OverlayState, hwnd: HWND) {
     let show_loupe = st.sel.is_none() || matches!(st.drag, DragMode::Creating(_, _) | DragMode::Resizing(_, _));
     let byte_len = (st.snap.width as usize) * (st.snap.height as usize) * 4;
     let dst = unsafe { std::slice::from_raw_parts_mut(st.dib_bits, byte_len) };
-    compose_overlay_pixels(
-        dst, &st.snap, &st.dimmed, &st.hover_dimmed, st.sel,
-        st.snap_motion.visual_rect(), st.stack.items(),
-        (!matches!(st.drag, DragMode::MoveAnnot(..) | DragMode::EditControl(..))).then_some(st.stack.selected).flatten(),
-        st.hovered_annot.or(st.hovered_arrow_preview), st.live_ann.as_ref(), st.cursor, show_loupe,
-        st.snap_motion.fast_moving, &st.layout, st.hovered_cmd, st.wheel_hud.as_deref(),
+    let shade = if st.sel.is_some() { &st.dimmed } else { &st.hover_dimmed };
+    let selected_ann = (!matches!(st.drag, DragMode::MoveAnnot(..) | DragMode::EditControl(..)))
+        .then_some(st.stack.selected)
+        .flatten();
+    compose_overlay_canvas(
+        dst, &st.snap, shade, st.sel, st.snap_motion.visual_rect(), st.stack.items(),
+        selected_ann, st.hovered_annot.or(st.hovered_arrow_preview), st.live_ann.as_ref(),
+        st.cursor, show_loupe, false,
     );
     if st.sel.is_some() && st.drag == DragMode::None
         && let Some((idx, h_idx)) = st.hovered_ctrl
@@ -68,6 +70,10 @@ pub(crate) fn paint_overlay_window(st: &mut OverlayState, hwnd: HWND) {
             draw_active_tool_reticle(dst, st.snap.width, st.snap.height, st.cursor, r);
         }
     }
+    compose_overlay_hud(
+        dst, &st.snap, st.cursor, show_loupe, st.snap_motion.fast_moving,
+        &st.layout, st.hovered_cmd, st.wheel_hud.as_deref(), false, false,
+    );
     paint_overlay_dwrite_labels(
         dst, st.hud_font.as_ref(), &st.snap, st.sel, st.snap_motion.target(),
         st.snap_motion.visual_rect(), st.snap_ctx.cycle_count,

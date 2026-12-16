@@ -72,13 +72,17 @@ pub fn cursor_for_hover(st: &OverlayState) -> CursorKind {
     }
     if st.drag == DragMode::None && st.sel.is_some() {
         if let Some((idx, h_idx)) = st.hovered_ctrl { return handle_cursor(st, idx, h_idx); }
+        if let Some(s) = st.sel
+            && let Some(h_idx) = hit_test_handle(s, st.cursor.0, st.cursor.1)
+        {
+            return box_handle_cursor(h_idx);
+        }
         if st.hovered_annot.is_some() { return CursorKind::System(IDC_SIZEALL); }
         if st.tool == ToolKind::Text && st.sel.is_some_and(|s| s.contains(st.cursor.0, st.cursor.1)) {
             return CursorKind::IBeam;
         }
-        if st.tool == ToolKind::Select && let Some(s) = st.sel {
-            if let Some(h_idx) = hit_test_handle(s, st.cursor.0, st.cursor.1) { return box_handle_cursor(h_idx); }
-            if s.contains(st.cursor.0, st.cursor.1) { return CursorKind::System(IDC_SIZEALL); }
+        if st.tool == ToolKind::Select && st.sel.is_some_and(|s| s.contains(st.cursor.0, st.cursor.1)) {
+            return CursorKind::System(IDC_SIZEALL);
         }
     }
     CursorKind::Crosshair
@@ -169,7 +173,16 @@ pub fn handle_lbutton_down(st: &mut OverlayState, hwnd: HWND, x: i32, y: i32) {
         }
     }
     if st.sel.is_some() {
-        match decide_annotation_press(&st.stack, st.tool, key_down(VK_CONTROL.0), x, y) {
+        let action = decide_annotation_press(&st.stack, st.tool, key_down(VK_CONTROL.0), x, y);
+        if !matches!(action, PressAction::EditControl(..))
+            && let Some((h_idx, s)) = st.sel.and_then(|s| hit_test_handle(s, x, y).map(|i| (i, s)))
+        {
+            st.stack.selected = None;
+            st.drag = DragMode::Resizing(h_idx, s);
+            unsafe { SetCapture(hwnd); let _ = InvalidateRect(Some(hwnd), None, false); }
+            return;
+        }
+        match action {
             PressAction::EditControl(idx, h_idx) => {
                 st.stack.selected = Some(idx);
                 st.stack.save_undo_snapshot();
@@ -194,7 +207,7 @@ pub fn handle_lbutton_down(st: &mut OverlayState, hwnd: HWND, x: i32, y: i32) {
                 return;
             }
             PressAction::StartToolImmediate => {
-                if !committed_open_editor {
+                if !committed_open_editor && st.sel.is_some_and(|s| s.contains(x, y)) {
                     st.stack.selected = None;
                     if st.tool == ToolKind::StepNumber {
                         let n = st.stack.next_step_number();
@@ -203,6 +216,8 @@ pub fn handle_lbutton_down(st: &mut OverlayState, hwnd: HWND, x: i32, y: i32) {
                         st.text_editor = InlineTextEditor::spawn(hwnd, x, y, st.text_size, COLOR_PRESETS[st.color_idx], st.text_bold, st.font_face);
                         st.restart_text_caret_timer(hwnd);
                     }
+                } else {
+                    st.stack.selected = None;
                 }
                 unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
                 return;

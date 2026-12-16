@@ -13,25 +13,14 @@ pub use crate::overlay_toolbar::{
     tooltip_rect_for, ToolbarCmd, ToolbarLayout, ToolbarStyleState,
 };
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[allow(dead_code)]
 #[allow(clippy::too_many_arguments)]
 pub fn compose_overlay_pixels(
-    dst: &mut [u8],
-    snap: &DesktopSnapshot,
-    dimmed: &[u8],
-    hover_dimmed: &[u8],
-    sel: Option<ScreenRect>,
-    hover_snap: Option<ScreenRect>,
-    annotations: &[Annotation],
-    selected_ann: Option<usize>,
-    hovered_ann: Option<usize>,
-    live_ann: Option<&Annotation>,
-    cursor: (i32, i32),
-    show_loupe: bool,
-    fast_moving: bool,
-    layout: &ToolbarLayout,
-    hovered_cmd: Option<ToolbarCmd>,
-    wheel_hud: Option<&str>,
+    dst: &mut [u8], snap: &DesktopSnapshot, dimmed: &[u8], hover_dimmed: &[u8],
+    sel: Option<ScreenRect>, hover_snap: Option<ScreenRect>, annotations: &[Annotation],
+    selected_ann: Option<usize>, hovered_ann: Option<usize>, live_ann: Option<&Annotation>,
+    cursor: (i32, i32), show_loupe: bool, fast_moving: bool, layout: &ToolbarLayout,
+    hovered_cmd: Option<ToolbarCmd>, wheel_hud: Option<&str>,
 ) {
     compose_overlay_pixels_ex(
         dst, snap, if sel.is_some() { dimmed } else { hover_dimmed }, sel, hover_snap, annotations, selected_ann, hovered_ann,
@@ -39,25 +28,31 @@ pub fn compose_overlay_pixels(
     );
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub fn compose_overlay_pixels_ex(
-    dst: &mut [u8],
-    snap: &DesktopSnapshot,
-    shade: &[u8],
-    sel: Option<ScreenRect>,
-    hover_snap: Option<ScreenRect>,
-    annotations: &[Annotation],
-    selected_ann: Option<usize>,
-    hovered_ann: Option<usize>,
-    live_ann: Option<&Annotation>,
-    cursor: (i32, i32),
-    show_loupe: bool,
-    fast_moving: bool,
-    layout: &ToolbarLayout,
-    hovered_cmd: Option<ToolbarCmd>,
-    wheel_hud: Option<&str>,
-    rec_first_hint: bool,
-    defer_loupe: bool,
+    dst: &mut [u8], snap: &DesktopSnapshot, shade: &[u8], sel: Option<ScreenRect>,
+    hover_snap: Option<ScreenRect>, annotations: &[Annotation], selected_ann: Option<usize>,
+    hovered_ann: Option<usize>, live_ann: Option<&Annotation>, cursor: (i32, i32),
+    show_loupe: bool, fast_moving: bool, layout: &ToolbarLayout, hovered_cmd: Option<ToolbarCmd>,
+    wheel_hud: Option<&str>, rec_first_hint: bool, defer_loupe: bool,
+) {
+    compose_overlay_canvas(
+        dst, snap, shade, sel, hover_snap, annotations, selected_ann, hovered_ann,
+        live_ann, cursor, show_loupe, defer_loupe,
+    );
+    compose_overlay_hud(
+        dst, snap, cursor, show_loupe, fast_moving, layout, hovered_cmd, wheel_hud,
+        rec_first_hint, defer_loupe,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compose_overlay_canvas(
+    dst: &mut [u8], snap: &DesktopSnapshot, shade: &[u8], sel: Option<ScreenRect>,
+    hover_snap: Option<ScreenRect>, annotations: &[Annotation], selected_ann: Option<usize>,
+    hovered_ann: Option<usize>, live_ann: Option<&Annotation>, cursor: (i32, i32),
+    show_loupe: bool, defer_loupe: bool,
 ) {
     let (w, h) = (snap.width, snap.height);
     let stride = (w as usize) * 4;
@@ -104,7 +99,22 @@ pub fn compose_overlay_pixels_ex(
             }
         }
     }
+}
 
+#[allow(clippy::too_many_arguments)]
+pub fn compose_overlay_hud(
+    dst: &mut [u8],
+    snap: &DesktopSnapshot,
+    cursor: (i32, i32),
+    show_loupe: bool,
+    fast_moving: bool,
+    layout: &ToolbarLayout,
+    hovered_cmd: Option<ToolbarCmd>,
+    wheel_hud: Option<&str>,
+    rec_first_hint: bool,
+    defer_loupe: bool,
+) {
+    let (w, h) = (snap.width, snap.height);
     if show_loupe && !defer_loupe {
         draw_pointer(dst, snap, cursor, fast_moving);
     }

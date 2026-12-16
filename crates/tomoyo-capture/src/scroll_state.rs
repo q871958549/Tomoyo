@@ -16,7 +16,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{DeleteDC, DeleteObject, InvalidateRect, HBITMAP, HDC};
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, KillTimer, SetTimer, SetWindowLongPtrW, ShowWindow, GWLP_USERDATA, SW_HIDE,
-    SW_SHOW,
+    SW_SHOWNOACTIVATE,
 };
 
 pub(crate) const TIMER_CAPTURE: usize = 701;
@@ -180,7 +180,7 @@ impl ScrollState {
                     unsafe { let _ = DestroyWindow(hwnd); }
                 } else {
                     set_scroll_key_hook_paused(false);
-                    unsafe { let _ = ShowWindow(hwnd, SW_SHOW); let _ = SetTimer(Some(hwnd), TIMER_CAPTURE, TIMER_INTERVAL_MS, None); }
+                    unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); let _ = SetTimer(Some(hwnd), TIMER_CAPTURE, TIMER_INTERVAL_MS, None); }
                 }
                 return;
             }

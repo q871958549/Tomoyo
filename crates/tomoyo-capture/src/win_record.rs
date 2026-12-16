@@ -178,7 +178,9 @@ fn record_mp4_loop(
     let frame_period = Duration::from_nanos(1_000_000_000 / (fps as u64).max(1));
     let frame_hns = 10_000_000i64 / (fps as i64).max(1);
     let mut next_tick = Instant::now();
-    let mut active_hns = 0i64;
+    let mut active_elapsed = Duration::ZERO;
+    let mut segment_start: Option<Instant> = None;
+    let mut last_pts_hns = -1i64;
     let mut audio_written_frames = 0i64;
     let mut pcm_buf: Vec<i16> = Vec::with_capacity(4096);
     let mut stat_tick = 0u32;
@@ -195,10 +197,18 @@ fn record_mp4_loop(
                 audio_written_frames += (pcm_buf.len() / 2) as i64;
             }
         }
-        if !paused {
+        if paused {
+            if let Some(t0) = segment_start.take() {
+                active_elapsed += Instant::now().saturating_duration_since(t0);
+            }
+        } else {
+            let seg = *segment_start.get_or_insert_with(Instant::now);
+            let elapsed_now = active_elapsed + Instant::now().saturating_duration_since(seg);
             let bgra = grabber.grab(include_cursor);
-            writer.write_video_frame(bgra, (rect.w as usize) * 4, active_hns, frame_hns)?;
-            active_hns += frame_hns;
+            let raw_pts = (elapsed_now.as_nanos() / 100) as i64;
+            let pts_hns = if last_pts_hns < 0 { 0 } else { raw_pts.max(last_pts_hns + 10_000) };
+            writer.write_video_frame(bgra, (rect.w as usize) * 4, pts_hns, frame_hns)?;
+            last_pts_hns = pts_hns;
             shared.frames.fetch_add(1, Ordering::Relaxed);
             stat_tick += 1;
             if stat_tick.is_multiple_of(12)

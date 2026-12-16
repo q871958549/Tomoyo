@@ -67,7 +67,7 @@ pub fn handle_key_down(st: &mut OverlayState, hwnd: HWND, vk: u16) {
         } else {
             unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
         }
-    } else if ctrl && !shift && !alt && vk == b'Y' as u16 {
+    } else if ctrl && !alt && ((!shift && vk == b'Y' as u16) || (shift && vk == b'Z' as u16)) {
         if st.stack.redo() {
             st.show_wheel_hud(hwnd, "已重做".into());
         } else {

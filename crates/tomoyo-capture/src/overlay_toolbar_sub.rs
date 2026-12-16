@@ -17,11 +17,12 @@ pub(crate) fn build_record_sub_bar(
         (ToolbarCmd::RecFormat(false), "MP4", 38, !st.rec_is_gif, false),
         (ToolbarCmd::RecFormat(true), "GIF", 36, st.rec_is_gif, false),
     ];
-    let fps_items = [
+    let all_fps = [
         (ToolbarCmd::RecFps(15), "15fps", 42, st.rec_fps == 15, false),
         (ToolbarCmd::RecFps(30), "30fps", 42, st.rec_fps == 30, false),
         (ToolbarCmd::RecFps(60), "60fps", 42, st.rec_fps == 60, false),
     ];
+    let fps_items = if st.rec_is_gif { &all_fps[..2] } else { &all_fps[..] };
     let audio_items: &[(ToolbarCmd, &str, i32, bool, bool)] = if st.rec_is_gif {
         &[]
     } else {
@@ -37,7 +38,7 @@ pub(crate) fn build_record_sub_bar(
         (ToolbarCmd::RecStart, "● 开始录制", 84, false, true),
     ];
     type PillSpec<'a> = (ToolbarCmd, &'a str, i32, bool, bool);
-    let groups: [&[PillSpec<'_>]; 4] = [&fmt_items, &fps_items, audio_items, &tail_items];
+    let groups: [&[PillSpec<'_>]; 4] = [&fmt_items, fps_items, audio_items, &tail_items];
     let mut rec_w = 12;
     let mut non_empty = 0;
     for g in groups {
