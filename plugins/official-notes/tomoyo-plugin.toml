@@ -57,7 +57,7 @@ match_kinds = ["text", "url", "json", "code", "path"]
 key = "notes_dir"
 label = "自定义备忘录目录"
 description = "留空则自动跟随本地同步目录或 %LOCALAPPDATA%\\Tomoyo\\notes"
-type = "text"
+type = "dir"
 placeholder = "例如 D:\\Docs\\Notes（留空使用默认目录）"
 default = ""
 

@@ -8,7 +8,7 @@
     :root { --bg:#f7f8fa; --sf:#ffffff; --sub:#f1f3f6; --bd:#e4e7ef; --tx:#111827; --mu:#6b7280; --ac:#2563eb; --ac2:#eff4ff; --ok:#059669; --err:#dc2626; --mono:"JetBrains Mono",Consolas,monospace; }
     body.dark { --bg:#111217; --sf:#191b22; --sub:#222532; --bd:#2b3040; --tx:#f3f4f6; --mu:#8a94a8; --ac:#6c7bf7; --ac2:rgba(108,123,247,.16); --ok:#34d399; --err:#f87171; }
     body.midnight { --bg:#0b0e17; --sf:#131828; --sub:#1b2339; --bd:#263150; --tx:#f1f5f9; --mu:#8190ae; --ac:#6366f1; --ac2:rgba(99,102,241,.18); --ok:#34d399; --err:#f87171; }
-    html, body { height:100%; overflow:hidden; background:var(--bg); color:var(--tx); font:13.5px/1.5 "Inter","Noto Sans CJK SC","Microsoft YaHei UI",system-ui,sans-serif; }
+    html, body { height:100%; overflow:hidden; background:var(--bg); color:var(--tx); font:13.5px/1.5 var(--font-ui, "Inter","Noto Sans CJK SC","Microsoft YaHei UI",system-ui,sans-serif); }
     button, input, select, textarea { font:inherit; color:inherit; outline:none; }
     .app { display:flex; flex-direction:column; height:100%; }
     .top { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 14px; background:var(--sf); border-bottom:1px solid var(--bd); }

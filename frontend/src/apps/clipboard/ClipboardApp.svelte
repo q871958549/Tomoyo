@@ -31,6 +31,8 @@
   let draftTag = $state('');
   let draftNote = $state('');
   let clearArmed = $state(false);
+  let deleteArmedKey = $state('');
+  let topmostActive = $state(false);
   let importOpen = $state(false);
   let importJson = $state('');
   let toast = $state('剪贴板工作台就绪 · Ctrl+F 搜索 · 支持类型/时间/应用/标签多维叠加筛选');
@@ -154,9 +156,19 @@
   function copyItem(it: ClipItem | null, singleLine = false) {
     if (!it) return;
     if (it.kind === 'image' && it.image_path) {
-      postHost({ cmd: 'copy_text', text: it.image_path });
-      toast = '✓ 已复制图片路径';
+      postHost({ cmd: 'copy_image', path: it.image_path });
+      toast = '✓ 已复制图片到剪贴板';
       return;
+    }
+    if (it.kind === 'files' && !singleLine) {
+      const paths = it.files?.length
+        ? it.files
+        : (it.text || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      if (paths.length) {
+        postHost({ cmd: 'copy_files', paths });
+        toast = `✓ 已复制 ${paths.length} 个文件到剪贴板`;
+        return;
+      }
     }
     let txt = it.key === current?.key ? draftText : (it.text || '');
     if (singleLine) txt = txt.split(/\s+/).filter(Boolean).join(' ');
@@ -182,27 +194,49 @@
     void runMutation('clear_unpinned');
   }
 
+  function requestDelete(key: string) {
+    if (deleteArmedKey !== key) {
+      deleteArmedKey = key;
+      toast = '再次点击删除以确认（3.5 秒后自动取消）';
+      setTimeout(() => { if (deleteArmedKey === key) deleteArmedKey = ''; }, 3500);
+      return;
+    }
+    deleteArmedKey = '';
+    void runMutation('delete', { id_key: key });
+  }
+
   let ctxItems = $derived.by<ContextMenuItem[]>(() => {
     const it = ctx.item;
     if (!it) return [];
-    return [
-      { id: 'copy', label: '复制内容', shortcut: '双击' },
+    const list: ContextMenuItem[] = [
+      { id: 'copy', label: it.kind === 'image' ? '复制图片到剪贴板' : it.kind === 'files' ? '复制文件对象' : '复制内容', shortcut: '双击' },
+    ];
+    if (it.kind === 'image' && it.image_path) {
+      list.push({ id: 'copy_path', label: '复制图片路径' });
+    } else if (it.kind === 'files') {
+      list.push({ id: 'copy_path', label: '复制路径文本' });
+    }
+    list.push(
       { id: 'single', label: '合并单行复制', disabled: it.kind === 'image' },
       { id: 'translate', label: '发送到多源翻译', disabled: it.kind !== 'text' },
       { id: 'pin', label: it.pinned ? '取消置顶' : '置顶收藏', checked: it.pinned },
       { id: 'sep', label: '', separator: true },
-      { id: 'delete', label: '删除记录', danger: true },
-    ];
+      { id: 'delete', label: deleteArmedKey === it.key ? '再次点击确认删除' : '删除记录', danger: true },
+    );
+    return list;
   });
 
   function onCtxSelect(id: string) {
     const it = ctx.item;
     if (!it) return;
     if (id === 'copy') copyItem(it, false);
-    else if (id === 'single') copyItem(it, true);
+    else if (id === 'copy_path') {
+      postHost({ cmd: 'copy_text', text: it.image_path || it.text || '' });
+      toast = '✓ 已复制路径文本';
+    } else if (id === 'single') copyItem(it, true);
     else if (id === 'translate') translateItem(it);
     else if (id === 'pin') void runMutation('toggle_pin', { id_key: it.key });
-    else if (id === 'delete') void runMutation('delete', { id_key: it.key });
+    else if (id === 'delete') requestDelete(it.key);
   }
 
   onMount(() => {
@@ -222,7 +256,7 @@
       } else if (e.ctrlKey && e.key.toLowerCase() === 's') {
         e.preventDefault(); saveDetail();
       } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 't') {
-        e.preventDefault(); postHost({ cmd: 'toggle_pin_topmost' });
+        e.preventDefault(); topmostActive = !topmostActive; postHost({ cmd: 'toggle_pin_topmost' });
       } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !inTextarea && !inOtherInput && !importOpen && items.length > 0) {
         e.preventDefault();
         const curIdx = items.findIndex((i) => i.key === selectedKey);
@@ -265,7 +299,7 @@
       <Button variant="secondary" size="sm" onclick={() => (importOpen = true)}><Upload size={13} />导入</Button>
       <Button variant="danger" size="sm" onclick={clearUnpinned}>{clearArmed ? '确认清空' : '清空非置顶'}</Button>
       <Button variant="icon" size="sm" title="剪贴板插件设置" onclick={() => postHost({ cmd: 'open_settings', target: 'plugins:dev.tomoyo.clipboard' })}><Settings size={14} /></Button>
-      <Button variant="icon" size="sm" title="置顶" onclick={() => postHost({ cmd: 'toggle_pin_topmost' })}><Pin size={14} /></Button>
+      <Button variant="icon" size="sm" active={topmostActive} title="置顶 (Ctrl+Shift+T)" onclick={() => { topmostActive = !topmostActive; postHost({ cmd: 'toggle_pin_topmost' }); }}><Pin size={14} /></Button>
       <Button variant="icon" size="sm" title="关闭" onclick={() => postHost({ cmd: 'close' })}><X size={14} /></Button>
     </div>
   </header>
@@ -296,11 +330,11 @@
     />
 
     <ClipboardDetail
-      {current} bind:draftText bind:draftTag bind:draftNote {previewCache} {fmtTime}
+      {current} bind:draftText bind:draftTag bind:draftNote deleteArmed={Boolean(current && deleteArmedKey === current.key)} {previewCache} {fmtTime}
       onCopy={copyItem}
       onTranslate={translateItem}
       onTogglePin={(k) => void runMutation('toggle_pin', { id_key: k })}
-      onDelete={(k) => void runMutation('delete', { id_key: k })}
+      onDelete={requestDelete}
       onSave={saveDetail}
     />
   </div>

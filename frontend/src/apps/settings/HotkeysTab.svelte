@@ -64,6 +64,12 @@
     { id: 'main' as const, label: isEn ? 'Main Launcher' : '主启动器唤起', spec: cfg.hotkey, st: health.main, on: true, presets: slotPresets.main },
   ]);
 
+  let pluginConflicts = $derived(
+    Object.entries(health.plugins || {})
+      .filter(([, st]) => st && !st.disabled && !st.ok && st.spec)
+      .map(([slot, st]) => ({ slot, st })),
+  );
+
   let filteredMatrix = $derived.by(() => {
     const list = audit?.items || [];
     if (filter === 'busy') return list.filter((i) => i.status === 'conflict' || i.status === 'occupied_external' || i.status === 'overridden');
@@ -125,6 +131,25 @@
   {onToggleOverride}
   onSelectSuspect={(spec, suspect) => (selectedSuspect = { spec, suspect })}
 />
+
+{#if pluginConflicts.length > 0}
+  <div class="t-card sec-card" style="margin-top:14px;border-color:color-mix(in srgb, var(--err, #ef4444) 45%, var(--border))">
+    <div class="t-label" style="color:var(--err, #ef4444)">
+      {isEn ? `Plugin Global Hotkey Conflicts (${pluginConflicts.length})` : `插件全局热键冲突（${pluginConflicts.length} 项）`}
+    </div>
+    {#each pluginConflicts as pc}
+      <div class="t-row" style="padding:6px 0;border-bottom:1px solid var(--border)">
+        <div>
+          <div class="t-label">{pc.slot} · <code>{pc.st.spec}</code></div>
+          <div class="t-desc">{pc.st.reason || (isEn ? 'Shortcut occupied by another app' : '快捷键已被其他软件占用')}</div>
+        </div>
+        <Button variant="secondary" size="sm" disabled={probingSpec === pc.st.spec} onclick={() => onProbe(pc.st.spec)}>
+          {isEn ? 'Probe Owner' : '探测占用'}
+        </Button>
+      </div>
+    {/each}
+  </div>
+{/if}
 
 <!-- Fullscreen & Remote-Desktop Zero-Polling Hotkey Avoidance -->
 <div class="t-card sec-card" style="margin-top:14px">

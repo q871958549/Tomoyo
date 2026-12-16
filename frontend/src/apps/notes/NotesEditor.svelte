@@ -15,6 +15,7 @@
     tagsDraft: string[];
     dirty: boolean;
     saving: boolean;
+    deleteArmed?: boolean;
     viewMode: EditorViewMode;
     topmostActive: boolean;
     onChangeTitle: (v: string) => void;
@@ -41,6 +42,7 @@
     tagsDraft,
     dirty,
     saving,
+    deleteArmed = false,
     viewMode,
     topmostActive,
     onChangeTitle,
@@ -191,7 +193,7 @@
         {#if note.archived}<ArchiveRestore size={13.5} />{:else}<Archive size={13.5} />{/if}
       </Button>
       <Button variant="danger" size="sm" onclick={onDelete} title="永久删除文件">
-        <Trash2 size={13.5} />
+        <Trash2 size={13.5} />{#if deleteArmed}确认{/if}
       </Button>
     </div>
 

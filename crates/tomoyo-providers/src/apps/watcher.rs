@@ -127,8 +127,10 @@ mod win_impl {
             let name_start = off + std::mem::offset_of!(FILE_NOTIFY_INFORMATION, FileName);
             if name_start + name_bytes <= raw.len() {
                 let utf16: Vec<u16> = raw[name_start..name_start + name_bytes]
-                    .chunks_exact(2)
-                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_le_bytes(*c))
                     .collect();
                 let rel = String::from_utf16_lossy(&utf16);
                 if !is_noise_rel_path(&rel) {

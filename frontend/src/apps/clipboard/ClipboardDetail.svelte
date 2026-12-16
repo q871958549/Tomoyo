@@ -10,6 +10,7 @@
     draftText: string;
     draftTag: string;
     draftNote: string;
+    deleteArmed: boolean;
     previewCache: Record<string, string>;
     fmtTime: (ts: number) => string;
     onCopy: (item: ClipItem, singleLine: boolean) => void;
@@ -21,7 +22,7 @@
 
   let {
     current, draftText = $bindable(), draftTag = $bindable(), draftNote = $bindable(),
-    previewCache, fmtTime, onCopy, onTranslate, onTogglePin, onDelete, onSave,
+    deleteArmed, previewCache, fmtTime, onCopy, onTranslate, onTogglePin, onDelete, onSave,
   }: Props = $props();
 </script>
 
@@ -45,7 +46,9 @@
         <Button variant="secondary" size="sm" active={current.pinned} onclick={() => onTogglePin(current.key)}>
           <Star size={13} />{current.pinned ? '取消置顶' : '置顶'}
         </Button>
-        <Button variant="danger" size="sm" onclick={() => onDelete(current.key)}><Trash2 size={13} /></Button>
+        <Button variant="danger" size="sm" onclick={() => onDelete(current.key)} title="删除记录">
+          <Trash2 size={13} />{#if deleteArmed}确认{/if}
+        </Button>
       </div>
     </div>
     <div class="det-meta">

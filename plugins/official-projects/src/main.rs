@@ -69,23 +69,59 @@ fn command_exists(bin: &str) -> bool {
 fn launch_terminal_in(dir: &Path, preferred: &str, run_cmd: Option<&str>) -> Result<String, String> {
     #[cfg(windows)]
     {
-        let _ = preferred;
-        let mut cmd = Command::new("cmd");
-        if let Some(rc) = run_cmd {
-            cmd.args(["/C", "start", "", "cmd", "/K", rc]);
-        } else {
-            cmd.args(["/C", "start", "", "wt", "-d"]).arg(dir);
-            if spawn_detached(cmd).is_ok() {
-                return Ok("Windows Terminal".into());
+        let cands: Vec<&str> = match preferred {
+            "auto" => vec!["wt", "pwsh", "powershell", "cmd"],
+            other => vec![other, "wt", "pwsh", "powershell", "cmd"],
+        };
+        for term in cands {
+            if term == "cmd" {
+                let mut cmd = Command::new("cmd");
+                if let Some(rc) = run_cmd {
+                    cmd.args(["/C", "start", "", "cmd", "/K", rc]);
+                } else {
+                    cmd.args(["/C", "start", "", "cmd", "/K"]);
+                }
+                cmd.current_dir(dir);
+                spawn_detached(cmd)?;
+                return Ok("cmd".into());
             }
-            let mut fallback = Command::new("cmd");
-            fallback.args(["/C", "start", "", "cmd", "/K"]).current_dir(dir);
-            spawn_detached(fallback)?;
-            return Ok("cmd".into());
+            if !command_exists(term) {
+                continue;
+            }
+            let mut cmd = Command::new("cmd");
+            match term {
+                "wt" => {
+                    cmd.args(["/C", "start", "", "wt", "-d"]).arg(dir);
+                    if let Some(rc) = run_cmd {
+                        cmd.args(["cmd", "/K", rc]);
+                    }
+                    if spawn_detached(cmd).is_ok() {
+                        return Ok("Windows Terminal".into());
+                    }
+                }
+                "pwsh" | "powershell" => {
+                    cmd.args(["/C", "start", "", term, "-NoExit"]);
+                    if let Some(rc) = run_cmd {
+                        cmd.args(["-Command", rc]);
+                    }
+                    cmd.current_dir(dir);
+                    if spawn_detached(cmd).is_ok() {
+                        return Ok(term.into());
+                    }
+                }
+                _ => {
+                    cmd.args(["/C", "start", "", term]);
+                    if let Some(rc) = run_cmd {
+                        cmd.arg(rc);
+                    }
+                    cmd.current_dir(dir);
+                    if spawn_detached(cmd).is_ok() {
+                        return Ok(term.into());
+                    }
+                }
+            }
         }
-        cmd.current_dir(dir);
-        spawn_detached(cmd)?;
-        Ok("Terminal".into())
+        Err("未找到可用的系统终端".into())
     }
     #[cfg(not(windows))]
     {

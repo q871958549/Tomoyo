@@ -98,6 +98,7 @@ pub fn run_windows_host(opts: LaunchArgs) {
     };
     let hinst = unsafe { windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap() };
     let icons = load_window_icons(hinst, opts.icon.as_deref());
+    crate::bridge_clip::record_prev_foreground_hwnd();
     let docked_inline = !opts.settings_mode && opts.inline_hwnd.is_some() && opts.dock_rect.is_some();
     let hwnd = unsafe {
         if let (Some(owner), Some(rect)) = (opts.inline_hwnd, opts.dock_rect) && docked_inline {

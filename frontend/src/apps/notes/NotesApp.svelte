@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { CalendarDays, Pin, Plus, Settings, Star, X } from '@lucide/svelte';
+  import { CalendarDays, Pin, Plus, Settings, X } from '@lucide/svelte';
   import { applyThemeClass, installErrorTelemetry, postHost } from '../../lib/ipc';
   import type { ContextMenuItem } from '../../lib/types';
   import Button from '../../lib/ui/Button.svelte';
   import ContextMenu from '../../lib/ui/ContextMenu.svelte';
   import Input from '../../lib/ui/Input.svelte';
   import NotesEditor from './NotesEditor.svelte';
+  import NotesList from './NotesList.svelte';
   import NotesSidebar from './NotesSidebar.svelte';
   import type { EditorViewMode, NoteFilter, NoteItem, NoteMutateRes, NotesListRes, TagCount } from './types';
 
@@ -26,8 +27,10 @@
   let tagsDraft = $state<string[]>([]);
   let dirty = $state(false);
   let saving = $state(false);
+  let deleteArmedFile = $state('');
   let viewMode = $state<EditorViewMode>('split');
   let topmostActive = $state(false);
+  let closing = false;
   let toast = $state('本地备忘录工作台就绪 · Ctrl+N 新建 · Ctrl+F 搜索 · Ctrl+S 保存');
   let searchEl: HTMLInputElement | undefined = $state();
   let ctx = $state<{ open: boolean; x: number; y: number; item: NoteItem | null }>({ open: false, x: 0, y: 0, item: null });
@@ -44,10 +47,32 @@
     dirty = false;
   }
 
+  interface SaveSnapshot {
+    file_name: string;
+    title: string;
+    body: string;
+    tags: string[];
+    pinned: boolean;
+  }
+
+  function snapshotCurrent(): SaveSnapshot | null {
+    if (!current || current.archived) return null;
+    return {
+      file_name: current.file_name,
+      title: titleDraft.trim() || '未命名备忘',
+      body: bodyDraft,
+      tags: [...tagsDraft],
+      pinned: current.pinned,
+    };
+  }
+
   function selectNote(fileName: string) {
-    if (dirty && current && !current.archived) {
-      void flushSave();
+    if (fileName === selectedFile) return;
+    if (dirty) {
+      const snap = snapshotCurrent();
+      if (snap) void flushSave(snap);
     }
+    deleteArmedFile = '';
     selectedFile = fileName;
     syncDraftFrom(notes.find((n) => n.file_name === fileName) ?? null);
   }
@@ -94,27 +119,24 @@
     autoSaveTimer = setTimeout(() => { void flushSave(); }, 600);
   }
 
-  async function flushSave() {
+  async function flushSave(explicit?: SaveSnapshot) {
     if (autoSaveTimer) {
       clearTimeout(autoSaveTimer);
       autoSaveTimer = null;
     }
-    if (!window.tomoyo?.callPlugin || !current || current.archived) return;
+    const snap = explicit ?? snapshotCurrent();
+    if (!window.tomoyo?.callPlugin || !snap) return;
     saving = true;
     try {
-      const res = await window.tomoyo.callPlugin<NoteMutateRes>('save', {
-        file_name: current.file_name,
-        title: titleDraft.trim() || '未命名备忘',
-        body: bodyDraft,
-        tags: tagsDraft,
-        pinned: current.pinned,
-      });
-      dirty = false;
+      const res = await window.tomoyo.callPlugin<NoteMutateRes>('save', { ...snap });
+      if (selectedFile === snap.file_name && bodyDraft === snap.body && (titleDraft.trim() || '未命名备忘') === snap.title) {
+        dirty = false;
+      }
       if (res?.note) {
         notes = notes.map((n) => (n.file_name === res.note!.file_name ? res.note! : n));
       }
       toast = '✓ 已保存到本地 Markdown';
-      void reloadList(current.file_name);
+      void reloadList(selectedFile || snap.file_name);
     } catch (err) {
       toast = `✗ 保存失败：${String(err)}`;
     } finally {
@@ -184,6 +206,13 @@
 
   async function deleteNote(item: NoteItem) {
     if (!window.tomoyo?.callPlugin) return;
+    if (deleteArmedFile !== item.file_name) {
+      deleteArmedFile = item.file_name;
+      toast = '再次点击删除以确认（3.5 秒后自动取消）';
+      setTimeout(() => { if (deleteArmedFile === item.file_name) deleteArmedFile = ''; }, 3500);
+      return;
+    }
+    deleteArmedFile = '';
     try {
       await window.tomoyo.callPlugin('delete', { file_name: item.file_name, archived: item.archived });
       dirty = false;
@@ -192,6 +221,15 @@
     } catch (err) {
       toast = `✗ 删除失败：${String(err)}`;
     }
+  }
+
+  async function requestClose() {
+    if (closing) return;
+    closing = true;
+    if (dirty && current && !current.archived) {
+      await flushSave();
+    }
+    postHost({ cmd: 'close' });
   }
 
   async function openWikiLink(target: string) {
@@ -251,7 +289,7 @@
       { id: 'open', label: '用系统默认程序打开' },
       { id: 'archive', label: it.archived ? '从归档恢复' : '移入归档箱' },
       { id: 'sep', label: '', separator: true },
-      { id: 'delete', label: '永久删除', danger: true },
+      { id: 'delete', label: deleteArmedFile === it.file_name ? '再次点击确认删除' : '永久删除', danger: true },
     ];
   });
 
@@ -298,7 +336,7 @@
         const nextIdx = curIdx < 0 ? 0 : (curIdx + delta + notes.length) % notes.length;
         selectNote(notes[nextIdx].file_name);
       } else if (e.key === 'Escape' && !e.defaultPrevented) {
-        postHost({ cmd: 'close' });
+        void requestClose();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -321,7 +359,7 @@
       <Button variant="secondary" size="sm" onclick={() => void createNote({ daily: true })}><CalendarDays size={13.5} />今日速记</Button>
       <Button variant="icon" size="sm" active={topmostActive} title="便签置顶 (Ctrl+Shift+T)" onclick={() => { topmostActive = !topmostActive; postHost({ cmd: 'toggle_pin_topmost' }); }}><Pin size={14} /></Button>
       <Button variant="icon" size="sm" title="备忘录插件设置" onclick={() => postHost({ cmd: 'open_settings', target: 'plugins:dev.tomoyo.notes' })}><Settings size={14} /></Button>
-      <Button variant="icon" size="sm" title="关闭窗口" onclick={() => postHost({ cmd: 'close' })}><X size={14} /></Button>
+      <Button variant="icon" size="sm" title="关闭窗口" onclick={() => void requestClose()}><X size={14} /></Button>
     </div>
   </header>
 
@@ -343,40 +381,13 @@
       onOpenSettings={() => postHost({ cmd: 'open_settings', target: 'plugins:dev.tomoyo.notes' })}
     />
 
-    <section class="na-list">
-      <div class="na-scroll">
-        {#each notes as item}
-          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-          <div
-            class="na-card {item.file_name === selectedFile ? 'is-sel' : ''}"
-            data-note-file={item.file_name}
-            onclick={() => selectNote(item.file_name)}
-            oncontextmenu={(e) => { e.preventDefault(); selectNote(item.file_name); ctx = { open: true, x: e.clientX, y: e.clientY, item }; }}
-          >
-            <div class="na-ctop">
-              <span class="na-ctitle">
-                {#if item.pinned}<Star size={12} class="na-pin" />{/if}
-                {item.title}
-              </span>
-              <span class="na-cts">{relTime(item.modified_secs)}</span>
-            </div>
-            <div class="na-csnip">{item.snippet}</div>
-            {#if item.tags.length > 0 || item.todo_open > 0 || item.todo_done > 0}
-              <div class="na-cmeta">
-                {#if item.todo_open > 0 || item.todo_done > 0}
-                  <span class="t-pill">☑ {item.todo_done}/{item.todo_open + item.todo_done}</span>
-                {/if}
-                {#each item.tags.slice(0, 3) as tg}
-                  <span class="t-pill">{tg}</span>
-                {/each}
-              </div>
-            {/if}
-          </div>
-        {:else}
-          <div class="wb-empty">当前筛选下暂无备忘录</div>
-        {/each}
-      </div>
-    </section>
+    <NotesList
+      {notes}
+      {selectedFile}
+      {relTime}
+      onSelectNote={selectNote}
+      onContextMenu={(e, item) => { selectNote(item.file_name); ctx = { open: true, x: e.clientX, y: e.clientY, item }; }}
+    />
 
     <NotesEditor
       note={current}
@@ -385,6 +396,7 @@
       {tagsDraft}
       {dirty}
       {saving}
+      deleteArmed={Boolean(current && deleteArmedFile === current.file_name)}
       {viewMode}
       {topmostActive}
       onChangeTitle={(v) => { titleDraft = v; scheduleSave(); }}
@@ -416,15 +428,4 @@
 <style>
   .na-hl, .na-hr { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
   .na-main { flex: 1; display: flex; min-height: 0; overflow: hidden; }
-  .na-list { width: 266px; flex-shrink: 0; border-right: 1px solid var(--border); background: var(--canvas); display: flex; flex-direction: column; min-height: 0; }
-  .na-scroll { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-  .na-card { background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 9px 10px; cursor: pointer; transition: border-color 0.12s ease; }
-  .na-card:hover { border-color: var(--border-strong); }
-  .na-card.is-sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
-  .na-ctop { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
-  .na-ctitle { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .na-ctitle :global(.na-pin) { color: var(--warn); flex-shrink: 0; }
-  .na-cts { font-size: 11px; color: var(--muted); flex-shrink: 0; font-variant-numeric: tabular-nums; }
-  .na-csnip { font-size: 12px; color: var(--text-secondary); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
-  .na-cmeta { margin-top: 6px; display: flex; gap: 4px; flex-wrap: wrap; }
 </style>

@@ -15,6 +15,7 @@ export interface HotkeyHealthReport {
   pin?: HotkeySlotStatus;
   ocr?: HotkeySlotStatus;
   record?: HotkeySlotStatus;
+  plugins?: Record<string, HotkeySlotStatus>;
   updated_at_unix?: number;
 }
 

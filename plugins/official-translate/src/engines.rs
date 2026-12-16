@@ -188,10 +188,28 @@ fn parse_google_response(raw: &str) -> Result<EngineOk, String> {
     Ok(EngineOk { text: translated, detected, phonetic: None, dict: None })
 }
 
+fn guess_mymemory_src(text: &str, mm_dst: &str) -> &'static str {
+    let mut has_cjk = false;
+    for ch in text.chars() {
+        match ch {
+            '\u{3040}'..='\u{30FF}' => return "ja",
+            '\u{AC00}'..='\u{D7AF}' | '\u{1100}'..='\u{11FF}' => return "ko",
+            '\u{0400}'..='\u{04FF}' => return "ru",
+            '\u{4E00}'..='\u{9FFF}' => has_cjk = true,
+            _ => {}
+        }
+    }
+    let mut guess = if has_cjk { "zh-CN" } else { "en" };
+    if guess == mm_dst {
+        guess = if mm_dst == "en" { "zh-CN" } else { "en" };
+    }
+    guess
+}
+
 fn run_mymemory(text: &str, src: &str, dst: &str) -> Result<EngineOk, String> {
     let mm_dst = map_mymemory_lang(dst);
     let mm_src = if src.is_empty() || src == "auto" {
-        if mm_dst == "en" { "zh-CN" } else { "en" }
+        guess_mymemory_src(text, mm_dst)
     } else {
         map_mymemory_lang(src)
     };
@@ -308,5 +326,8 @@ mod tests {
         let parsed = parse_google_response(r#"[[["你好","Hello",null,null,10]],null,"en"]"#).unwrap();
         assert_eq!(parsed.text, "你好");
         assert_eq!(parsed.detected.as_deref(), Some("en"));
+        assert_eq!(guess_mymemory_src("こんにちは", "zh-CN"), "ja");
+        assert_eq!(guess_mymemory_src("안녕하세요", "en"), "ko");
+        assert_eq!(guess_mymemory_src("中文测试", "en"), "zh-CN");
     }
 }

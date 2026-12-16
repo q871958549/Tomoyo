@@ -19,8 +19,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::WindowsAndMessaging::{
-    IsZoomed, PostMessageW, SendMessageW, ShowWindow, HTCAPTION, SW_MAXIMIZE, SW_MINIMIZE,
-    SW_RESTORE, WM_CLOSE, WM_NCLBUTTONDOWN,
+    IsZoomed, PostMessageW, SendMessageW, ShowWindow, HTCAPTION, SW_HIDE, SW_MAXIMIZE,
+    SW_MINIMIZE, SW_RESTORE, WM_CLOSE, WM_NCLBUTTONDOWN,
 };
 
 pub(crate) fn pick_builtin_html(settings_mode: bool) -> Option<String> {
@@ -118,9 +118,14 @@ pub(crate) unsafe fn dispatch_webview_message(
         st.hk_capture.stop();
     }
     let should_close = act.should_close;
+    let paste_after_close = act.paste_after_close;
     let plugin_id = st.plugin_id.clone();
     dispatch_async_workers(act, &plugin_id, notify_hwnd, tx_cb, hwnd_raw, WM_APP_WEBVIEW_EVENT);
     if should_close {
+        if paste_after_close {
+            unsafe { let _ = ShowWindow(hwnd, SW_HIDE); }
+            crate::bridge_clip::paste_into_previous_window_sync();
+        }
         let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
 }

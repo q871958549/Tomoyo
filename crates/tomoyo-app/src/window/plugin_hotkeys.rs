@@ -4,11 +4,12 @@ use super::input::register_optional_hotkey;
 use super::translate_ctrl::{clipboard_seq_num, send_ctrl_c_cleanly};
 use super::{AppShell, WM_APP_PLUGIN_EVENT_DONE};
 use crate::actions::{execute_action, read_clipboard_text, set_clipboard_text, shell_open};
+use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
-use tomoyo_core::{is_safe_http_url, load_or_init_flows, parse_hotkey, TomoyoConfig};
+use tomoyo_core::{is_safe_http_url, load_or_init_flows, parse_hotkey, HotkeySlotStatus, Lang, TomoyoConfig};
 use tomoyo_plugin_host::{ActivePluginHotkey, PluginHost};
 use tomoyo_protocol::{
     ActionKind, ExecuteResponse, Permission, PluginEventKind, PluginEventPayload,
@@ -29,20 +30,36 @@ pub(super) fn register_plugin_hotkeys(
     cfg: &TomoyoConfig,
     plugin_host: &PluginHost,
     override_entries: &mut Vec<(i32, u32, u32)>,
+    plugin_health: &mut BTreeMap<String, HotkeySlotStatus>,
+    lang: Lang,
 ) -> Vec<ActivePluginHotkey> {
     let list = plugin_host.active_plugin_hotkeys(cfg);
     let mut registered = Vec::with_capacity(list.len().min(MAX_PLUGIN_HOTKEYS));
     for (idx, hk) in list.into_iter().take(MAX_PLUGIN_HOTKEYS).enumerate() {
         let id = PLUGIN_HOTKEY_BASE + idx as i32;
-        if register_optional_hotkey(hwnd, id, &hk.spec) {
+        let slot_key = format!("{}:{}", hk.plugin_id.to_ascii_lowercase(), hk.hotkey_id.to_ascii_lowercase());
+        let st = if register_optional_hotkey(hwnd, id, &hk.spec) {
             tracing::info!(plugin = %hk.plugin_id, hotkey = %hk.spec, id = id, "Registered plugin hotkey");
+            HotkeySlotStatus {
+                spec: hk.spec.clone(), active: hk.spec.clone(), ok: true, disabled: false, overridden: false,
+                reason: String::new(),
+            }
         } else if cfg.override_conflict_hotkeys
             && let Some(p) = parse_hotkey(&hk.spec) {
                 override_entries.push((id, p.modifiers, p.vk));
                 tracing::info!(plugin = %hk.plugin_id, hotkey = %hk.spec, id = id, "Queued plugin hotkey for conflict rescue");
+                HotkeySlotStatus {
+                    spec: hk.spec.clone(), active: hk.spec.clone(), ok: true, disabled: false, overridden: true,
+                    reason: lang.pick("已高优先级接管生效", "Overridden via high-priority hook").into(),
+                }
             } else {
                 tracing::warn!(plugin = %hk.plugin_id, hotkey = %hk.spec, id = id, "Plugin hotkey registration failed (already in use)");
-            }
+                HotkeySlotStatus {
+                    spec: hk.spec.clone(), active: String::new(), ok: false, disabled: false, overridden: false,
+                    reason: lang.pick("该快捷键已被其他软件占用", "Shortcut already in use").into(),
+                }
+            };
+        plugin_health.insert(slot_key, st);
         registered.push(hk);
     }
     registered

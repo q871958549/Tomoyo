@@ -14,6 +14,8 @@ use serde_json::Value;
 pub enum HostMessage {
     CopyText { text: String },
     CopyAndPaste { text: String },
+    CopyImage { path: String },
+    CopyFiles { paths: Vec<String> },
     OpenExternal { url: String },
     OpenPath { path: String },
     DbPut { id: String, doc: Value },
@@ -71,6 +73,7 @@ pub enum HostMessage {
 #[derive(Debug, Default)]
 pub struct HostAction {
     pub should_close: bool,
+    pub paste_after_close: bool,
     pub window_ready: bool,
     #[cfg_attr(not(windows), allow(dead_code))]
     pub pop_out_window: bool,
@@ -112,7 +115,15 @@ pub fn handle_host_message(raw: &str, db: &mut PluginDb, notify_hwnd: Option<isi
         HostMessage::CopyText { text } => { set_clipboard_text(&text); HostAction::default() }
         HostMessage::CopyAndPaste { text } => {
             set_clipboard_text(&text);
-            HostAction { should_close: true, ..Default::default() }
+            HostAction { should_close: true, paste_after_close: true, ..Default::default() }
+        }
+        HostMessage::CopyImage { path } => {
+            crate::bridge_clip::set_clipboard_image_from_png(&path);
+            HostAction::default()
+        }
+        HostMessage::CopyFiles { paths } => {
+            crate::bridge_clip::set_clipboard_files(&paths);
+            HostAction::default()
         }
         HostMessage::OpenExternal { url } => {
             if tomoyo_core::is_safe_http_url(&url) { shell_open(&url); }

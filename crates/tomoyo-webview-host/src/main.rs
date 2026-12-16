@@ -11,6 +11,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 mod assets_ops;
 mod backup;
 mod bridge;
+mod bridge_clip;
 mod bridge_ops;
 mod bridge_os;
 mod db;

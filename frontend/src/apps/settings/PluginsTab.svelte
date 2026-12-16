@@ -3,7 +3,7 @@
   import { isPluginEnabled, localizePermission, localizeRuntime } from '../../lib/defaults';
   import { postHost } from '../../lib/ipc';
   import { tr, type Lang } from '../../lib/i18n';
-  import type { PluginEntry, TomoyoConfig } from '../../lib/types';
+  import type { HotkeyHealthReport, PluginEntry, TomoyoConfig } from '../../lib/types';
   import Button from '../../lib/ui/Button.svelte';
   import Input from '../../lib/ui/Input.svelte';
   import Select from '../../lib/ui/Select.svelte';
@@ -18,6 +18,7 @@
     configPath: string;
     pluginsDir: string;
     secretsStatus: { deepl: boolean; openai: boolean; plugins?: Record<string, boolean> };
+    hotkeyHealth?: HotkeyHealthReport;
     expandedId: string | null;
     healthReport?: { summary?: { total: number; healthy: number; warnings: number; updates: number; mirrors_ok: number; mirrors_total: number }; mirrors?: Array<{ source: string; ok: boolean; latency_ms: number; detail: string }> } | null;
     checkingHealth?: boolean;
@@ -30,12 +31,13 @@
       displayModes?: Record<string, string>
     ) => void;
     onResetPluginConfig?: (pluginId: string) => void;
+    onJumpHotkeys?: () => void;
   }
 
   let {
-    cfg, lang, plugins, officialIcons = {}, configPath, pluginsDir, secretsStatus, expandedId,
+    cfg, lang, plugins, officialIcons = {}, configPath, pluginsDir, secretsStatus, hotkeyHealth = {}, expandedId,
     healthReport = null, checkingHealth = false, onCheckHealth,
-    onToggleExpand, onTogglePlugin, onUpdatePluginConfig, onResetPluginConfig,
+    onToggleExpand, onTogglePlugin, onUpdatePluginConfig, onResetPluginConfig, onJumpHotkeys,
   }: Props = $props();
 
   let filterText = $state('');
@@ -189,11 +191,13 @@
       {cfg}
       {lang}
       pluginSecrets={secretsStatus.plugins || {}}
+      pluginHotkeyHealth={hotkeyHealth.plugins || {}}
       hideLaunchBtn={true}
       detailMode={true}
       {onChangeDisplayMode}
       {onChangeHotkey}
       {onChangeSetting}
+      onJumpDoctor={onJumpHotkeys}
     />
 
     {#if onResetPluginConfig}

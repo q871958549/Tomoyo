@@ -68,10 +68,17 @@
   $effect(() => { applyTypographyFont(cfg.typography?.font_family, systemFonts); });
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
-  let conflictSlots = $derived.by(() =>
-    [{ label: lang === 'en' ? 'Launcher' : '主启动器', st: hotkeyHealth.main, on: true }]
-      .filter((e) => e.on && e.st && !e.st.disabled && !e.st.ok && e.st.spec)
-  );
+  let conflictSlots = $derived.by(() => {
+    const out: Array<{ label: string; st: typeof hotkeyHealth.main; on: boolean }> = [
+      { label: lang === 'en' ? 'Launcher' : '主启动器', st: hotkeyHealth.main, on: true },
+    ];
+    for (const [k, st] of Object.entries(hotkeyHealth.plugins || {})) {
+      const [pid, hkId] = k.split(':');
+      const pName = plugins.find((p) => p.id.toLowerCase() === pid)?.name || pid;
+      out.push({ label: `${pName}${hkId ? ` (${hkId})` : ''}`, st, on: true });
+    }
+    return out.filter((e) => e.on && e.st && !e.st.disabled && !e.st.ok && e.st.spec);
+  });
   function jumpToHotkeyConflict() { switchTab('hotkeys'); }
   function onToggleOverride(v: boolean) { cfg.override_conflict_hotkeys = v; scheduleSave(0); setTimeout(runHotkeyAudit, 260); }
   function onUpdateFilters(hidden: string[], custom: CustomFilterTab[], layout?: string) {
@@ -288,7 +295,7 @@
             </div>
           {/if}
           {#if subPlugins === 'installed'}
-            <PluginsTab {cfg} {lang} {plugins} officialIcons={init.official_icons || {}} {configPath} pluginsDir={init.plugins_dir} {secretsStatus} expandedId={expandedPlugin} healthReport={pluginHealth} checkingHealth={checkingPluginHealth} onCheckHealth={checkPluginHealth} onToggleExpand={(id) => (expandedPlugin = id)} {onTogglePlugin} {onUpdatePluginConfig} {onResetPluginConfig} />
+            <PluginsTab {cfg} {lang} {plugins} officialIcons={init.official_icons || {}} {configPath} pluginsDir={init.plugins_dir} {secretsStatus} {hotkeyHealth} expandedId={expandedPlugin} healthReport={pluginHealth} checkingHealth={checkingPluginHealth} onCheckHealth={checkPluginHealth} onToggleExpand={(id) => (expandedPlugin = id)} {onTogglePlugin} {onUpdatePluginConfig} {onResetPluginConfig} onJumpHotkeys={() => switchTab('hotkeys')} />
           {:else}
             <StoreTab {lang} items={storeItems} installedIds={plugins.map((p) => p.id)} meta={storeMeta} statusText={storeStatus} loading={storeLoading} detail={storeDetail} detailLoading={storeDetailLoading} {installingIds} {installErrors} onQuery={fetchStore} onInspectDetail={inspectStoreDetail} onCloseDetail={() => (storeDetail = null)} onInstall={(p) => runStoreInstall(p.id, p.source, p.sha256)} onInstallManual={(u, s) => runStoreInstall('', u, s)} onPickLocalZip={() => postHost({ cmd: 'pick_plugin_package' })} onDismissError={(k) => (installErrors = { ...installErrors, [k]: '' })} />
           {/if}

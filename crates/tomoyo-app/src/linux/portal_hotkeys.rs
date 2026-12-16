@@ -75,6 +75,20 @@ impl PortalHotkeyHandle {
         let main_spec = cfg.hotkey.trim().to_string();
         let (portal_slots, action_pairs) = build_portal_slots(cfg, plugin_host);
         let bound = self.bind(&portal_slots);
+        health.main = crate::linux::hotkeys::make_portal_main_status(&main_spec, bound);
+        for (_, act) in &action_pairs {
+            if let HotkeyAction::Plugin(hk) = act {
+                let slot_key = format!("{}:{}", hk.plugin_id.to_ascii_lowercase(), hk.hotkey_id.to_ascii_lowercase());
+                health.plugins.insert(slot_key, HotkeySlotStatus {
+                    spec: hk.spec.clone(),
+                    active: if bound { hk.spec.clone() } else { String::new() },
+                    ok: bound,
+                    disabled: false,
+                    overridden: false,
+                    reason: if bound { String::new() } else { health.main.reason.clone() },
+                });
+            }
+        }
         if bound {
             if let Ok(mut list) = slots_lock.lock() {
                 for (id, act) in action_pairs {
@@ -88,7 +102,6 @@ impl PortalHotkeyHandle {
             .iter()
             .map(|slot| format!("{}={}({})", slot.id, slot.trigger, if bound { "ok" } else { "fail" }))
             .collect();
-        health.main = crate::linux::hotkeys::make_portal_main_status(&main_spec, bound);
         tracing::info!("Linux XDG GlobalShortcuts Portal synced: {}", summary.join(", "));
         (main_spec, (!bound).then(|| health.main.reason.clone()))
     }

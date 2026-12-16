@@ -1,6 +1,7 @@
 //! Win32 global hotkey parser and live registration health persistence.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// Parsed Win32 hotkey descriptor `(mod_flags, vk_code)`.
@@ -34,15 +35,18 @@ pub struct HotkeyHealthReport {
     pub ocr: HotkeySlotStatus,
     #[serde(default)]
     pub record: HotkeySlotStatus,
+    #[serde(default)]
+    pub plugins: BTreeMap<String, HotkeySlotStatus>,
     pub updated_at_unix: u64,
 }
 
 impl HotkeyHealthReport {
-    /// Returns `true` only when at least one enabled core hotkey slot is currently failing (`!ok`).
+    /// Returns `true` only when at least one enabled hotkey slot (core or plugin) is currently failing (`!ok`).
     /// Auto-rescued slots (`ok == true, overridden == true`) are working and do not require tear-down churn.
     pub fn has_unresolved_conflicts(&self) -> bool {
         [&self.main, &self.clipboard, &self.translate, &self.capture, &self.pin, &self.ocr, &self.record]
             .into_iter()
+            .chain(self.plugins.values())
             .any(|s| !s.disabled && !s.spec.is_empty() && !s.ok)
     }
 }

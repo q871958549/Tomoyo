@@ -59,6 +59,7 @@ struct LinuxHostCtx {
     notify_hwnd: Option<isize>,
     settings_mode: bool,
     capturing_hotkey: AtomicBool,
+    paste_pending: AtomicBool,
     last_activate_probe: RefCell<Instant>,
 }
 
@@ -115,6 +116,9 @@ unsafe extern "C" fn on_msg_cb(ctx: *mut c_void, json_ptr: *const c_char) {
         }
     }
     let should_close = act.should_close;
+    if act.paste_after_close {
+        st.paste_pending.store(true, Ordering::SeqCst);
+    }
     dispatch_async_workers(act, &st.channel);
     if should_close {
         unsafe { tomoyo_wv_close(st.wv); }
@@ -234,6 +238,7 @@ pub fn run_linux_host(opts: LaunchArgs) {
         notify_hwnd: opts.notify_hwnd,
         settings_mode: opts.settings_mode,
         capturing_hotkey: AtomicBool::new(false),
+        paste_pending: AtomicBool::new(false),
         last_activate_probe: RefCell::new(Instant::now()),
     });
     let ctx_ptr = &mut *ctx as *mut LinuxHostCtx;
@@ -293,5 +298,9 @@ pub fn run_linux_host(opts: LaunchArgs) {
         channel.wv_ptr.store(0, Ordering::SeqCst);
         tomoyo_wv_destroy(wv);
     }
+    let do_paste = ctx.paste_pending.load(Ordering::SeqCst);
     drop(ctx);
+    if do_paste {
+        crate::bridge_clip::paste_into_previous_window_sync();
+    }
 }

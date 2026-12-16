@@ -57,12 +57,14 @@ impl HotkeyManager {
         for (i, hk) in plugin_host.active_plugin_hotkeys(cfg).into_iter().take(16).enumerate() {
             let id = format!("plugin_{i}");
             let label = format!("{} ({})", hk.plugin_id, hk.hotkey_id);
+            let slot_key = format!("{}:{}", hk.plugin_id.to_ascii_lowercase(), hk.hotkey_id.to_ascii_lowercase());
             let spec = hk.spec.clone();
             let st = self.try_slot(&id, &label, &spec, ov, HotkeyAction::Plugin(hk));
             summary.push(format!("{label}={spec}({})", if st.ok { "ok" } else { "fail" }));
             if !st.ok && !st.reason.is_empty() {
                 tracing::warn!(slot = %id, hotkey = %spec, reason = %st.reason, "Plugin global hotkey failed");
             }
+            health.plugins.insert(slot_key, st);
         }
         for (i, fl) in load_or_init_flows()
             .into_iter()

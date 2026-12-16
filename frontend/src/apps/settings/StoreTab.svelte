@@ -53,6 +53,18 @@
     ['dev', '开发调试', 'Dev'], ['ai', 'AI 与识字', 'AI & OCR'], ['media', '图像媒体', 'Media'], ['system', '系统', 'System'],
   ] as const;
 
+  let uninstallArmedId = $state('');
+
+  function requestUninstall(id: string) {
+    if (uninstallArmedId !== id) {
+      uninstallArmedId = id;
+      setTimeout(() => { if (uninstallArmedId === id) uninstallArmedId = ''; }, 3500);
+      return;
+    }
+    uninstallArmedId = '';
+    postHost({ cmd: 'uninstall_plugin', plugin_id: id });
+  }
+
   function emitQuery(page = 1, force_refresh = false) { onQuery({ query, category, runtime, sort, page, force_refresh }); }
   function onSearchInput() { if (debounceTimer) clearTimeout(debounceTimer); debounceTimer = setTimeout(() => emitQuery(1), 160); }
   function seedHue(id: string): number { let h = 215; for (let i = 0; i < id.length; i++) h = (h * 33 + id.charCodeAt(i)) % 360; return h; }
@@ -86,8 +98,8 @@
       <Icon name="Download" size={12} />{isBusy(p.id) ? busyTxt : fullUpd ? (isEn ? `Upgrade v${p.version}` : `升级至 v${p.version}`) : (isEn ? 'Upgrade' : '升级')}
     </button>
   {:else if !fullUpd && p.removable}
-    <button type="button" class="cfg-pill is-del" onclick={() => postHost({ cmd: 'uninstall_plugin', plugin_id: p.id })}>
-      <Icon name="Trash2" size={12} />{isEn ? 'Uninstall' : '卸载'}
+    <button type="button" class="cfg-pill is-del" onclick={() => requestUninstall(p.id)}>
+      <Icon name="Trash2" size={12} />{uninstallArmedId === p.id ? (isEn ? 'Confirm?' : '确认卸载?') : (isEn ? 'Uninstall' : '卸载')}
     </button>
   {:else if !fullUpd && p.installed}
     <span class="t-pill">{isEn ? 'Installed' : '已安装'}</span>

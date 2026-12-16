@@ -330,7 +330,10 @@ pub(super) fn register_all_hotkeys(
     let (clip_status, tr_status, cap_status, pin_status, ocr_status, rec_status) = (
         disabled_slot(), disabled_slot(), disabled_slot(), disabled_slot(), disabled_slot(), disabled_slot(),
     );
-    let plug_hks = super::plugin_hotkeys::register_plugin_hotkeys(hwnd, cfg, plugin_host, &mut override_entries);
+    let mut plugin_health = std::collections::BTreeMap::new();
+    let plug_hks = super::plugin_hotkeys::register_plugin_hotkeys(
+        hwnd, cfg, plugin_host, &mut override_entries, &mut plugin_health, lang,
+    );
     let flow_hks = super::plugin_hotkeys::register_flow_hotkeys(hwnd, cfg, &mut override_entries);
     if cfg.super_panel.enabled
         && !cfg.super_panel.hotkey.trim().is_empty()
@@ -348,12 +351,19 @@ pub(super) fn register_all_hotkeys(
             main_status.overridden = false;
             main_status.reason = lang.pick("底层接管钩子挂载失败", "Override hook installation failed").into();
         }
+        for st in plugin_health.values_mut() {
+            if st.overridden {
+                st.ok = false;
+                st.overridden = false;
+                st.reason = lang.pick("底层接管钩子挂载失败", "Override hook installation failed").into();
+            }
+        }
     }
 
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     save_hotkey_health(&HotkeyHealthReport {
-        main: main_status, clipboard: clip_status, translate: tr_status, capture: cap_status, pin: pin_status, ocr: ocr_status, record: rec_status,
-        updated_at_unix: now,
+        main: main_status, clipboard: clip_status, translate: tr_status, capture: cap_status,
+        pin: pin_status, ocr: ocr_status, record: rec_status, plugins: plugin_health, updated_at_unix: now,
     });
 
     let summary = if issues.is_empty() { None } else {

@@ -76,6 +76,7 @@
   let ctxMenu = $state({ open: false, x: 0, y: 0 });
   let srcEl: HTMLTextAreaElement | undefined = $state();
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let reqSeq = 0;
 
   function isSaved(word: string): boolean {
     const low = word.trim().toLowerCase();
@@ -86,6 +87,7 @@
     const clean = sourceText.trim();
     if (!clean) { toast = '请先输入或粘贴待翻译文本'; return; }
     if (!window.tomoyo?.callPlugin) { toast = '翻译插件后端未连接'; return; }
+    const seq = ++reqSeq;
     loading = true;
     toast = '正在并行请求翻译引擎…';
     try {
@@ -93,32 +95,47 @@
         data?: TranslateBatch;
         store?: { history?: HistItem[]; wordbook?: WordItem[] };
       }>('translate', { text: clean, source_lang: srcLang, target_lang: tgtLang, style });
+      if (seq !== reqSeq) return;
       if (Array.isArray(res?.store?.history)) history = res.store.history;
       if (Array.isArray(res?.store?.wordbook)) wordbook = res.store.wordbook;
       batch = res?.data || null;
       const okCount = (batch?.results || []).filter((r) => r.ok).length;
       toast = `✓ 翻译完成（${okCount}/${batch?.results?.length || 0} 引擎成功）`;
     } catch (err) {
+      if (seq !== reqSeq) return;
       toast = `翻译失败：${String(err)}`;
     } finally {
-      loading = false;
+      if (seq === reqSeq) loading = false;
     }
   }
 
   function onSourceInput() {
     if (!autoTranslate) return;
     if (debounceTimer) clearTimeout(debounceTimer);
-    if (!sourceText.trim()) { batch = null; return; }
+    if (!sourceText.trim()) { ++reqSeq; loading = false; batch = null; return; }
     debounceTimer = setTimeout(runTranslate, 480);
   }
 
+  function normalizeLang(code?: string): string {
+    if (!code) return '';
+    if (code.startsWith('zh')) return 'zh-Hans';
+    const hit = srcLangs.find((o) => o.value === code || o.value.split('-')[0] === code.split('-')[0]);
+    return hit ? hit.value : '';
+  }
+
   function swapLangs() {
-    if (tgtLang === 'auto' || tgtLang === 'zh-Hans') tgtLang = 'en';
-    else if (tgtLang === 'en') tgtLang = 'zh-Hans';
-    else if (srcLang !== 'auto') {
-      const tmp = srcLang; srcLang = tgtLang; tgtLang = tmp;
+    const det = normalizeLang(batch?.results?.find((r) => r.ok && r.detected_lang)?.detected_lang);
+    if (srcLang !== 'auto') {
+      const effTgt = tgtLang === 'auto' ? (srcLang === 'zh-Hans' ? 'en' : 'zh-Hans') : tgtLang;
+      [srcLang, tgtLang] = [effTgt, srcLang];
+    } else if (tgtLang === 'auto') {
+      tgtLang = det === 'zh-Hans' ? 'en' : 'zh-Hans';
+    } else if (det && det !== tgtLang) {
+      [srcLang, tgtLang] = [tgtLang, det];
+    } else {
+      tgtLang = tgtLang === 'zh-Hans' ? 'en' : 'zh-Hans';
     }
-    if (sourceText.trim()) runTranslate();
+    if (sourceText.trim()) void runTranslate();
   }
 
   function copyTxt(text: string, label: string) {

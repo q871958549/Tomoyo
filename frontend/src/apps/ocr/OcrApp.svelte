@@ -19,7 +19,7 @@
 
   let text = $state(initialBoot.text || '');
   let showingRaw = $state(false), actualZoom = $state(false), pinnedTop = $state(false);
-  let imgLoaded = $state(false), engineBusy = $state(false), showBoxes = $state(true);
+  let imgLoaded = $state(false), imgError = $state(false), engineBusy = $state(false), showBoxes = $state(true);
   let activeBoxIdx = $state<number | null>(null), hoveredBoxIdx = $state<number | null>(null);
   let natDims = $state<[number, number]>([0, 0]);
   let toast = $state(initialBoot.text ? '已加载最近一次 OCR 识别结果' : '正在通过插件 RPC 加载最近一次 OCR 结果…');
@@ -34,6 +34,7 @@
 
   function applyBootResult(data: OcrBoot, nextToast: string) {
     boot = { ...boot, ...data };
+    imgError = false;
     showingRaw = false;
     activeBoxIdx = null;
     hoveredBoxIdx = null;
@@ -145,10 +146,23 @@
     if (copyNow) { copyBox(b); return; }
     if (!taEl) return;
     const lines = text.split('\n');
-    const idx = Math.max(0, Math.min(b.line_idx, lines.length - 1));
+    let idx = Math.max(0, Math.min(b.line_idx, lines.length - 1));
     let start = 0;
-    for (let k = 0; k < idx; k++) start += lines[k]!.length + 1;
-    const end = start + lines[idx]!.replace(/\r$/, '').length;
+    let end = 0;
+    if (lines[idx]?.includes(b.text.trim())) {
+      for (let k = 0; k < idx; k++) start += lines[k]!.length + 1;
+      end = start + lines[idx]!.replace(/\r$/, '').length;
+    } else {
+      const pos = text.indexOf(b.text.trim());
+      if (pos >= 0) {
+        start = pos;
+        end = pos + b.text.trim().length;
+        idx = text.slice(0, pos).split('\n').length - 1;
+      } else {
+        for (let k = 0; k < idx; k++) start += lines[k]!.length + 1;
+        end = start + (lines[idx] ?? '').replace(/\r$/, '').length;
+      }
+    }
     taEl.focus();
     taEl.setSelectionRange(start, end);
     const lh = parseFloat(getComputedStyle(taEl).lineHeight) || 23;
@@ -195,6 +209,7 @@
   function onImgLoad(e: Event) {
     const el = e.currentTarget as HTMLImageElement;
     imgLoaded = true;
+    imgError = false;
     if (el.naturalWidth > 0 && el.naturalHeight > 0) natDims = [el.naturalWidth, el.naturalHeight];
   }
 
@@ -208,7 +223,7 @@
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); copyAll(); }
       else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); togglePin(); }
-      else if (e.key === 'Escape') postHost({ cmd: 'close' });
+      else if (e.key === 'Escape' && !e.defaultPrevented) postHost({ cmd: 'close' });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -237,11 +252,11 @@
         <Button variant="secondary" size="sm" disabled={engineBusy} onclick={installPpocr}><Download size={13} />{engineBusy ? '下载模型中…' : '安装高精度引擎'}</Button>
       {:else}
         {@const nextEng = boot.lang_tag === 'PP-OCRv4' ? 'winrt' : 'ppocr'}
-        <Button variant="ghost" size="sm" disabled={engineBusy} onclick={() => reRecognizeWith(nextEng)}>
+        <Button variant="ghost" size="sm" disabled={engineBusy || !boot.image_path} onclick={() => reRecognizeWith(nextEng)}>
           <RefreshCw size={13} />{engineBusy ? '重识中…' : nextEng === 'winrt' ? '切 WinRT 重识' : '切 PP-OCRv4 重识'}
         </Button>
       {/if}
-      <Button variant="icon" size="sm" title="打开原图" onclick={() => boot.image_path && postHost({ cmd: 'open_path', path: boot.image_path })}><ExternalLink size={14} /></Button>
+      <Button variant="icon" size="sm" disabled={!boot.image_path} title="打开原图" onclick={() => boot.image_path && postHost({ cmd: 'open_path', path: boot.image_path })}><ExternalLink size={14} /></Button>
       <Button variant="icon" size="sm" title="OCR 插件设置" onclick={() => postHost({ cmd: 'open_settings', target: 'plugins:dev.tomoyo.ocr' })}><Settings size={14} /></Button>
       <Button variant="icon" size="sm" active={pinnedTop} title="置顶" onclick={togglePin}><Pin size={14} /></Button>
       <Button variant="icon" size="sm" title="关闭" onclick={() => postHost({ cmd: 'close' })}><X size={14} /></Button>
@@ -267,7 +282,7 @@
       <div class="stage {actualZoom ? 'is-actual' : ''}" onclick={() => (actualZoom = !actualZoom)}>
         {#if boot.image_url}
           <div class="img-wrap">
-            <img src={boot.image_url} alt="OCR Source" style:display={imgLoaded ? 'block' : 'none'} onload={onImgLoad} />
+            <img src={boot.image_url} alt="OCR Source" style:display={imgLoaded ? 'block' : 'none'} onload={onImgLoad} onerror={() => { imgLoaded = false; imgError = true; }} />
             {#if imgLoaded && showBoxes && boxes.length > 0 && svgW > 0 && svgH > 0}
               <svg class="ocr-svg" viewBox={`0 0 ${svgW} ${svgH}`} preserveAspectRatio="xMidYMid meet">
                 {#each boxes as b, i}
@@ -290,7 +305,7 @@
           </div>
         {/if}
         {#if !imgLoaded}
-          <span class="t-desc">{engineBusy ? '正在离线高速识图…' : '原图未加载'}</span>
+          <span class="t-desc">{engineBusy ? '正在离线高速识图…' : imgError ? '原图预览加载失败' : '原图未加载'}</span>
         {/if}
       </div>
       {#if previewBox}

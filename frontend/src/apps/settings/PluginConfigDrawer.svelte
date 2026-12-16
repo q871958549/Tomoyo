@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from '../../lib/ui/Icon.svelte';
   import { postHost } from '../../lib/ipc';
-  import type { PluginEntry, PluginHotkeyDecl, PluginSettingField, SelectOption, TomoyoConfig } from '../../lib/types';
+  import type { HotkeySlotStatus, PluginEntry, PluginHotkeyDecl, PluginSettingField, SelectOption, TomoyoConfig } from '../../lib/types';
   import type { Lang } from '../../lib/i18n';
   import Button from '../../lib/ui/Button.svelte';
   import HotkeyRecorder from '../../lib/ui/HotkeyRecorder.svelte';
@@ -16,16 +16,18 @@
     cfg: TomoyoConfig;
     lang: Lang;
     pluginSecrets?: Record<string, boolean>;
+    pluginHotkeyHealth?: Record<string, HotkeySlotStatus>;
     hideLaunchBtn?: boolean;
     detailMode?: boolean;
     onChangeDisplayMode: (pluginId: string, mode: string) => void;
     onChangeHotkey: (slotKey: string, spec: string) => void;
     onChangeSetting: (pluginId: string, key: string, value: string | number | boolean) => void;
+    onJumpDoctor?: () => void;
   }
 
   let {
-    plugin, cfg, lang, pluginSecrets = {}, hideLaunchBtn = false, detailMode = false,
-    onChangeDisplayMode, onChangeHotkey, onChangeSetting,
+    plugin, cfg, lang, pluginSecrets = {}, pluginHotkeyHealth = {}, hideLaunchBtn = false, detailMode = false,
+    onChangeDisplayMode, onChangeHotkey, onChangeSetting, onJumpDoctor = undefined,
   }: Props = $props();
   let isEn = $derived(lang === 'en');
   let pidLow = $derived(plugin.id.toLowerCase());
@@ -159,8 +161,10 @@
             value={currentHotkey(hk)}
             presets={HK_PRESETS}
             allowDisable={true}
+            status={pluginHotkeyHealth[hotkeySlotKey(hk)]}
             presetPlaceholder={isEn ? 'Preset' : '预设'}
             disabledLabel={isEn ? 'Unbound' : '未绑定'}
+            {onJumpDoctor}
             onchange={(spec) => onChangeHotkey(hotkeySlotKey(hk), spec)}
           />
         </div>

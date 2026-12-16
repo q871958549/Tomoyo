@@ -7,6 +7,7 @@ export interface ClipItem {
   image_url?: string | null;
   image_path?: string;
   image_bytes?: number;
+  files?: string[];
   ts: number;
   pinned: boolean;
   tag: string;

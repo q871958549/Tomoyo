@@ -120,7 +120,14 @@
       <span class="mlbl">背景</span>
       <div class="mmini-btns">
         {#each BG_SWATCHES as sw}
-          <button type="button" class="mchip" class:active={opts.bg === sw.val} onclick={() => onUpdateOpts({ bg: sw.val })}>
+          <button
+            type="button"
+            class="mchip"
+            class:active={opts.bg === sw.val}
+            disabled={sw.val === 'transparent' && opts.format === 'jpg'}
+            title={sw.val === 'transparent' && opts.format === 'jpg' ? 'JPG 格式不支持透明背景' : sw.label}
+            onclick={() => onUpdateOpts({ bg: sw.val })}
+          >
             <span class="mswatch" style:background={sw.val === 'transparent' ? 'repeating-conic-gradient(#cbd5e1 0% 25%, #fff 0% 50%) 50%/8px 8px' : sw.val}></span>
             {sw.label}
           </button>
@@ -132,7 +139,7 @@
       <span class="mlbl">导出格式</span>
       <div class="mmini-btns">
         <button type="button" class="mchip" class:active={opts.format === 'png'} onclick={() => onUpdateOpts({ format: 'png' })}>PNG 无损</button>
-        <button type="button" class="mchip" class:active={opts.format === 'jpg'} onclick={() => onUpdateOpts({ format: 'jpg' })}>JPG 轻量</button>
+        <button type="button" class="mchip" class:active={opts.format === 'jpg'} onclick={() => onUpdateOpts(opts.bg === 'transparent' ? { format: 'jpg', bg: '#FFFFFF' } : { format: 'jpg' })}>JPG 轻量</button>
       </div>
     </div>
   </div>
@@ -161,6 +168,7 @@
   .micon:disabled { opacity: 0.35; cursor: default; }
   .mmini-btns { display: flex; flex-wrap: wrap; gap: 4px; }
   .mchip { font-size: 11px; padding: 3px 7px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+  .mchip:disabled { opacity: 0.4; cursor: not-allowed; }
   .mchip.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); font-weight: 600; }
   .mchip.danger:hover, .micon.danger:hover { color: #ef4444; }
   .mseg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }

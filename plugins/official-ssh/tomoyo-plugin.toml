@@ -35,7 +35,7 @@ key = "config_path"
 label = "自定义 SSH 配置文件路径"
 description = "留空默认只读解析 ~/.ssh/config（及内部声明的 Include 通配文件）"
 section = "配置与连接"
-type = "text"
+type = "file"
 placeholder = "例如 /home/user/.ssh/config"
 default = ""
 

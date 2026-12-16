@@ -142,19 +142,34 @@
 
   async function stageBrowserFiles(files: FileList | File[] | null) {
     if (!files || !window.tomoyo?.callPlugin) return;
+    busy = true;
     const staged: string[] = [];
-    for (const f of Array.from(files)) {
-      if (f.type && !f.type.startsWith('image/')) continue;
-      const dataUrl = await new Promise<string>((resolve) => {
-        const rd = new FileReader();
-        rd.onload = () => resolve(String(rd.result || ''));
-        rd.readAsDataURL(f);
-      });
-      if (!dataUrl) continue;
-      const res = await window.tomoyo.callPlugin<{ ok: boolean; path?: string }>('stage_image_data', { name: f.name, data_url: dataUrl });
-      if (res?.ok && res.path) staged.push(res.path);
+    const errors: string[] = [];
+    try {
+      for (const f of Array.from(files)) {
+        if (f.type && !f.type.startsWith('image/')) continue;
+        if (f.size > 24 * 1024 * 1024) {
+          errors.push(`${f.name || '图片'} 超过 24 MB 限制`);
+          continue;
+        }
+        const dataUrl = await new Promise<string>((resolve) => {
+          const rd = new FileReader();
+          rd.onload = () => resolve(String(rd.result || ''));
+          rd.onerror = () => resolve('');
+          rd.readAsDataURL(f);
+        });
+        if (!dataUrl) { errors.push(`${f.name || '图片'} 读取失败`); continue; }
+        const res = await window.tomoyo.callPlugin<{ ok: boolean; path?: string; error?: string }>('stage_image_data', { name: f.name, data_url: dataUrl });
+        if (res?.ok && res.path) staged.push(res.path);
+        else errors.push(res?.error || `${f.name || '图片'} 暂存失败`);
+      }
+      if (staged.length > 0) await inspectAndAppend(staged);
+      if (errors.length > 0) setToast(`部分图片未添加：${errors[0]}`, true);
+    } catch (err) {
+      setToast(`添加图片失败：${String(err)}`, true);
+    } finally {
+      busy = false;
     }
-    if (staged.length > 0) await inspectAndAppend(staged);
   }
 
   async function importRecentScreenshots() {
@@ -262,8 +277,8 @@
   .mmain { flex: 1; min-height: 0; display: flex; gap: 12px; padding: 12px; overflow: hidden; }
   .mcanvas { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; }
   .mcanvas.checker { background: repeating-conic-gradient(color-mix(in srgb, var(--border) 45%, transparent) 0% 25%, var(--surface) 0% 50%) 50% / 16px 16px; }
-  .mprev-scroll { width: 100%; height: 100%; overflow: auto; display: flex; align-items: flex-start; justify-content: center; padding: 14px; }
-  .mprev-img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; box-shadow: 0 6px 24px rgba(0,0,0,0.12); }
+  .mprev-scroll { width: 100%; height: 100%; overflow: auto; display: flex; align-items: flex-start; justify-content: flex-start; padding: 14px; }
+  .mprev-img { margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; box-shadow: 0 6px 24px rgba(0,0,0,0.12); }
   .mprev-img.actual { max-width: none; max-height: none; }
   .mpill { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
   .mbadge { position: absolute; top: 10px; right: 12px; font-size: 11px; padding: 3px 9px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); color: var(--muted); }

@@ -103,6 +103,20 @@ void tomoyo_wv_set_clipboard(const char *text) {
     }
 }
 
+void tomoyo_wv_set_clipboard_image(const char *path) {
+    if (!path || !*path) return;
+    GError *err = NULL;
+    GdkPixbuf *pb = gdk_pixbuf_new_from_file(path, &err);
+    if (err) g_error_free(err);
+    if (!pb) return;
+    GtkClipboard *cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+    if (cb) {
+        gtk_clipboard_set_image(cb, pb);
+        gtk_clipboard_store(cb);
+    }
+    g_object_unref(pb);
+}
+
 char *tomoyo_wv_pick_folder(tomoyo_wv_t *h, const char *title) {
     GtkWindow *parent = (h && h->window) ? GTK_WINDOW(h->window) : NULL;
     GtkFileChooserNative *dlg = gtk_file_chooser_native_new(
