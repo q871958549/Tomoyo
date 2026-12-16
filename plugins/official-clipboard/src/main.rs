@@ -17,7 +17,7 @@ mod store;
 use config::{toggle_runtime_paused, tomoyo_data_dir, ClipRuntimeConfig};
 use filter::ParsedClipQuery;
 use hints::{build_filter_hints, empty_clipboard_item};
-use image_gc::entry_to_json;
+use image_gc::{entry_to_json_budgeted, load_image_data_uri_for_store, MAX_LIST_TOTAL_INLINE_BYTES};
 use items::{build_clip_commands, build_clipboard_item};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -265,7 +265,8 @@ impl TomoyoPlugin for ClipboardPlugin {
                 let parsed = ParsedClipQuery::parse(query);
                 let data = self.with_store(&cfg, |store| {
                     let entries = store.query_filtered(&parsed, 200);
-                    let items: Vec<Value> = entries.into_iter().map(entry_to_json).collect();
+                    let mut budget = MAX_LIST_TOTAL_INLINE_BYTES;
+                    let items: Vec<Value> = entries.into_iter().map(|e| entry_to_json_budgeted(e, &mut budget)).collect();
                     let counts = store.category_counts();
                     let apps: Vec<Value> = store
                         .list_source_apps()
@@ -290,6 +291,11 @@ impl TomoyoPlugin for ClipboardPlugin {
                 });
                 Ok(data)
             }
+            "get_image" => {
+                let id_key = req.params.get("id_key").and_then(Value::as_str).unwrap_or("");
+                let image_url = self.with_store(&cfg, |s| load_image_data_uri_for_store(s, id_key));
+                Ok(json!({ "ok": true, "key": id_key, "image_url": image_url }))
+            }
             "toggle_pin" => {
                 let id_key = req.params.get("id_key").and_then(Value::as_str).unwrap_or("");
                 let pinned = self.with_store(&cfg, |s| s.toggle_pin(id_key));
@@ -307,17 +313,10 @@ impl TomoyoPlugin for ClipboardPlugin {
             }
             "delete" => {
                 let id_key = req.params.get("id_key").and_then(Value::as_str).unwrap_or("");
-                let ok = self.with_store(&cfg, |s| s.delete_item(id_key));
-                Ok(json!({ "ok": ok, "action": "delete" }))
+                Ok(json!({ "ok": self.with_store(&cfg, |s| s.delete_item(id_key)), "action": "delete" }))
             }
-            "clear_unpinned" => {
-                let count = self.with_store(&cfg, |s| s.clear_unpinned());
-                Ok(json!({ "ok": true, "action": "clear", "count": count }))
-            }
-            "export" => {
-                let exported = self.with_store(&cfg, |s| s.export_json());
-                Ok(json!({ "ok": true, "json": exported }))
-            }
+            "clear_unpinned" => Ok(json!({ "ok": true, "action": "clear", "count": self.with_store(&cfg, |s| s.clear_unpinned()) })),
+            "export" => Ok(json!({ "ok": true, "json": self.with_store(&cfg, |s| s.export_json()) })),
             "import" => {
                 let raw = req.params.get("json").and_then(Value::as_str).unwrap_or("");
                 match self.with_store(&cfg, |s| s.import_json(raw)) {
@@ -340,18 +339,11 @@ fn run_self_test() {
         json!({ "kind": "text", "text": "https://github.com/q871958549/Tomoyo", "source_app": "firefox" }),
     );
     let _ = plug.on_event(&ev);
-
-    let hits = plug.query(&QueryContext::new("cb @link", 1, 10).with_keyword("cb", "@link"));
-    assert_eq!(hits.len(), 1);
-
-    let listed = plug
-        .call(&PluginCallRequest {
-            method: "list".into(),
-            params: json!({ "query": "@link" }),
-            plugin_settings: BTreeMap::new(),
-            plugin_secrets: BTreeMap::new(),
-        })
-        .expect("list ok");
+    assert_eq!(plug.query(&QueryContext::new("cb @link", 1, 10).with_keyword("cb", "@link")).len(), 1);
+    let listed = plug.call(&PluginCallRequest {
+        method: "list".into(), params: json!({ "query": "@link" }),
+        plugin_settings: BTreeMap::new(), plugin_secrets: BTreeMap::new(),
+    }).expect("list ok");
     assert_eq!(listed["items"].as_array().unwrap().len(), 1);
 
     let _ = std::fs::remove_file(&tmp);

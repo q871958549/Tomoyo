@@ -27,9 +27,9 @@ utools_compat = false
 keywords = ["cb", "clip"]
 
 [resources]
-max_memory_mb = 96
-idle_timeout_secs = 120
-query_timeout_ms = 2000
+max_memory_mb = 160
+idle_timeout_secs = 900
+query_timeout_ms = 3000
 
 [[hotkeys]]
 id = "open_cb"

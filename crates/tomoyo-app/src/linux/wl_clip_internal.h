@@ -10,7 +10,7 @@ typedef void (*wl_clip_notify_cb)(void);
 
 typedef struct {
     struct wl_proxy *off;
-    char mimes[8][96];
+    char mimes[12][96];
     int cnt;
 } wl_pending_t;
 
@@ -35,11 +35,11 @@ typedef struct {
     int pend_next;
 
     struct wl_proxy *cur_off;
-    char cur_mimes[8][96];
+    char cur_mimes[12][96];
     int cur_cnt;
 
     struct wl_proxy *prim_off;
-    char prim_mimes[8][96];
+    char prim_mimes[12][96];
     int prim_cnt;
 
     struct wl_proxy *our_src;

@@ -3,6 +3,13 @@
 use base64::Engine;
 use sha2::{Digest, Sha256};
 use std::ffi::{c_char, c_int, CStr, CString};
+use std::sync::atomic::{AtomicU64, Ordering};
+use tomoyo_core::image_decode::{resize_rgba_bilinear, DecodedImage};
+use tomoyo_core::pixel_contract::{
+    audit_master_downscale, master_plan, MAX_MASTER_EDGE, MAX_MASTER_PIXELS,
+};
+
+static WL_CLIP_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 unsafe extern "C" {
     fn tomoyo_linux_clipboard_set_text(text: *const c_char) -> c_int;
@@ -11,7 +18,7 @@ unsafe extern "C" {
     fn tomoyo_linux_clipboard_has_rich() -> c_int;
     fn tomoyo_linux_clipboard_is_confidential() -> c_int;
     fn tomoyo_linux_clipboard_get_uris() -> *mut c_char;
-    fn tomoyo_linux_clipboard_get_wl_png(out_len: *mut usize) -> *mut u8;
+    fn tomoyo_linux_clipboard_get_wl_image(out_kind: *mut c_int, out_len: *mut usize) -> *mut u8;
     fn tomoyo_linux_clipboard_get_image_rgba(
         out_w: *mut u32,
         out_h: *mut u32,
@@ -77,20 +84,93 @@ pub fn read_clipboard_files() -> Option<Vec<String>> {
     (!files.is_empty()).then_some(files)
 }
 
+fn write_bytes_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("clip");
+    let seq = WL_CLIP_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_file_name(format!("{fname}.{}.{seq}.tmp", std::process::id()));
+    std::fs::write(&tmp, bytes)?;
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            if path.is_file() { Ok(()) } else { Err(e) }
+        }
+    }
+}
+
+fn decode_png_bytes_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
+    dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = dec.read_info().ok()?;
+    let (w, h) = (reader.info().width, reader.info().height);
+    if w == 0 || h == 0 || w > MAX_MASTER_EDGE || h > MAX_MASTER_EDGE || (w as u64) * (h as u64) > MAX_MASTER_PIXELS {
+        return None;
+    }
+    let mut buf = vec![0u8; reader.output_buffer_size()?];
+    let frame = reader.next_frame(&mut buf).ok()?;
+    let raw = &buf[..frame.buffer_size()];
+    let mut rgba = vec![0u8; (w as usize) * (h as usize) * 4];
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            let (r, g, b, a) = match frame.color_type {
+                png::ColorType::Rgba => {
+                    let i = (y * w as usize + x) * 4;
+                    (raw[i], raw[i + 1], raw[i + 2], raw[i + 3])
+                }
+                png::ColorType::Rgb => {
+                    let i = (y * w as usize + x) * 3;
+                    (raw[i], raw[i + 1], raw[i + 2], 255)
+                }
+                png::ColorType::GrayscaleAlpha => {
+                    let i = (y * w as usize + x) * 2;
+                    (raw[i], raw[i], raw[i], raw[i + 1])
+                }
+                png::ColorType::Grayscale => {
+                    let v = raw[y * w as usize + x];
+                    (v, v, v, 255)
+                }
+                _ => (0, 0, 0, 255),
+            };
+            let d = (y * w as usize + x) * 4;
+            rgba[d] = r; rgba[d + 1] = g; rgba[d + 2] = b; rgba[d + 3] = a;
+        }
+    }
+    Some((w, h, rgba))
+}
+
+fn decode_wl_other_image(raw: &[u8], kind: c_int) -> Option<(u32, u32, Vec<u8>)> {
+    let ext = match kind { 2 => "jpg", 3 => "webp", 4 => "bmp", _ => return None };
+    let seq = WL_CLIP_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = std::env::temp_dir().join(format!("tomoyo_wlclip_{}_{seq}.{ext}", std::process::id()));
+    std::fs::write(&tmp, raw).ok()?;
+    let decoded = tomoyo_core::linux_sys::decode_image_rgba(&tmp, MAX_MASTER_EDGE, MAX_MASTER_EDGE);
+    let _ = std::fs::remove_file(&tmp);
+    let (_, _, w, h, rgba) = decoded?;
+    Some((w, h, rgba))
+}
+
 pub fn read_clipboard_image_png() -> Option<(String, u32, u32, String)> {
     let (w, h, rgba, raw_png) = if unsafe { tomoyo_wl_clip_active() != 0 } {
-        let mut plen = 0usize;
-        let ptr = unsafe { tomoyo_linux_clipboard_get_wl_png(&mut plen) };
+        let (mut kind, mut plen) = (0 as c_int, 0usize);
+        let ptr = unsafe { tomoyo_linux_clipboard_get_wl_image(&mut kind, &mut plen) };
         if ptr.is_null() || plen == 0 {
             return None;
         }
-        let png_bytes = unsafe { std::slice::from_raw_parts(ptr, plen) }.to_vec();
+        let raw_bytes = unsafe { std::slice::from_raw_parts(ptr, plen) }.to_vec();
         unsafe { tomoyo_linux_free_ptr(ptr.cast()); }
-        let (w, h, rgba) = tomoyo_core::wic_thumb::decode_png_rgba_bytes(&png_bytes)?;
-        if w == 0 || h == 0 || w > 4096 || h > 4096 {
-            return None;
+        if kind == 1 {
+            let Some((w, h, rgba)) = decode_png_bytes_rgba(&raw_bytes) else {
+                tracing::warn!(bytes = raw_bytes.len(), "Failed to decode Wayland clipboard PNG payload");
+                return None;
+            };
+            (w, h, rgba, Some(raw_bytes))
+        } else {
+            let Some((w, h, rgba)) = decode_wl_other_image(&raw_bytes, kind) else {
+                tracing::warn!(kind, bytes = raw_bytes.len(), "Failed to decode non-PNG Wayland clipboard image");
+                return None;
+            };
+            (w, h, rgba, None)
         }
-        (w, h, rgba, Some(png_bytes))
     } else {
         let (mut w, mut h, mut len) = (0u32, 0u32, 0usize);
         let ptr = unsafe { tomoyo_linux_clipboard_get_image_rgba(&mut w, &mut h, &mut len) };
@@ -102,29 +182,39 @@ pub fn read_clipboard_image_png() -> Option<(String, u32, u32, String)> {
         (w, h, rgba, None)
     };
 
-    let mut hasher = Sha256::new();
-    hasher.update(w.to_le_bytes());
-    hasher.update(h.to_le_bytes());
-    hasher.update(&rgba);
-    let hex: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    let digest16 = hex[..16].to_string();
+    let plan = master_plan(w, h);
+    let (out_w, out_h, out_rgba, out_raw_png) = if plan.scaled {
+        let resized = resize_rgba_bilinear(&DecodedImage { width: w, height: h, rgba }, plan.width, plan.height);
+        audit_master_downscale("clipboard_linux", (w, h), (resized.width, resized.height));
+        (resized.width, resized.height, resized.rgba, None)
+    } else {
+        (w, h, rgba, raw_png)
+    };
 
+    let mut hasher = Sha256::new();
+    hasher.update(out_w.to_le_bytes());
+    hasher.update(out_h.to_le_bytes());
+    hasher.update(&out_rgba);
+    let hex: String = hasher.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect();
     let dir = tomoyo_core::data_dir().join("clipboard-images");
     let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join(format!("img_{digest16}.png"));
+    let path = dir.join(format!("img_{hex}.png"));
     if !path.is_file() {
-        if let Some(png_bytes) = raw_png {
-            std::fs::write(&path, &png_bytes).ok()?;
+        if let Some(png_bytes) = out_raw_png {
+            write_bytes_atomic(&path, &png_bytes).ok()?;
         } else {
-            let file = std::fs::File::create(&path).ok()?;
-            let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
-            enc.set_color(png::ColorType::Rgba);
-            enc.set_depth(png::BitDepth::Eight);
-            enc.set_compression(png::Compression::Fast);
-            enc.write_header().ok()?.write_image_data(&rgba).ok()?;
+            let mut png_buf = Vec::new();
+            {
+                let mut enc = png::Encoder::new(&mut png_buf, out_w, out_h);
+                enc.set_color(png::ColorType::Rgba);
+                enc.set_depth(png::BitDepth::Eight);
+                enc.set_compression(png::Compression::Fast);
+                enc.write_header().ok()?.write_image_data(&out_rgba).ok()?;
+            }
+            write_bytes_atomic(&path, &png_buf).ok()?;
         }
     }
-    Some((path.to_string_lossy().into_owned(), w, h, digest16))
+    Some((path.to_string_lossy().into_owned(), out_w, out_h, hex))
 }
 
 pub fn set_clipboard_image_from_png(path_str: &str) -> bool {

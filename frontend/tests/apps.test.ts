@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import SettingsApp from '../src/apps/settings/SettingsApp.svelte';
 import TranslatorApp from '../src/apps/translator/TranslatorApp.svelte';
@@ -390,5 +390,34 @@ describe('Tomoyo Svelte 5 WebView UIs', () => {
     expect(assignCoreHotkeyWithSwap(mockCfg, 'capture', 'F4', {
       main: true, clipboard: true, translate: true, capture: true, pin: true, ocr: true, record: true,
     })).toBe('ocr');
+  });
+
+  it('auto-refreshes ClipboardApp on focus and lazy-loads uninlined images via get_image', async () => {
+    vi.useFakeTimers();
+    setupMockWebView();
+    const calls: Array<string> = [];
+    window.tomoyo = {
+      callPlugin: async <T,>(method: string) => {
+        calls.push(method);
+        if (method === 'get_image') return { image_url: 'data:image/png;base64,QQ==' } as T;
+        return { items: [] } as T;
+      },
+    };
+    window.__TOMOYO_CLIP_INIT__ = {
+      theme: 'light', capture_enabled: true, total: 1,
+      items: [{ key: 'img:big', kind: 'image', subtype: 'image', preview: '[图片]', image_url: null, ts: 1700000000, pinned: false, tag: '', note: '', source_app: 'chrome.exe' }],
+    };
+    const cb = mount(ClipboardApp, { target: document.getElementById('app')! });
+    flushSync();
+    await Promise.resolve();
+    flushSync();
+    expect(calls).toContain('get_image');
+    window.dispatchEvent(new Event('focus'));
+    vi.advanceTimersByTime(300);
+    await Promise.resolve();
+    expect(calls).toContain('list');
+    unmount(cb);
+    delete window.tomoyo;
+    vi.useRealTimers();
   });
 });

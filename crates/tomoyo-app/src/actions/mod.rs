@@ -21,8 +21,9 @@ pub use clipboard_win::{
 };
 #[cfg(windows)]
 pub use clipboard_win::{
-    decode_and_cache_dib_bytes, open_clipboard_owned, read_clipboard_files_or_text_once,
-    read_clipboard_snapshot_once, set_clipboard_owner_hwnd, ClipboardCaptureSnapshot,
+    cache_png_bytes, decode_and_cache_dib_bytes, open_clipboard_owned,
+    read_clipboard_files_or_text_once, read_clipboard_snapshot_once, set_clipboard_owner_hwnd,
+    ClipboardCaptureSnapshot,
 };
 pub use clipboard_win::{
     clipboard_has_rich_attachment, clipboard_source_app_name, copy_image_as_base64_uri,

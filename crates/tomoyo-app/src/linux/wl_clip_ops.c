@@ -4,7 +4,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
+
+static long monotonic_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long)(ts.tv_sec * 1000L + ts.tv_nsec / 1000000L);
+}
 
 int tomoyo_wl_clip_active(void) { return g_wl.ready; }
 
@@ -41,7 +48,14 @@ static uint8_t *read_fd_bounded(int fd, size_t max_bytes, size_t *out_len) {
     uint8_t *buf = (uint8_t *)malloc(cap + 1);
     if (!buf) { close(fd); return NULL; }
     struct pollfd pfd = { .fd = fd, .events = POLLIN };
-    while (len < max_bytes && poll(&pfd, 1, 250) > 0) {
+    long deadline = monotonic_ms() + 2500L;
+    while (len < max_bytes) {
+        long rem = deadline - monotonic_ms();
+        if (rem <= 0) break;
+        int wait_ms = (rem > 1000L) ? 1000 : (int)rem;
+        int pr = poll(&pfd, 1, wait_ms);
+        if (pr < 0 && errno == EINTR) continue;
+        if (pr <= 0) break;
         if (len + 4096 > cap) {
             cap *= 2;
             uint8_t *nb = (uint8_t *)realloc(buf, cap + 1);

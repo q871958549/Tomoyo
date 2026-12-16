@@ -237,10 +237,10 @@ impl AppShell {
     }
 
     pub(super) fn on_wts_session_restored(&mut self) {
-        if self.hotkeys_paused { return; }
+        if self.hotkeys_paused { self.resync_clipboard_listener_after_session_change(); return; }
         self.hotkeys_auto_yielded = super::hotkey_avoid::should_avoid_hotkey(self.hwnd);
         if self.hotkeys_auto_yielded { unregister_all_hotkeys(self.hwnd); } else { self.apply_registered_hotkeys(); }
-        self.sync_super_panel_hook();
+        self.sync_super_panel_hook(); self.resync_clipboard_listener_after_session_change();
     }
 }
 

@@ -7,7 +7,17 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+
+static WAL_WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn maybe_wal_checkpoint(conn: &Connection) {
+    let n = WAL_WRITE_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+    if n.is_multiple_of(25) {
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct BackupRecord {
@@ -100,7 +110,8 @@ pub(crate) fn open_clipboard_db(
     }
     let _ = conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_clip_pin_ts ON clipboard_history(pinned DESC, captured_at DESC);
-         CREATE INDEX IF NOT EXISTS idx_clip_tag ON clipboard_history(tag);",
+         CREATE INDEX IF NOT EXISTS idx_clip_tag ON clipboard_history(tag);
+         PRAGMA wal_checkpoint(PASSIVE);",
     );
     let _ = crate::image_gc::enforce_image_byte_budget(&conn, crate::image_gc::MAX_DISK_IMAGE_BYTES);
     if let Some(img_dir) = path.parent().map(|d| d.join("clipboard-images")) {
@@ -221,14 +232,15 @@ pub(crate) fn import_records_locked(conn: &Connection, raw: &str) -> Result<usiz
     Ok(imported)
 }
 
-pub(crate) fn prune_sqlite_locked(conn: &Connection, max_persisted: usize) {
-    if let Ok(mut stmt) = conn.prepare(
-        "SELECT id, image_path FROM clipboard_history
-         WHERE kind = 'image' AND pinned = 0 AND id NOT IN (
-             SELECT id FROM clipboard_history WHERE kind = 'image'
-             ORDER BY pinned DESC, captured_at DESC LIMIT ?1
-         )",
-    )
+pub(crate) fn prune_sqlite_locked(conn: &Connection, max_persisted: usize, image_inserted: bool) {
+    if image_inserted
+        && let Ok(mut stmt) = conn.prepare(
+            "SELECT id, image_path FROM clipboard_history
+             WHERE kind = 'image' AND pinned = 0 AND id NOT IN (
+                 SELECT id FROM clipboard_history WHERE kind = 'image' AND pinned = 0
+                 ORDER BY captured_at DESC, id DESC LIMIT ?1
+             )",
+        )
         && let Ok(rows) = stmt.query_map(params![MAX_DISK_IMAGES as i64], |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))
         }) {
@@ -241,11 +253,15 @@ pub(crate) fn prune_sqlite_locked(conn: &Connection, max_persisted: usize) {
         }
     let _ = conn.execute(
         "DELETE FROM clipboard_history WHERE pinned = 0 AND kind != 'image' AND id NOT IN (
-            SELECT id FROM clipboard_history ORDER BY pinned DESC, captured_at DESC LIMIT ?1
+            SELECT id FROM clipboard_history WHERE pinned = 0 AND kind != 'image'
+            ORDER BY captured_at DESC, id DESC LIMIT ?1
         )",
         params![max_persisted as i64],
     );
-    let _ = crate::image_gc::enforce_image_byte_budget(conn, crate::image_gc::MAX_DISK_IMAGE_BYTES);
+    if image_inserted {
+        let _ = crate::image_gc::enforce_image_byte_budget(conn, crate::image_gc::MAX_DISK_IMAGE_BYTES);
+    }
+    maybe_wal_checkpoint(conn);
 }
 
 pub(crate) fn query_sqlite_filtered(

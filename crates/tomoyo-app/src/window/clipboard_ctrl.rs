@@ -6,9 +6,10 @@
 
 use super::AppShell;
 use crate::actions::{
-    clipboard_source_app_name, decode_and_cache_dib_bytes, execute_action,
+    cache_png_bytes, clipboard_source_app_name, decode_and_cache_dib_bytes, execute_action,
     read_clipboard_snapshot_once, ClipboardCaptureSnapshot,
 };
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use tomoyo_protocol::{ClipboardSnapshot, OpenWebViewRequest, PluginEventKind, PluginEventPayload};
 use windows::Win32::System::DataExchange::{
@@ -18,6 +19,8 @@ use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, KillTimer, SetTim
 
 pub(super) const TIMER_CLIP_DEBOUNCE: usize = 1009;
 const CLIP_DEBOUNCE_MS: u32 = 120;
+const CLIP_BUSY_BACKOFF_MS: [u32; 4] = [120, 200, 350, 500];
+static CLIP_BUSY_RETRIES: AtomicU8 = AtomicU8::new(0);
 
 impl AppShell {
     pub(super) fn sync_clipboard_listener(&mut self) {
@@ -27,14 +30,36 @@ impl AppShell {
         let need = self.plugin_host.has_event_subscriber(PluginEventKind::ClipboardText)
             || self.plugin_host.has_event_subscriber(PluginEventKind::ClipboardImage);
         if need && !self.clip_listener_active {
-            unsafe { let _ = AddClipboardFormatListener(self.hwnd); }
-            self.clip_listener_active = true;
+            let ok = unsafe { AddClipboardFormatListener(self.hwnd).is_ok() };
+            self.clip_listener_active = ok;
+            if !ok {
+                tracing::warn!("AddClipboardFormatListener failed during sync");
+            }
         } else if !need && self.clip_listener_active {
             unsafe {
                 let _ = KillTimer(Some(self.hwnd), TIMER_CLIP_DEBOUNCE);
                 let _ = RemoveClipboardFormatListener(self.hwnd);
             }
             self.clip_listener_active = false;
+        }
+    }
+
+    pub(super) fn resync_clipboard_listener_after_session_change(&mut self) {
+        if self.tray.is_none() {
+            return;
+        }
+        let need = self.plugin_host.has_event_subscriber(PluginEventKind::ClipboardText)
+            || self.plugin_host.has_event_subscriber(PluginEventKind::ClipboardImage);
+        if !need {
+            self.sync_clipboard_listener();
+            return;
+        }
+        unsafe {
+            let _ = RemoveClipboardFormatListener(self.hwnd);
+            self.clip_listener_active = AddClipboardFormatListener(self.hwnd).is_ok();
+        }
+        if !self.clip_listener_active {
+            tracing::warn!("Failed to re-register Win32 clipboard listener after session change");
         }
     }
 
@@ -48,7 +73,8 @@ impl AppShell {
     /// Defers OS clipboard inspection by `CLIP_DEBOUNCE_MS` (reset on every burst notification)
     /// so multi-step writers like OneCommander / Explorer / Office finish before Tomoyo opens it.
     pub(super) fn on_clipboard_update(&mut self) {
-        if self.suppress_clipboard_capture.load(std::sync::atomic::Ordering::Acquire) {
+        CLIP_BUSY_RETRIES.store(0, Ordering::Relaxed);
+        if self.suppress_clipboard_capture.load(Ordering::Acquire) {
             unsafe { let _ = KillTimer(Some(self.hwnd), TIMER_CLIP_DEBOUNCE); }
             return;
         }
@@ -63,22 +89,35 @@ impl AppShell {
         let sub_text = self.plugin_host.has_event_subscriber(PluginEventKind::ClipboardText);
         let sub_img = self.plugin_host.has_event_subscriber(PluginEventKind::ClipboardImage);
         if (!sub_text && !sub_img)
-            || self.suppress_clipboard_capture.load(std::sync::atomic::Ordering::Acquire)
+            || self.suppress_clipboard_capture.load(Ordering::Acquire)
         {
+            CLIP_BUSY_RETRIES.store(0, Ordering::Relaxed);
             return;
         }
 
         let src_app = clipboard_source_app_name();
         let want_img = sub_img && !self.inter.suppress_next_clip_img;
         match read_clipboard_snapshot_once(sub_text, want_img) {
-            ClipboardCaptureSnapshot::Confidential | ClipboardCaptureSnapshot::Empty => {
-                if self.inter.suppress_next_clip_img {
+            ClipboardCaptureSnapshot::Busy => {
+                let attempt = CLIP_BUSY_RETRIES.fetch_add(1, Ordering::Relaxed) as usize;
+                if let Some(&delay_ms) = CLIP_BUSY_BACKOFF_MS.get(attempt) {
+                    tracing::debug!(source_app = %src_app, attempt = attempt + 1, delay_ms, "Clipboard locked; rescheduling read");
+                    unsafe { let _ = SetTimer(Some(self.hwnd), TIMER_CLIP_DEBOUNCE, delay_ms, None); }
+                } else {
+                    CLIP_BUSY_RETRIES.store(0, Ordering::Relaxed);
                     self.inter.suppress_next_clip_img = false;
+                    tracing::warn!(source_app = %src_app, "OpenClipboard remained busy after 4 retries; skipped update");
                 }
             }
+            ClipboardCaptureSnapshot::Confidential | ClipboardCaptureSnapshot::Empty => {
+                CLIP_BUSY_RETRIES.store(0, Ordering::Relaxed);
+                self.inter.suppress_next_clip_img = false;
+            }
             ClipboardCaptureSnapshot::Files(files) => {
+                CLIP_BUSY_RETRIES.store(0, Ordering::Relaxed);
                 tracing::debug!(source_app = %src_app, count = files.len(), "Captured debounced clipboard file list");
                 self.inter.suppress_next_clip_img = false;
+                self.last_clip_snapshot = None;
                 super::plugin_hotkeys::dispatch_clipboard_event(
                     self,
                     PluginEventKind::ClipboardText,
@@ -86,6 +125,7 @@ impl AppShell {
                 );
             }
             ClipboardCaptureSnapshot::Text(txt) => {
+                CLIP_BUSY_RETRIES.store(0, Ordering::Relaxed);
                 tracing::debug!(source_app = %src_app, chars = txt.chars().count(), "Captured debounced clipboard text");
                 self.inter.suppress_next_clip_img = false;
                 let now = std::time::SystemTime::now()
@@ -105,22 +145,32 @@ impl AppShell {
                 }
             }
             ClipboardCaptureSnapshot::ImageDib(raw_dib) => {
-                let host = Arc::clone(&self.plugin_host);
-                let _ = std::thread::Builder::new()
-                    .name("tomoyo-clip-img".into())
-                    .spawn(move || {
-                        if let Some((path, w, h, digest)) = decode_and_cache_dib_bytes(&raw_dib) {
-                            let payload = PluginEventPayload::new(
-                                PluginEventKind::ClipboardImage,
-                                serde_json::json!({
-                                    "path": path, "width": w, "height": h, "digest": digest,
-                                    "source_app": src_app
-                                }),
-                            );
-                            let _ = host.dispatch_event(None, &payload);
-                        }
-                    });
+                self.spawn_clipboard_image_worker(src_app, move || decode_and_cache_dib_bytes(&raw_dib));
             }
+            ClipboardCaptureSnapshot::ImagePng(raw_png) => {
+                self.spawn_clipboard_image_worker(src_app, move || cache_png_bytes(&raw_png));
+            }
+        }
+    }
+
+    fn spawn_clipboard_image_worker<F>(&mut self, src_app: String, decode: F)
+    where
+        F: FnOnce() -> Option<(String, u32, u32, String)> + Send + 'static,
+    {
+        CLIP_BUSY_RETRIES.store(0, Ordering::Relaxed);
+        self.inter.suppress_next_clip_img = false;
+        self.last_clip_snapshot = None;
+        let host = Arc::clone(&self.plugin_host);
+        if let Err(e) = std::thread::Builder::new().name("tomoyo-clip-img".into()).spawn(move || {
+            if let Some((path, w, h, digest)) = decode() {
+                let payload = PluginEventPayload::new(
+                    PluginEventKind::ClipboardImage,
+                    serde_json::json!({ "path": path, "width": w, "height": h, "digest": digest, "source_app": src_app }),
+                );
+                let _ = host.dispatch_event(None, &payload);
+            }
+        }) {
+            tracing::warn!(error = %e, "Failed to spawn clipboard image worker thread");
         }
     }
 

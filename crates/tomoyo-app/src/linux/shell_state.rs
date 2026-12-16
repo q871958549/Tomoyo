@@ -267,10 +267,11 @@ impl AppCore {
     }
 
     pub(super) fn sync_clipboard_watcher(&mut self) {
-        if !self.wl_clip_active {
-            unsafe { tomoyo_wl_clip_start(shell_events::on_wl_clip_cb); }
+        if unsafe { crate::linux::tomoyo_wl_clip_active() != 0 } {
             self.wl_clip_active = true;
+            return;
         }
+        self.wl_clip_active = unsafe { tomoyo_wl_clip_start(shell_events::on_wl_clip_cb) != 0 };
     }
 
     pub(super) fn is_visible(&self) -> bool {
@@ -279,6 +280,7 @@ impl AppCore {
 
     pub(super) fn show_launcher_with_query(&mut self, query: Option<&str>) {
         self.cancel_hibernate_timer();
+        self.sync_clipboard_watcher();
         self.menu_open = false;
         self.menu_closed_at = None;
         self.menu_refocus = false;

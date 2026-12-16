@@ -150,7 +150,8 @@ impl AppShell {
         {
             tomoyo_providers::record_everything_query(&self.current_query);
         }
-        if matches!(action.kind, ActionKind::CopyImage { .. }) {
+        let is_copy_img = matches!(action.kind, ActionKind::CopyImage { .. });
+        if is_copy_img {
             self.inter.suppress_next_clip_img = true;
         }
         if let Some((hide_win, toast)) = self.try_execute_webview_action(&action.kind, &action.id) {
@@ -170,6 +171,9 @@ impl AppShell {
             return;
         }
         let outcome = execute_action(&action.kind, &item.id, &self.plugin_host, self.theme.is_dark);
+        if is_copy_img && !outcome.hide_window {
+            self.inter.suppress_next_clip_img = false;
+        }
         self.apply_action_outcome(outcome);
     }
 

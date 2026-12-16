@@ -50,11 +50,13 @@ void tomoyo_wl_clip_wake(void) {
 
 static const char *WANTED_MIMES[] = {
     "text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING",
-    "text/uri-list", "image/png", "x-kde-passwordManagerHint",
+    "text/uri-list", "image/png", "image/jpeg", "image/webp", "image/bmp",
+    "x-kde-passwordManagerHint",
 };
 static int is_wanted_mime(const char *m) {
     if (!m) return 0;
-    for (int i = 0; i < 7; i++) if (strcmp(m, WANTED_MIMES[i]) == 0) return 1;
+    int n = (int)(sizeof(WANTED_MIMES) / sizeof(WANTED_MIMES[0]));
+    for (int i = 0; i < n; i++) if (strcmp(m, WANTED_MIMES[i]) == 0) return 1;
     return 0;
 }
 
@@ -64,7 +66,7 @@ static void on_off_offer(void *ud, void *off, const char *mime) {
     for (int s = 0; s < 4; s++) {
         if (g_wl.pend[s].off != off) continue;
         for (int i = 0; i < g_wl.pend[s].cnt; i++) if (strcmp(g_wl.pend[s].mimes[i], mime) == 0) return;
-        if (g_wl.pend[s].cnt < 8) snprintf(g_wl.pend[s].mimes[g_wl.pend[s].cnt++], 96, "%s", mime);
+        if (g_wl.pend[s].cnt < 12) snprintf(g_wl.pend[s].mimes[g_wl.pend[s].cnt++], 96, "%s", mime);
         return;
     }
 }
@@ -152,9 +154,11 @@ static void on_dev_selection(void *ud, void *dev, void *id) {
 static void clipboard_offline(void) {
     pthread_mutex_lock(&g_wl.mu);
     g_wl.ready = 0;
+    g_wl.stop = 1;
     g_wl.cmd_kind = 0;
     pthread_cond_broadcast(&g_wl.cv);
     pthread_mutex_unlock(&g_wl.mu);
+    tomoyo_wl_clip_wake();
 }
 
 static void on_dev_finished(void *ud, void *dev) { (void)ud; (void)dev; clipboard_offline(); }
@@ -266,13 +270,16 @@ disconnected:
     return NULL;
 }
 
-void tomoyo_wl_clip_start(wl_clip_notify_cb on_change) {
-    if (g_wl.started) return;
-    if (!getenv("WAYLAND_DISPLAY")) return;
+void tomoyo_wl_clip_stop(void);
+
+int tomoyo_wl_clip_start(wl_clip_notify_cb on_change) {
+    if (g_wl.started && g_wl.ready) return 1;
+    if (g_wl.started && !g_wl.ready) tomoyo_wl_clip_stop();
+    if (!getenv("WAYLAND_DISPLAY")) return 0;
     struct wl_display *dpy = wl_display_connect(NULL);
-    if (!dpy) return;
+    if (!dpy) return 0;
     int pfds[2];
-    if (pipe(pfds) != 0) { wl_display_disconnect(dpy); return; }
+    if (pipe(pfds) != 0) { wl_display_disconnect(dpy); return 0; }
     g_wl.dpy = dpy; g_wl.pipe_rd = pfds[0]; g_wl.pipe_wr = pfds[1];
     g_wl.on_change = on_change; g_wl.stop = 0;
     g_wl.reg = wl_display_get_registry(dpy);
@@ -286,23 +293,29 @@ void tomoyo_wl_clip_start(wl_clip_notify_cb on_change) {
             wl_display_roundtrip(dpy);
             g_wl.ready = 1;
             g_wl.started = 1;
-            pthread_create(&g_wl.thr, NULL, wl_thread_main, NULL);
-            return;
+            if (pthread_create(&g_wl.thr, NULL, wl_thread_main, NULL) == 0) return 1;
+            g_wl.ready = 0;
+            g_wl.started = 0;
         }
     }
+    if (g_wl.dev) { wl_proxy_destroy(g_wl.dev); g_wl.dev = NULL; }
+    if (g_wl.mgr) { wl_proxy_destroy(g_wl.mgr); g_wl.mgr = NULL; }
+    if (g_wl.seat) { wl_proxy_destroy(g_wl.seat); g_wl.seat = NULL; }
+    if (g_wl.reg) { wl_registry_destroy(g_wl.reg); g_wl.reg = NULL; }
     close(g_wl.pipe_rd); close(g_wl.pipe_wr); g_wl.pipe_rd = g_wl.pipe_wr = -1;
     wl_display_disconnect(dpy); g_wl.dpy = NULL;
+    return 0;
 }
 
 void tomoyo_wl_clip_stop(void) {
     if (!g_wl.started) return;
     g_wl.stop = 1; clipboard_offline();
-    tomoyo_wl_clip_wake();
     pthread_join(g_wl.thr, NULL);
     g_wl.started = 0;
     if (g_wl.our_src) { wl_proxy_destroy(g_wl.our_src); g_wl.our_src = NULL; }
     if (g_wl.cur_off) { wl_proxy_destroy(g_wl.cur_off); g_wl.cur_off = NULL; }
     if (g_wl.prim_off) { wl_proxy_destroy(g_wl.prim_off); g_wl.prim_off = NULL; }
+    g_wl.cur_cnt = 0; g_wl.prim_cnt = 0; g_wl.pend_next = 0; g_wl.is_ext = 0;
     for (int i = 0; i < 4; i++) {
         if (g_wl.pend[i].off) { wl_proxy_destroy(g_wl.pend[i].off); g_wl.pend[i].off = NULL; }
         g_wl.pend[i].cnt = 0;

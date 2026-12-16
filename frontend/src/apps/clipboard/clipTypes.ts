@@ -4,8 +4,9 @@ export interface ClipItem {
   subtype: string;
   preview: string;
   text?: string;
-  image_url?: string;
+  image_url?: string | null;
   image_path?: string;
+  image_bytes?: number;
   ts: number;
   pinned: boolean;
   tag: string;

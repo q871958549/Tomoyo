@@ -5,11 +5,13 @@
 //! never encounter `CLIPBRD_E_CANT_OPEN`.
 
 pub use super::clipboard_win_img::{
-    copy_image_as_base64_uri, decode_and_cache_dib_bytes, set_clipboard_image_from_png,
+    cache_png_bytes, copy_image_as_base64_uri, decode_and_cache_dib_bytes,
+    set_clipboard_image_from_png,
 };
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::OnceLock;
 use std::time::Duration;
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
@@ -50,43 +52,75 @@ pub fn open_clipboard_owned(max_attempts: usize) -> bool {
 
 /// Result of a single `< 0.3 ms` `OpenClipboard` snapshot for clipboard history monitoring.
 pub enum ClipboardCaptureSnapshot {
+    Busy,
     Confidential,
     Files(Vec<String>),
     Text(String),
     ImageDib(Vec<u8>),
+    ImagePng(Vec<u8>),
     Empty,
+}
+
+#[inline]
+fn registered_png_format() -> u32 {
+    static PNG_FMT: OnceLock<u32> = OnceLock::new();
+    *PNG_FMT.get_or_init(|| unsafe { RegisterClipboardFormatW(windows::core::w!("PNG")) })
+}
+
+#[inline]
+pub(crate) fn is_clipboard_image_ext(path: &str) -> bool {
+    std::path::Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "bmp" | "webp" | "gif")
+    })
 }
 
 /// Captures confidentiality state + active clipboard payload in **at most ONE** `OpenClipboard` lock.
 /// Image decoding is deferred outside the lock so OS clipboard contention stays near zero.
 pub fn read_clipboard_snapshot_once(want_text_or_files: bool, want_image: bool) -> ClipboardCaptureSnapshot {
     use windows::core::w;
+    const CF_DIBV5_FMT: u32 = 17;
     unsafe {
         let excl = RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
         if excl != 0 && IsClipboardFormatAvailable(excl).is_ok() {
             return ClipboardCaptureSnapshot::Confidential;
         }
+        let png_fmt = registered_png_format();
         let has_files = want_text_or_files && IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok();
         let has_text = IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_ok();
+        let has_png = want_image && png_fmt != 0 && IsClipboardFormatAvailable(png_fmt).is_ok();
+        let has_dibv5 = want_image && IsClipboardFormatAvailable(CF_DIBV5_FMT).is_ok();
         let has_dib = want_image && IsClipboardFormatAvailable(CF_DIB.0 as u32).is_ok();
-        if !has_files && !has_text && !has_dib {
+        let has_img = has_png || has_dibv5 || has_dib;
+        if !has_files && !has_text && !has_img {
             return ClipboardCaptureSnapshot::Empty;
         }
         let hist_fmt = RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory"));
         let check_hist = hist_fmt != 0 && IsClipboardFormatAvailable(hist_fmt).is_ok();
 
-        if !open_clipboard_owned(1) {
-            return ClipboardCaptureSnapshot::Empty;
+        if !open_clipboard_owned(4) {
+            return ClipboardCaptureSnapshot::Busy;
         }
         let result = (|| {
             if check_hist && read_u32_format_locked(hist_fmt) == Some(0) {
                 return ClipboardCaptureSnapshot::Confidential;
             }
-            if has_files && let Some(files) = read_hdrop_locked() {
+            if has_files
+                && let Some(files) = read_hdrop_locked()
+                && !(has_img && files.len() == 1 && is_clipboard_image_ext(&files[0]))
+            {
                 return ClipboardCaptureSnapshot::Files(files);
             }
-            if has_text && let Some(txt) = read_unicode_text_locked() {
+            if has_text
+                && let Some(txt) = read_unicode_text_locked()
+                && (!has_img || !txt.trim().is_empty())
+            {
                 return ClipboardCaptureSnapshot::Text(txt);
+            }
+            if has_png && let Some(raw) = read_raw_format_locked(png_fmt, 8, 64 * 1024 * 1024) {
+                return ClipboardCaptureSnapshot::ImagePng(raw);
+            }
+            if has_dibv5 && let Some(raw) = read_raw_format_locked(CF_DIBV5_FMT, 40, 64 * 1024 * 1024) {
+                return ClipboardCaptureSnapshot::ImageDib(raw);
             }
             if has_dib && let Some(raw) = read_dib_bytes_locked() {
                 return ClipboardCaptureSnapshot::ImageDib(raw);
@@ -159,10 +193,13 @@ pub fn read_clipboard_text() -> Option<String> {
     }
 }
 
-/// Checks whether the Windows clipboard currently holds an image (`CF_DIB`) or file list (`CF_HDROP`).
+/// Checks whether the Windows clipboard currently holds an image (`PNG` / `CF_DIBV5` / `CF_DIB`) or file list (`CF_HDROP`).
 pub fn clipboard_has_rich_attachment() -> bool {
+    let png_fmt = registered_png_format();
     unsafe {
         IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok()
+            || (png_fmt != 0 && IsClipboardFormatAvailable(png_fmt).is_ok())
+            || IsClipboardFormatAvailable(17).is_ok()
             || IsClipboardFormatAvailable(CF_DIB.0 as u32).is_ok()
     }
 }
@@ -179,17 +216,22 @@ pub fn read_clipboard_files() -> Option<Vec<String>> {
     }
 }
 
-/// Captures a `CF_DIB` screenshot/image to a content-addressed PNG on disk (decodes outside lock).
+/// Captures a `PNG` / `CF_DIBV5` / `CF_DIB` screenshot/image to a content-addressed PNG on disk (decodes outside lock).
 pub fn read_clipboard_image_png() -> Option<(String, u32, u32, String)> {
-    let raw_dib = unsafe {
-        if IsClipboardFormatAvailable(CF_DIB.0 as u32).is_err() || !open_clipboard_owned(2) {
-            return None;
-        }
-        let bytes = read_dib_bytes_locked();
+    let png_fmt = registered_png_format();
+    let (png_raw, dib_raw) = unsafe {
+        let has_png = png_fmt != 0 && IsClipboardFormatAvailable(png_fmt).is_ok();
+        let has_dibv5 = IsClipboardFormatAvailable(17).is_ok();
+        let has_dib = IsClipboardFormatAvailable(CF_DIB.0 as u32).is_ok();
+        if (!has_png && !has_dibv5 && !has_dib) || !open_clipboard_owned(4) { return None; }
+        let p = if has_png { read_raw_format_locked(png_fmt, 8, 64 * 1024 * 1024) } else { None };
+        let d = if p.is_none() && has_dibv5 { read_raw_format_locked(17, 40, 64 * 1024 * 1024) }
+            else if p.is_none() && has_dib { read_dib_bytes_locked() }
+            else { None };
         let _ = CloseClipboard();
-        bytes
-    }?;
-    decode_and_cache_dib_bytes(&raw_dib)
+        (p, d)
+    };
+    if let Some(b) = png_raw { cache_png_bytes(&b) } else { dib_raw.and_then(|b| decode_and_cache_dib_bytes(&b)) }
 }
 
 unsafe fn read_u32_format_locked(fmt: u32) -> Option<u32> {
@@ -210,7 +252,7 @@ unsafe fn read_u32_format_locked(fmt: u32) -> Option<u32> {
 unsafe fn read_unicode_text_locked() -> Option<String> {
     let handle = unsafe { GetClipboardData(CF_UNICODETEXT.0 as u32).ok()? };
     let hmem = HGLOBAL(handle.0);
-    let max_bytes = unsafe { GlobalSize(hmem) }.min(64 * 1024);
+    let max_bytes = unsafe { GlobalSize(hmem) }.min(128 * 1024);
     let ptr = unsafe { GlobalLock(hmem) as *const u16 };
     if ptr.is_null() || max_bytes < 2 {
         return None;
@@ -241,21 +283,19 @@ unsafe fn read_hdrop_locked() -> Option<Vec<String>> {
     (!files.is_empty()).then_some(files)
 }
 
-unsafe fn read_dib_bytes_locked() -> Option<Vec<u8>> {
-    let handle = unsafe { GetClipboardData(CF_DIB.0 as u32).ok()? };
+unsafe fn read_raw_format_locked(fmt: u32, min_bytes: usize, max_bytes: usize) -> Option<Vec<u8>> {
+    let handle = unsafe { GetClipboardData(fmt).ok()? };
     let hmem = HGLOBAL(handle.0);
     let total_size = unsafe { GlobalSize(hmem) };
-    if !(40..=64 * 1024 * 1024).contains(&total_size) {
-        return None;
-    }
+    if !(min_bytes..=max_bytes).contains(&total_size) { return None; }
     let ptr = unsafe { GlobalLock(hmem) as *const u8 };
-    if ptr.is_null() {
-        return None;
-    }
+    if ptr.is_null() { return None; }
     let copy = unsafe { std::slice::from_raw_parts(ptr, total_size).to_vec() };
     let _ = unsafe { GlobalUnlock(hmem) };
     Some(copy)
 }
+
+unsafe fn read_dib_bytes_locked() -> Option<Vec<u8>> { unsafe { read_raw_format_locked(CF_DIB.0 as u32, 40, 64 * 1024 * 1024) } }
 
 /// Checks Windows confidential clipboard markers (`ExcludeClipboardContentFromMonitorProcessing`
 /// and `CanIncludeInClipboardHistory == 0`) used by password managers.
@@ -315,5 +355,14 @@ pub fn clipboard_source_app_name() -> String {
             .and_then(|n| n.to_str())
             .map(|s| s.to_ascii_lowercase())
             .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn image_ext_promotion_recognizes_common_image_files() {
+        for ok in [r"C:\tmp\a.png", "b.JPEG", "c.webp", "d.bmp", "e.gif"] { assert!(super::is_clipboard_image_ext(ok)); }
+        for no in ["doc.pdf", "sheet.xlsx", r"C:\folder", "noext"] { assert!(!super::is_clipboard_image_ext(no)); }
     }
 }

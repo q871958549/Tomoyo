@@ -42,6 +42,8 @@
   let ctx = $state<{ open: boolean; x: number; y: number; item: ClipItem | null }>({ open: false, x: 0, y: 0, item: null });
   let searchEl: HTMLInputElement | undefined = $state();
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  let focusTimer: ReturnType<typeof setTimeout> | null = null;
+  let previewCache = $state<Record<string, string>>({});
 
   let current = $derived(items.find((i) => i.key === selectedKey) ?? null);
   let hasFilters = $derived(
@@ -49,10 +51,17 @@
   );
 
   $effect(() => {
-    if (current) {
-      draftText = current.text || '';
-      draftTag = current.tag || '';
-      draftNote = current.note || '';
+    if (current) { draftText = current.text || ''; draftTag = current.tag || ''; draftNote = current.note || ''; }
+    const item = current;
+    if (item?.kind === 'image' && !item.image_url && !previewCache[item.key] && window.tomoyo?.callPlugin) {
+      const key = item.key;
+      void window.tomoyo.callPlugin<{ image_url?: string | null }>('get_image', { id_key: key }).then((res) => {
+        if (!res?.image_url) return;
+        const keys = Object.keys(previewCache);
+        const next = { ...previewCache, [key]: res.image_url };
+        if (keys.length >= 8) delete next[keys[0]];
+        previewCache = next;
+      }).catch(() => {});
     }
   });
 
@@ -232,8 +241,20 @@
         else postHost({ cmd: 'close' });
       }
     };
+    const scheduleRefresh = () => {
+      if (document.hidden || !window.tomoyo?.callPlugin) return;
+      if (focusTimer) clearTimeout(focusTimer);
+      focusTimer = setTimeout(() => { void reloadList(selectedKey); }, 250);
+    };
     window.addEventListener('keydown', onKey);
-    return () => { window.removeEventListener('keydown', onKey); };
+    window.addEventListener('focus', scheduleRefresh);
+    document.addEventListener('visibilitychange', scheduleRefresh);
+    return () => {
+      if (focusTimer) clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('focus', scheduleRefresh);
+      document.removeEventListener('visibilitychange', scheduleRefresh);
+    };
   });
 </script>
 
@@ -293,8 +314,8 @@
               <span class="cb-ts">{fmtTime(it.ts)}</span>
             </div>
             <div class="cb-prev">{it.pinned ? '★ ' : ''}{it.preview}</div>
-            {#if it.kind === 'image' && it.image_url}
-              <img class="cb-thumb" src={it.image_url} alt="" loading="lazy" />
+            {#if it.kind === 'image' && (it.image_url || previewCache[it.key])}
+              <img class="cb-thumb" src={it.image_url || previewCache[it.key]} alt="" loading="lazy" />
             {/if}
             <div class="cb-meta">
               {#if it.tag}<span class="t-pill">#{it.tag}</span>{/if}
@@ -342,7 +363,7 @@
           <Button variant="secondary" size="sm" onclick={saveDetail}><Save size={13} />保存</Button>
         </div>
         {#if current.kind === 'image'}
-          <div class="img-stage"><img src={current.image_url || ''} alt="Preview" /></div>
+          <div class="img-stage"><img src={current.image_url || previewCache[current.key] || ''} alt="Preview" /></div>
           <div class="img-bar">
             <Button variant="secondary" size="sm" onclick={() => current.image_path && postHost({ cmd: 'open_path', path: current.image_path })}>
               <ExternalLink size={13} />打开原图文件

@@ -191,6 +191,10 @@ pub(crate) fn collect_active_plugin_hotkeys(
     out
 }
 
+fn dispatch_event_timeout_ms(query_timeout_ms: u64) -> u64 {
+    query_timeout_ms.clamp(2500, 4000)
+}
+
 /// Dispatches a Protocol v2/v3 `tomoyo/event` to enabled subscribed STDIO plugins that hold permissions.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn dispatch_plugin_event(
@@ -228,25 +232,66 @@ pub(crate) fn dispatch_plugin_event(
             }
         }
         match ensure_live(plug, perms, interactive) {
-            Ok(spawned) => {
-                if spawned {
-                    any_spawned = true;
-                }
+            Ok(spawned) => any_spawned |= spawned,
+            Err(e) => {
+                tracing::warn!(plugin_id = %id, event = ?payload.event, error = %e, "Failed to spawn plugin for event");
+                continue;
             }
-            Err(_) => continue,
         }
         let mut plug_payload = payload.clone();
         if plug_payload.plugin_settings.is_empty() {
             plug_payload.plugin_settings = effective_plugin_settings(&plug.manifest, all_settings);
         }
-        if let Some(LiveRuntime::Stdio(proc)) = plug.live.as_mut()
-            && let Ok(params) = serde_json::to_value(&plug_payload) {
-                let timeout = Duration::from_millis(plug.manifest.resources.query_timeout_ms.min(1500));
-                if let Ok(val) = proc.call(METHOD_EVENT, params, timeout)
-                    && let Ok(resp) = serde_json::from_value::<ExecuteResponse>(val) {
+        let Ok(params) = serde_json::to_value(&plug_payload) else { continue; };
+        let timeout = Duration::from_millis(dispatch_event_timeout_ms(plug.manifest.resources.query_timeout_ms));
+        let first_err = match plug.live.as_mut() {
+            Some(LiveRuntime::Stdio(proc)) => match proc.call(METHOD_EVENT, params.clone(), timeout) {
+                Ok(val) => {
+                    if let Ok(resp) = serde_json::from_value::<ExecuteResponse>(val) {
                         responses.push(resp);
                     }
+                    None
+                }
+                Err(e) => Some(e),
+            },
+            _ => None,
+        };
+        if let Some(err) = first_err {
+            tracing::warn!(plugin_id = %id, event = ?payload.event, error = %err, "Plugin event RPC failed; resetting runtime and retrying once");
+            plug.live = None;
+            match ensure_live(plug, perms, interactive) {
+                Ok(spawned) => {
+                    any_spawned |= spawned;
+                    if let Some(LiveRuntime::Stdio(proc)) = plug.live.as_mut() {
+                        match proc.call(METHOD_EVENT, params, timeout) {
+                            Ok(val) => {
+                                if let Ok(resp) = serde_json::from_value::<ExecuteResponse>(val) {
+                                    responses.push(resp);
+                                }
+                            }
+                            Err(e2) => {
+                                tracing::warn!(plugin_id = %id, event = ?payload.event, error = %e2, "Plugin event retry failed; clearing runtime handle");
+                                plug.live = None;
+                            }
+                        }
+                    }
+                }
+                Err(e2) => tracing::warn!(plugin_id = %id, event = ?payload.event, error = %e2, "Plugin event retry spawn failed"),
             }
+        }
     }
     (responses, any_spawned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dispatch_event_timeout_ms;
+
+    #[test]
+    fn event_timeout_clamps_to_safe_cold_start_floor() {
+        assert_eq!(dispatch_event_timeout_ms(500), 2500);
+        assert_eq!(dispatch_event_timeout_ms(2000), 2500);
+        assert_eq!(dispatch_event_timeout_ms(3000), 3000);
+        assert_eq!(dispatch_event_timeout_ms(9000), 4000);
+    }
 }

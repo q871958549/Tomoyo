@@ -8,30 +8,70 @@ use crate::actions::{
 use crate::linux::ipc::schedule_on_ui;
 use crate::linux::shell_state::{with_current_core, AppCore};
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tomoyo_core::{
     is_safe_http_url, load_or_init_flows, run_flow_llm_transform, run_flow_pipeline,
     run_flow_pipeline_with_llm,
 };
 use tomoyo_protocol::{ActionKind, ClipboardSnapshot, OpenWebViewRequest, PluginEventKind, PluginEventPayload};
 
+static LAST_LINUX_CLIP_DEDUP: Mutex<Option<(u64, Instant)>> = Mutex::new(None);
+
+fn is_clip_image_ext(path: &str) -> bool {
+    std::path::Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "bmp" | "webp" | "gif")
+    })
+}
+
+fn should_dedup_clip(tag: u8, bytes: &[u8]) -> bool {
+    let mut h = 0xcbf29ce484222325u64 ^ (tag as u64);
+    for &b in bytes.iter().take(4096) {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h ^= bytes.len() as u64;
+    if let Ok(mut guard) = LAST_LINUX_CLIP_DEDUP.lock() {
+        if let Some((prev_h, prev_at)) = *guard
+            && prev_h == h
+            && prev_at.elapsed() < Duration::from_millis(150)
+        {
+            return true;
+        }
+        *guard = Some((h, Instant::now()));
+    }
+    false
+}
+
 impl AppCore {
     pub(super) fn on_clipboard_update(&mut self) {
         if self.suppress_clipboard.load(Ordering::Acquire) || is_clipboard_confidential() {
             return;
         }
-        if clipboard_has_rich_attachment() {
+        let sub_text = self.plugin_host.has_event_subscriber(PluginEventKind::ClipboardText);
+        let sub_img = self.plugin_host.has_event_subscriber(PluginEventKind::ClipboardImage);
+        let has_rich = clipboard_has_rich_attachment();
+        if has_rich {
             self.last_clip_snapshot = None;
             self.last_rich_clip_at = Some(Instant::now());
         }
-        let sub_text = self.plugin_host.has_event_subscriber(PluginEventKind::ClipboardText);
-        let sub_img = self.plugin_host.has_event_subscriber(PluginEventKind::ClipboardImage);
         let src = if sub_text || sub_img { clipboard_source_app_name() } else { String::new() };
-        if let Some(files) = read_clipboard_files() {
+        if sub_text
+            && let Some(files) = read_clipboard_files()
+        {
+            if sub_img
+                && has_rich
+                && files.len() == 1
+                && is_clip_image_ext(&files[0])
+                && let Some((path, w, h, digest)) = read_clipboard_image_png()
+            {
+                self.dispatch_clip_image_if_new(path, w, h, digest, src);
+                return;
+            }
             self.last_clip_snapshot = None;
             self.last_rich_clip_at = Some(Instant::now());
-            if sub_text {
+            let joined = files.join("\n");
+            if !should_dedup_clip(b'F', joined.as_bytes()) {
                 self.dispatch_clipboard_event(
                     PluginEventKind::ClipboardText,
                     serde_json::json!({ "kind": "files", "paths": files, "source_app": src }),
@@ -47,32 +87,36 @@ impl AppCore {
                 text: txt.chars().take(2048).collect(),
                 captured_at_unix: now,
             });
-            if sub_text {
+            if sub_text && !should_dedup_clip(b'T', txt.as_bytes()) {
                 self.dispatch_clipboard_event(
                     PluginEventKind::ClipboardText,
                     serde_json::json!({ "kind": "text", "text": txt, "source_app": src }),
                 );
             }
-        } else if let Some((path, w, h, digest)) = read_clipboard_image_png() {
-            self.last_clip_snapshot = None;
-            self.last_rich_clip_at = Some(Instant::now());
-            if sub_img {
-                self.dispatch_clipboard_event(
-                    PluginEventKind::ClipboardImage,
-                    serde_json::json!({
-                        "path": path, "width": w, "height": h, "digest": digest, "source_app": src
-                    }),
-                );
-            }
+        } else if sub_img && let Some((path, w, h, digest)) = read_clipboard_image_png() {
+            self.dispatch_clip_image_if_new(path, w, h, digest, src);
+        }
+    }
+
+    fn dispatch_clip_image_if_new(&mut self, path: String, w: u32, h: u32, digest: String, src: String) {
+        self.last_clip_snapshot = None;
+        self.last_rich_clip_at = Some(Instant::now());
+        if !should_dedup_clip(b'I', digest.as_bytes()) {
+            self.dispatch_clipboard_event(
+                PluginEventKind::ClipboardImage,
+                serde_json::json!({ "path": path, "width": w, "height": h, "digest": digest, "source_app": src }),
+            );
         }
     }
 
     fn dispatch_clipboard_event(&self, kind: PluginEventKind, data: serde_json::Value) {
         let host = Arc::clone(&self.plugin_host);
         let payload = PluginEventPayload::new(kind, data);
-        let _ = std::thread::Builder::new().name("tomoyo-clip-ev".into()).spawn(move || {
+        if let Err(e) = std::thread::Builder::new().name("tomoyo-clip-ev".into()).spawn(move || {
             let _ = host.dispatch_event(None, &payload);
-        });
+        }) {
+            tracing::warn!(error = %e, "Failed to spawn Linux clipboard event thread");
+        }
     }
 
     pub(super) fn execute_workflow(&mut self, flow_id: &str, input: &str) {

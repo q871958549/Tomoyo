@@ -62,9 +62,13 @@ char *tomoyo_linux_clipboard_get_text(void) {
     return copy;
 }
 
+static const char *WL_IMG_MIMES[] = { "image/png", "image/jpeg", "image/webp", "image/bmp" };
+
 int tomoyo_linux_clipboard_has_rich(void) {
     if (tomoyo_wl_clip_active()) {
-        return (tomoyo_wl_clip_has_mime("text/uri-list") || tomoyo_wl_clip_has_mime("image/png")) ? 1 : 0;
+        if (tomoyo_wl_clip_has_mime("text/uri-list")) return 1;
+        for (int i = 0; i < 4; i++) if (tomoyo_wl_clip_has_mime(WL_IMG_MIMES[i])) return 1;
+        return 0;
     }
     GtkClipboard *cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
     if (!cb) return 0;
@@ -115,17 +119,30 @@ char *tomoyo_linux_clipboard_get_uris(void) {
     return out;
 }
 
-uint8_t *tomoyo_linux_clipboard_get_wl_png(size_t *olen) {
-    if (!tomoyo_wl_clip_active() || !tomoyo_wl_clip_has_mime("image/png")) return NULL;
-    return tomoyo_wl_clip_read("image/png", olen);
+uint8_t *tomoyo_linux_clipboard_get_wl_image(int *out_kind, size_t *olen) {
+    if (out_kind) *out_kind = 0;
+    if (olen) *olen = 0;
+    if (!tomoyo_wl_clip_active()) return NULL;
+    for (int i = 0; i < 4; i++) {
+        if (!tomoyo_wl_clip_has_mime(WL_IMG_MIMES[i])) continue;
+        size_t len = 0;
+        uint8_t *buf = tomoyo_wl_clip_read(WL_IMG_MIMES[i], &len);
+        if (buf && len > 0) {
+            if (out_kind) *out_kind = i + 1;
+            if (olen) *olen = len;
+            return buf;
+        }
+        free(buf);
+    }
+    return NULL;
 }
 
 uint8_t *tomoyo_linux_clipboard_get_image_rgba(uint32_t *ow, uint32_t *oh, size_t *olen) {
     GdkPixbuf *pb = NULL;
     if (tomoyo_wl_clip_active()) {
-        if (!tomoyo_wl_clip_has_mime("image/png")) return NULL;
+        int kind = 0;
         size_t plen = 0;
-        uint8_t *pbuf = tomoyo_wl_clip_read("image/png", &plen);
+        uint8_t *pbuf = tomoyo_linux_clipboard_get_wl_image(&kind, &plen);
         if (!pbuf || plen == 0) { free(pbuf); return NULL; }
         GInputStream *is = g_memory_input_stream_new_from_data(pbuf, (gssize)plen, free);
         pb = gdk_pixbuf_new_from_stream(is, NULL, NULL);
@@ -138,7 +155,7 @@ uint8_t *tomoyo_linux_clipboard_get_image_rgba(uint32_t *ow, uint32_t *oh, size_
     if (!pb) return NULL;
     int w = gdk_pixbuf_get_width(pb), h = gdk_pixbuf_get_height(pb);
     int nc = gdk_pixbuf_get_n_channels(pb), rs = gdk_pixbuf_get_rowstride(pb);
-    if (w <= 0 || h <= 0 || w > 4096 || h > 4096) { g_object_unref(pb); return NULL; }
+    if (w <= 0 || h <= 0 || w > 24000 || h > 24000 || (uint64_t)w * (uint64_t)h > 64000000ULL) { g_object_unref(pb); return NULL; }
     size_t sz = (size_t)w * (size_t)h * 4;
     uint8_t *rgba = (uint8_t *)malloc(sz);
     if (!rgba) { g_object_unref(pb); return NULL; }

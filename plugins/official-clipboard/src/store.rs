@@ -18,8 +18,15 @@ use std::path::PathBuf;
 use std::sync::{Mutex, RwLock};
 
 pub const MAX_RAM_ITEMS: usize = 64;
-pub const MAX_ITEM_BYTES: usize = 16 * 1024;
+pub const MAX_ITEM_BYTES: usize = 64 * 1024;
 pub const MAX_DISK_IMAGES: usize = 50;
+
+fn run_sql_retry<F: FnMut() -> rusqlite::Result<usize>>(mut op: F) {
+    if let Err(e) = op() {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        if let Err(e2) = op() { eprintln!("official-clipboard sqlite write failed: {e} / {e2}"); }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -108,7 +115,7 @@ impl ClipboardStore {
         if let Some(db_lock) = &self.db
             && let Ok(conn) = db_lock.lock()
         {
-            let _ = conn.execute(
+            run_sql_retry(|| conn.execute(
                 "INSERT INTO clipboard_history (text, captured_at, pinned, kind, subtype, source_app)
                  VALUES (?1, ?2, 0, 'text', ?3, ?4)
                  ON CONFLICT(text) DO UPDATE SET
@@ -116,8 +123,8 @@ impl ClipboardStore {
                    subtype = excluded.subtype,
                    source_app = CASE WHEN excluded.source_app != '' THEN excluded.source_app ELSE clipboard_history.source_app END",
                 params![truncated, now, subtype.as_str(), src],
-            );
-            prune_sqlite_locked(&conn, self.max_persisted);
+            ));
+            prune_sqlite_locked(&conn, self.max_persisted, false);
         }
     }
 
@@ -167,7 +174,7 @@ impl ClipboardStore {
         if let Some(db_lock) = &self.db
             && let Ok(conn) = db_lock.lock()
         {
-            let _ = conn.execute(
+            run_sql_retry(|| conn.execute(
                 "INSERT INTO clipboard_history (text, captured_at, pinned, kind, subtype, image_path, img_w, img_h, source_app)
                  VALUES (?1, ?2, 0, 'image', 'image', ?3, ?4, ?5, ?6)
                  ON CONFLICT(text) DO UPDATE SET
@@ -175,8 +182,8 @@ impl ClipboardStore {
                    image_path = excluded.image_path,
                    source_app = CASE WHEN excluded.source_app != '' THEN excluded.source_app ELSE clipboard_history.source_app END",
                 params![key, now, path, width as i64, height as i64, src],
-            );
-            prune_sqlite_locked(&conn, self.max_persisted);
+            ));
+            prune_sqlite_locked(&conn, self.max_persisted, true);
         }
     }
 
@@ -206,13 +213,14 @@ impl ClipboardStore {
         if let Some(db_lock) = &self.db
             && let Ok(conn) = db_lock.lock()
         {
-            let _ = conn.execute(
+            run_sql_retry(|| conn.execute(
                 "INSERT INTO clipboard_history (text, captured_at, pinned, kind, subtype, file_paths, source_app)
                  VALUES (?1, ?2, 0, 'files', 'files', ?3, ?4)
-                 ON CONFLICT(text) DO UPDATE SET captured_at = excluded.captured_at, file_paths = excluded.file_paths",
+                 ON CONFLICT(text) DO UPDATE SET captured_at = excluded.captured_at, file_paths = excluded.file_paths,
+                   source_app = CASE WHEN excluded.source_app != '' THEN excluded.source_app ELSE clipboard_history.source_app END",
                 params![key, now, paths_json, src],
-            );
-            prune_sqlite_locked(&conn, self.max_persisted);
+            ));
+            prune_sqlite_locked(&conn, self.max_persisted, false);
         }
     }
 
@@ -380,7 +388,7 @@ impl ClipboardStore {
         let imported = if let Some(db_lock) = &self.db {
             let conn = db_lock.lock().map_err(|_| "数据库锁定失败".to_string())?;
             let n = import_records_locked(&conn, raw)?;
-            prune_sqlite_locked(&conn, self.max_persisted);
+            prune_sqlite_locked(&conn, self.max_persisted, false);
             n
         } else {
             0
@@ -421,5 +429,15 @@ impl ClipboardStore {
                 }
             }
         }
+    }
+
+    pub fn image_path_for_key(&self, key: &str) -> Option<String> {
+        if let Some(db_lock) = &self.db
+            && let Ok(conn) = db_lock.lock()
+            && let Ok(p) = conn.query_row("SELECT image_path FROM clipboard_history WHERE text = ?1 AND kind = 'image'", params![key], |r| r.get::<_, Option<String>>(0))
+            && p.is_some() { return p; }
+        self.history.read().ok()?.iter().find_map(|e| match &e.payload {
+            ClipboardPayload::Image { path, .. } if e.key == key => Some(path.clone()), _ => None
+        })
     }
 }

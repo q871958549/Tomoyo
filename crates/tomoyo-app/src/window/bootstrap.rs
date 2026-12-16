@@ -156,8 +156,10 @@ impl AppShell {
         let mut clip_listener_active = false;
         let tray = if install_tray_and_hotkey {
             if has_clip_subs {
-                unsafe { let _ = AddClipboardFormatListener(hwnd); }
-                clip_listener_active = true;
+                clip_listener_active = unsafe { AddClipboardFormatListener(hwnd).is_ok() };
+                if !clip_listener_active {
+                    tracing::warn!("Initial AddClipboardFormatListener failed; will retry on session restore");
+                }
             }
             let (active, conflict, plug_hks, flow_hks) = register_all_hotkeys(hwnd, &cfg_snap, &plugin_host);
             hotkey_label = active;
