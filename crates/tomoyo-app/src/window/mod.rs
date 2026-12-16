@@ -7,6 +7,7 @@ mod consts;
 mod context_card;
 mod events;
 mod filter_dialog;
+mod filter_dialog_show;
 mod filter_dialog_ui;
 mod flow_exec;
 pub(crate) mod hotkey_avoid;
@@ -28,6 +29,7 @@ mod translate_ctrl;
 mod updater_ctrl;
 mod wndproc;
 mod wndproc_mouse;
+mod wndproc_mouse_extra;
 
 pub(super) use consts::*;
 use crate::preview_loader::AsyncPreviewLoader;

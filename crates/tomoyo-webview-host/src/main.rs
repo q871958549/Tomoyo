@@ -49,6 +49,8 @@ mod store_index;
 #[cfg(windows)]
 mod win_host;
 #[cfg(windows)]
+mod win_icons;
+#[cfg(windows)]
 mod win_msg;
 #[cfg(windows)]
 mod win_theme;

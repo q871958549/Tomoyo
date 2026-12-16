@@ -6,6 +6,8 @@ mod organizers;
 mod scanner;
 #[cfg(not(target_os = "linux"))]
 mod uwp_reg;
+#[cfg(not(target_os = "linux"))]
+mod uwp_uninstall;
 mod watcher;
 mod watcher_filter;
 
@@ -23,7 +25,9 @@ use tomoyo_protocol::{
     SearchFilter,
 };
 #[cfg(not(target_os = "linux"))]
-use uwp_reg::{push_windows_builtin_apps, scan_apps_folder, scan_registry_app_paths, scan_registry_uninstall};
+use uwp_reg::{scan_apps_folder, scan_registry_app_paths};
+#[cfg(not(target_os = "linux"))]
+use uwp_uninstall::{push_windows_builtin_apps, scan_registry_uninstall};
 use watcher::AppDirWatcher;
 
 #[derive(Debug, Clone)]

@@ -85,6 +85,8 @@ mod pin_window;
 mod region_prefs;
 mod save_dialog;
 mod screen;
+#[cfg(windows)]
+mod screen_win;
 mod snap_detect;
 mod snap_motion;
 #[cfg(windows)]

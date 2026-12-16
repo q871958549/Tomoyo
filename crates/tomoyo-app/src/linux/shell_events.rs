@@ -136,13 +136,8 @@ pub unsafe extern "C" fn on_key_cb(ctx: *mut c_void, keyval: u32, state: u32) ->
     let shift = (state & (1 << 0)) != 0;
     let alt = (state & (1 << 3)) != 0;
 
-    if ctrl && keyval == 0x002C {
-        st.open_settings_center();
-        return 1;
-    }
-    if ctrl && shift && matches!(keyval, 0x0070 | 0x0050) && st.trigger_selected_action_by_id("pin") {
-        return 1;
-    }
+    if ctrl && keyval == 0x002C { st.open_settings_center(); return 1; }
+    if ctrl && shift && matches!(keyval, 0x0070 | 0x0050) && st.trigger_selected_action_by_id("pin") { return 1; }
     if ctrl && !shift && matches!(keyval, 0x0070 | 0x0050) {
         st.preview_enabled = !st.preview_enabled;
         st.cached_preview_id = None;
@@ -152,16 +147,10 @@ pub unsafe extern "C" fn on_key_cb(ctx: *mut c_void, keyval: u32, state: u32) ->
         return 1;
     }
     if ctrl && !shift && !alt && matches!(keyval, 0x0065 | 0x0045) {
-        if !st.trigger_selected_action_by_id("edit_workbench") {
-            st.open_clipboard_plugin_ui_if_installed();
-        }
+        if !st.trigger_selected_action_by_id("edit_workbench") { st.open_clipboard_plugin_ui_if_installed(); }
         return 1;
     }
-    if ctrl && !shift && !alt && matches!(keyval, 0x0064 | 0x0044)
-        && st.trigger_selected_action_by_id("delete")
-    {
-        return 1;
-    }
+    if ctrl && !shift && !alt && matches!(keyval, 0x0064 | 0x0044) && st.trigger_selected_action_by_id("delete") { return 1; }
     if ctrl && !shift && !alt && matches!(keyval, 0x0063 | 0x0043) && st.current_query.is_empty() {
         if let Some(txt) = st.results.get(st.selected).and_then(|i| i.copy_text.as_deref()).map(str::to_string)
             && crate::actions::set_clipboard_text(&txt)
@@ -171,25 +160,17 @@ pub unsafe extern "C" fn on_key_cb(ctx: *mut c_void, keyval: u32, state: u32) ->
         return 1;
     }
     if ctrl && matches!(keyval, 0x006B | 0x004B) {
-        if !st.results.is_empty() {
-            st.action_menu_open = !st.action_menu_open;
-            st.selected_action = 0;
-            st.invalidate();
-        }
+        if !st.results.is_empty() { st.action_menu_open = !st.action_menu_open; st.selected_action = 0; st.invalidate(); }
         return 1;
     }
     if ctrl && keyval == 0xFF09 {
         let tabs = st.visible_filter_tabs();
-        let next = st.active_filter.cycle_visible(&tabs, !shift);
-        st.set_active_filter(next);
+        st.set_active_filter(st.active_filter.cycle_visible(&tabs, !shift));
         return 1;
     }
     if ctrl && (0x0031..=0x0039).contains(&keyval) {
-        let idx = (keyval - 0x0031) as usize;
         let tabs = st.visible_filter_tabs();
-        if let Some(t) = tabs.get(idx) {
-            st.set_active_filter(t.filter);
-        }
+        if let Some(t) = tabs.get((keyval - 0x0031) as usize) { st.set_active_filter(t.filter); }
         return 1;
     }
     if alt && (0x0031..=0x0039).contains(&keyval) {
@@ -213,7 +194,7 @@ pub unsafe extern "C" fn on_key_cb(ctx: *mut c_void, keyval: u32, state: u32) ->
         0xFF52 | 0xFF54 => {
             let up = keyval == 0xFF52;
             if st.action_menu_open {
-                let n = st.results.get(st.selected).map(|r| r.actions.len().min(6)).unwrap_or(1);
+                let n = st.results.get(st.selected).map(|r| r.actions.len().clamp(1, 6)).unwrap_or(1);
                 st.selected_action = if up { (st.selected_action + n - 1) % n } else { (st.selected_action + 1) % n };
             } else if !st.results.is_empty() {
                 st.selected = if up { (st.selected + st.results.len() - 1) % st.results.len() } else { (st.selected + 1) % st.results.len() };

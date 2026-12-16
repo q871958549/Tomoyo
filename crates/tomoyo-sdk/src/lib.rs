@@ -56,10 +56,15 @@ pub trait TomoyoPlugin {
 pub fn run<P: TomoyoPlugin>(plugin: P) {
     let stdin = io::stdin();
     let stdout = io::stdout();
-    let mut out = io::BufWriter::new(stdout.lock());
+    let out = io::BufWriter::new(stdout.lock());
+    run_with_io(plugin, stdin.lock(), out);
+}
+
+/// Runs the JSON-RPC 2.0 plugin loop against caller-supplied `BufRead` / `Write` streams.
+pub fn run_with_io<P: TomoyoPlugin, R: BufRead, W: Write>(plugin: P, reader: R, mut out: W) {
     let meta = plugin.meta();
 
-    for line in stdin.lock().lines() {
+    for line in reader.lines() {
         let Ok(line) = line else { break };
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -135,4 +140,74 @@ fn write_response<W: Write>(out: &mut W, resp: &JsonRpcResponse) -> io::Result<(
     out.write_all(json.as_bytes())?;
     out.write_all(b"\n")?;
     out.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    struct EchoPlugin;
+    impl TomoyoPlugin for EchoPlugin {
+        fn meta(&self) -> PluginMeta {
+            PluginMeta::new("Echo", "1.2.3")
+        }
+        fn query(&self, ctx: &QueryContext) -> Vec<ResultItem> {
+            vec![ResultItem {
+                id: format!("id:{}", ctx.trimmed),
+                provider_id: "test".into(),
+                title: ctx.trimmed.clone(),
+                subtitle: String::new(),
+                category: ResultCategory::Plugin,
+                score: 100,
+                icon: IconSpec::Monogram("E".into()),
+                badge: None,
+                copy_text: None,
+                actions: vec![],
+                preview: None,
+            }]
+        }
+        fn execute(&self, req: &ExecuteRequest) -> ExecuteResponse {
+            ExecuteResponse { toast: Some(format!("exec:{}", req.action_id)), ..Default::default() }
+        }
+        fn on_event(&self, ev: &PluginEventPayload) -> ExecuteResponse {
+            ExecuteResponse { toast: Some(format!("ev:{:?}", ev.event)), ..Default::default() }
+        }
+        fn call(&self, req: &PluginCallRequest) -> Result<serde_json::Value, String> {
+            if req.method == "ping" { Ok(serde_json::json!({ "pong": req.params })) }
+            else { Err(format!("no method {}", req.method)) }
+        }
+    }
+
+    #[test]
+    fn jsonrpc_roundtrip_covers_all_methods_errors_and_shutdown() {
+        let reqs = [
+            serde_json::json!({"jsonrpc":"2.0","id":1,"method":METHOD_HANDSHAKE,"params":{}}).to_string(),
+            serde_json::json!({"jsonrpc":"2.0","id":2,"method":METHOD_QUERY,"params":QueryContext::new("hi", 1, 5)}).to_string(),
+            serde_json::json!({"jsonrpc":"2.0","id":3,"method":METHOD_QUERY,"params":"bad"}).to_string(),
+            serde_json::json!({"jsonrpc":"2.0","id":4,"method":METHOD_EXECUTE,"params":{"action_id":"act","payload":{}}}).to_string(),
+            serde_json::json!({"jsonrpc":"2.0","id":5,"method":METHOD_EVENT,"params":{"event":"clipboard_text","data":{}}}).to_string(),
+            serde_json::json!({"jsonrpc":"2.0","id":6,"method":METHOD_CALL,"params":{"method":"ping","params":42}}).to_string(),
+            serde_json::json!({"jsonrpc":"2.0","id":7,"method":METHOD_CALL,"params":{"method":"boom","params":{}}}).to_string(),
+            "{not json".to_string(),
+            serde_json::json!({"jsonrpc":"2.0","id":8,"method":"unknown/x","params":{}}).to_string(),
+            serde_json::json!({"jsonrpc":"2.0","id":9,"method":METHOD_SHUTDOWN,"params":{}}).to_string(),
+            serde_json::json!({"jsonrpc":"2.0","id":10,"method":METHOD_HANDSHAKE,"params":{}}).to_string(),
+        ];
+        let input = format!("{}\n\n", reqs.join("\n"));
+        let mut out = Vec::new();
+        run_with_io(EchoPlugin, Cursor::new(input.as_bytes()), &mut out);
+        let resps: Vec<serde_json::Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(resps.len(), 10, "line after shutdown must not run");
+        assert_eq!(resps[0]["result"]["name"], "Echo");
+        assert_eq!(resps[1]["result"]["items"][0]["id"], "id:hi");
+        assert_eq!(resps[2]["error"]["code"], -32602);
+        assert_eq!(resps[3]["result"]["toast"], "exec:act");
+        assert_eq!(resps[4]["result"]["toast"], "ev:ClipboardText");
+        assert_eq!(resps[5]["result"]["pong"], 42);
+        assert_eq!(resps[6]["error"]["code"], -32000);
+        assert_eq!(resps[7]["error"]["code"], -32700);
+        assert_eq!(resps[8]["error"]["code"], -32601);
+        assert_eq!(resps[9]["id"], 9);
+    }
 }

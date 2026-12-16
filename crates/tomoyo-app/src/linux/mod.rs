@@ -5,6 +5,7 @@ mod hotkey_avoid;
 mod hotkeys;
 mod hotkeys_sync;
 mod ipc;
+mod pango_text;
 mod portal_hotkeys;
 mod render_pango;
 mod render_sidebar;

@@ -213,35 +213,23 @@ impl OverlayState {
             }
             ToolbarCmd::ShapeFilled(f) => {
                 self.shape_filled = f;
-                if let Some(sel_i) = self.stack.selected.filter(|&i| i < self.stack.items().len()) {
-                    let changed = matches!(
-                        &self.stack.items()[sel_i],
-                        Annotation::Rect { filled, .. } | Annotation::Ellipse { filled, .. } if *filled != f
-                    );
-                    if changed {
-                        self.stack.save_undo_snapshot();
-                        match &mut self.stack.items_mut()[sel_i] {
-                            Annotation::Rect { filled, .. } | Annotation::Ellipse { filled, .. } => {
-                                *filled = f;
-                            }
-                            _ => {}
-                        }
+                if let Some(sel_i) = self.stack.selected.filter(|&i| i < self.stack.items().len())
+                    && matches!(&self.stack.items()[sel_i], Annotation::Rect { filled, .. } | Annotation::Ellipse { filled, .. } if *filled != f)
+                {
+                    self.stack.save_undo_snapshot();
+                    match &mut self.stack.items_mut()[sel_i] {
+                        Annotation::Rect { filled, .. } | Annotation::Ellipse { filled, .. } => *filled = f,
+                        _ => {}
                     }
                 }
             }
             ToolbarCmd::MosaicBlur(b) => {
                 self.mosaic_blur = b;
-                if let Some(sel_i) = self.stack.selected.filter(|&i| i < self.stack.items().len()) {
-                    let changed = matches!(
-                        &self.stack.items()[sel_i],
-                        Annotation::Mosaic { blur, .. } if *blur != b
-                    );
-                    if changed {
-                        self.stack.save_undo_snapshot();
-                        if let Annotation::Mosaic { blur, .. } = &mut self.stack.items_mut()[sel_i] {
-                            *blur = b;
-                        }
-                    }
+                if let Some(sel_i) = self.stack.selected.filter(|&i| i < self.stack.items().len())
+                    && matches!(&self.stack.items()[sel_i], Annotation::Mosaic { blur, .. } if *blur != b)
+                {
+                    self.stack.save_undo_snapshot();
+                    if let Annotation::Mosaic { blur, .. } = &mut self.stack.items_mut()[sel_i] { *blur = b; }
                 }
             }
             ToolbarCmd::Undo => {

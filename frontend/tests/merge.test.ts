@@ -50,6 +50,19 @@ describe('Merge Studio WebView UI', () => {
 
     expect(calls.some((c) => c.method === 'execute_merge' && c.params.copy === true && c.params.save === true)).toBe(true);
     expect(document.querySelectorAll('select').length).toBe(0);
+
+    // Selecting transparent background and then switching to JPG disables transparent & falls back to #FFFFFF.
+    const transBtn = [...document.querySelectorAll<HTMLButtonElement>('button.mchip')].find((b) => b.textContent?.includes('透明'))!;
+    transBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+    flushSync();
+    const jpgBtn = [...document.querySelectorAll<HTMLButtonElement>('button.mchip')].find((b) => b.textContent?.includes('JPG 轻量'))!;
+    jpgBtn.click();
+    await new Promise((r) => setTimeout(r, 150));
+    flushSync();
+    expect(transBtn.disabled).toBe(true);
+    expect(calls.some((c) => c.method === 'render_preview' && c.params.format === 'jpg' && c.params.bg === '#FFFFFF')).toBe(true);
+
     unmount(app);
   });
 });

@@ -1,6 +1,8 @@
 //! Hot-reloadable `config.toml`, hotkey parser, and cross-platform login autostart management.
 
 mod autostart;
+#[cfg(windows)]
+mod autostart_win;
 mod capture;
 mod capture_hotkeys;
 mod hotkey;

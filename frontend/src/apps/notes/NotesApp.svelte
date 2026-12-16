@@ -9,6 +9,10 @@
   import NotesEditor from './NotesEditor.svelte';
   import NotesList from './NotesList.svelte';
   import NotesSidebar from './NotesSidebar.svelte';
+  import {
+    buildNoteContextMenu, buildSaveSnapshot, dispatchNoteCtxAction, findNoteByTarget,
+    handleNotesKeydown, relTime, type SaveSnapshot,
+  } from './notesHelpers';
   import type { EditorViewMode, NoteFilter, NoteItem, NoteMutateRes, NotesListRes, TagCount } from './types';
 
   let notes = $state<NoteItem[]>([]);
@@ -47,23 +51,8 @@
     dirty = false;
   }
 
-  interface SaveSnapshot {
-    file_name: string;
-    title: string;
-    body: string;
-    tags: string[];
-    pinned: boolean;
-  }
-
   function snapshotCurrent(): SaveSnapshot | null {
-    if (!current || current.archived) return null;
-    return {
-      file_name: current.file_name,
-      title: titleDraft.trim() || '未命名备忘',
-      body: bodyDraft,
-      tags: [...tagsDraft],
-      pinned: current.pinned,
-    };
+    return buildSaveSnapshot(current, titleDraft, bodyDraft, tagsDraft);
   }
 
   function selectNote(fileName: string) {
@@ -235,9 +224,7 @@
   async function openWikiLink(target: string) {
     const clean = target.trim();
     if (!clean) return;
-    const allHit = notes.find(
-      (n) => n.file_name.toLowerCase() === clean.toLowerCase() || n.title.toLowerCase() === clean.toLowerCase(),
-    );
+    const allHit = findNoteByTarget(notes, clean);
     if (allHit) {
       selectNote(allHit.file_name);
       return;
@@ -247,9 +234,7 @@
       activeTag = '';
       query = '';
       await reloadList();
-      const refreshedHit = notes.find(
-        (n) => n.file_name.toLowerCase() === clean.toLowerCase() || n.title.toLowerCase() === clean.toLowerCase(),
-      );
+      const refreshedHit = findNoteByTarget(notes, clean);
       if (refreshedHit) {
         selectNote(refreshedHit.file_name);
         return;
@@ -269,76 +254,33 @@
     }
   }
 
-  function relTime(ts: number): string {
-    if (!ts) return '-';
-    const diff = Math.max(0, Math.floor(Date.now() / 1000) - ts);
-    if (diff < 60) return '刚刚';
-    if (diff < 3600) return `${Math.floor(diff / 60)}分前`;
-    if (diff < 86400) return `${Math.floor(diff / 3600)}小时前`;
-    const d = new Date(ts * 1000);
-    return `${d.getMonth() + 1}-${d.getDate()}`;
-  }
-
-  let ctxItems = $derived.by<ContextMenuItem[]>(() => {
-    const it = ctx.item;
-    if (!it) return [];
-    return [
-      { id: 'paste', label: '复制并贴回原窗口' },
-      { id: 'copy', label: '仅复制 Markdown' },
-      { id: 'pin', label: it.pinned ? '取消置顶' : '置顶备忘', checked: it.pinned, disabled: it.archived },
-      { id: 'open', label: '用系统默认程序打开' },
-      { id: 'archive', label: it.archived ? '从归档恢复' : '移入归档箱' },
-      { id: 'sep', label: '', separator: true },
-      { id: 'delete', label: deleteArmedFile === it.file_name ? '再次点击确认删除' : '永久删除', danger: true },
-    ];
-  });
+  let ctxItems = $derived.by<ContextMenuItem[]>(() => buildNoteContextMenu(ctx.item, deleteArmedFile));
 
   function onCtxSelect(id: string) {
-    const it = ctx.item;
-    if (!it) return;
-    if (id === 'paste') postHost({ cmd: 'copy_and_paste', text: it.body });
-    else if (id === 'copy') { postHost({ cmd: 'copy_text', text: it.body }); toast = '✓ 已复制 Markdown'; }
-    else if (id === 'pin') void togglePin(it.file_name);
-    else if (id === 'open') postHost({ cmd: 'open_path', path: it.path });
-    else if (id === 'archive') void archiveOrRestore(it);
-    else if (id === 'delete') void deleteNote(it);
+    dispatchNoteCtxAction(id, ctx.item, {
+      onToast: (m) => (toast = m),
+      onTogglePin: (f) => { void togglePin(f); },
+      onArchiveOrRestore: (it) => { void archiveOrRestore(it); },
+      onDelete: (it) => { void deleteNote(it); },
+    });
   }
 
   onMount(() => {
     installErrorTelemetry('notes_workbench');
     applyThemeClass(window.tomoyo?.theme || 'dark');
     void reloadList(window.tomoyo?.initialQuery || '');
-    window.tomoyo?.onEnter?.((action) => {
-      void reloadList(action?.payload || '');
-    });
+    window.tomoyo?.onEnter?.((action) => { void reloadList(action?.payload || ''); });
 
-    const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      const inEditor = tag === 'TEXTAREA' || tag === 'INPUT';
-      if (e.ctrlKey && e.key.toLowerCase() === 'n') {
-        e.preventDefault();
-        void createNote({});
-      } else if (e.ctrlKey && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        void flushSave();
-      } else if (e.ctrlKey && e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        searchEl?.focus();
-        searchEl?.select();
-      } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 't') {
-        e.preventDefault();
-        topmostActive = !topmostActive;
-        postHost({ cmd: 'toggle_pin_topmost' });
-      } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !inEditor && notes.length > 0) {
-        e.preventDefault();
-        const curIdx = notes.findIndex((n) => n.file_name === selectedFile);
-        const delta = e.key === 'ArrowDown' ? 1 : -1;
-        const nextIdx = curIdx < 0 ? 0 : (curIdx + delta + notes.length) % notes.length;
-        selectNote(notes[nextIdx].file_name);
-      } else if (e.key === 'Escape' && !e.defaultPrevented) {
-        void requestClose();
-      }
-    };
+    const onKey = (e: KeyboardEvent) => handleNotesKeydown(e, {
+      notes,
+      selectedFile,
+      focusSearch: () => { searchEl?.focus(); searchEl?.select(); },
+      onCreate: () => { void createNote({}); },
+      onSave: () => { void flushSave(); },
+      onToggleTopmost: () => { topmostActive = !topmostActive; postHost({ cmd: 'toggle_pin_topmost' }); },
+      onSelect: selectNote,
+      onClose: () => { void requestClose(); },
+    });
     window.addEventListener('keydown', onKey);
     return () => { window.removeEventListener('keydown', onKey); };
   });

@@ -11,6 +11,7 @@ mod host_bridge;
 pub mod job;
 pub mod permissions;
 pub mod process;
+mod process_resolve;
 mod runtime;
 mod search_meta;
 pub mod v2_support;
