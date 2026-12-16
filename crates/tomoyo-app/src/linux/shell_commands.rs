@@ -15,11 +15,12 @@ use std::time::Duration;
 use tomoyo_core::{
     download_and_verify_release_asset_with_progress, is_autostart_enabled, is_safe_http_url,
     launch_verified_update_installer, set_autostart_enabled, TomoyoConfig, UpdateStatus,
+    PLUGIN_CLIPBOARD,
 };
 use tomoyo_plugin_host::ActivePluginHotkey;
 use tomoyo_protocol::{
-    ActionKind, ExecuteResponse, InternalCommandKind, Permission, PluginEventKind,
-    PluginEventPayload,
+    ActionKind, ExecuteResponse, InternalCommandKind, OpenWebViewRequest, Permission,
+    PluginEventKind, PluginEventPayload,
 };
 
 impl AppCore {
@@ -112,6 +113,28 @@ impl AppCore {
             InternalCommandKind::CopyFileContents { path } => { match crate::actions::copy_file_contents_bounded(&path) { Ok(n) => self.show_toast(&format!("已复制文件文本 ({n} B)")), Err(e) => self.show_toast(&e) } }
             InternalCommandKind::ComputeFileSha256 { path } => { match crate::actions::compute_file_sha256_bounded(&path) { Ok(h) => { let _ = set_clipboard_text(&h); self.show_toast(&format!("SHA-256 已复制: {h}")); } Err(e) => self.show_toast(&e) } }
             InternalCommandKind::RunFlow { flow_id, input } => self.execute_workflow(&flow_id, &input),
+        }
+    }
+
+    pub(super) fn trigger_selected_action_by_id(&mut self, action_id: &str) -> bool {
+        let Some(idx) = self
+            .results
+            .get(self.selected)
+            .and_then(|it| it.actions.iter().position(|a| a.id == action_id))
+        else {
+            return false;
+        };
+        self.execute_selected(idx);
+        true
+    }
+
+    pub(super) fn open_clipboard_plugin_ui_if_installed(&mut self) {
+        let req = OpenWebViewRequest::default();
+        if let Some(wv) = self.plugin_host.resolve_webview_open(PLUGIN_CLIPBOARD, &req) {
+            let out = execute_action(&wv, "hotkey:clip_ui", &self.plugin_host, self.theme.is_dark);
+            self.apply_action_outcome(out);
+        } else {
+            self.set_query_text("cb ");
         }
     }
 

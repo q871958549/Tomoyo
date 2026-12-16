@@ -41,8 +41,8 @@ pub use paths::{
     validate_scan_dir,
 };
 pub use sanitize::{
-    is_safe_http_url, is_valid_github_repo, sanitize_config, validate_web_search, MAX_EXTRA_DIRS,
-    MAX_SCAN_DEPTH,
+    is_safe_http_url, is_valid_github_repo, percent_encode_query, sanitize_config,
+    validate_web_search, MAX_EXTRA_DIRS, MAX_SCAN_DEPTH,
 };
 pub use tomoyo_protocol::CustomFilterTab;
 

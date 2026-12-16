@@ -11,7 +11,7 @@ use crate::super_panel::{
 };
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
-use tomoyo_core::{data_dir, is_safe_http_url, PLUGIN_TRANSLATE};
+use tomoyo_core::{data_dir, is_safe_http_url, percent_encode_query, PLUGIN_TRANSLATE};
 use tomoyo_protocol::{ActionKind, AttachedContext, OpenWebViewRequest};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -387,17 +387,4 @@ fn write_last_translate_request(text: &str, target_lang: &str) {
     let _ = std::fs::write(dir.join("last_translate_req.json"), body);
 }
 
-fn percent_encode_query(input: &str) -> String {
-    let mut out = String::with_capacity(input.len() * 2);
-    for b in input.trim().bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
-            b' ' => out.push('+'),
-            _ => {
-                use std::fmt::Write;
-                let _ = write!(out, "%{b:02X}");
-            }
-        }
-    }
-    out
-}
+

@@ -55,14 +55,29 @@ impl Provider for CalcProvider {
                     return out;
                 }
                 "b64" => {
+                    let raw = ctx.args.trim();
+                    if raw.is_empty() {
+                        out.push(hint_card("calc:b64:hint", "b64 <文本>", "输入要编码为 Base64 的文本内容 (Enter 补全)", "B64", "b64 ", 9_500));
+                        return out;
+                    }
                     let encoded = base64::engine::general_purpose::STANDARD.encode(ctx.args.as_bytes());
                     out.push(copy_card("calc:b64", &encoded, "Base64 Encoded (Enter to copy)", "B64", 9_600));
                     return out;
                 }
                 "b64d" => {
-                    if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(ctx.args.trim()) {
-                        let decoded = String::from_utf8_lossy(&bytes).into_owned();
-                        out.push(copy_card("calc:b64d", &decoded, "Base64 Decoded (Enter to copy)", "B64", 9_600));
+                    let raw = ctx.args.trim();
+                    if raw.is_empty() {
+                        out.push(hint_card("calc:b64d:hint", "b64d <Base64 字符串>", "输入待解码的 Base64 内容 (Enter 补全)", "B64", "b64d ", 9_500));
+                        return out;
+                    }
+                    match base64::engine::general_purpose::STANDARD.decode(raw) {
+                        Ok(bytes) => {
+                            let decoded = String::from_utf8_lossy(&bytes).into_owned();
+                            out.push(copy_card("calc:b64d", &decoded, "Base64 Decoded (Enter to copy)", "B64", 9_600));
+                        }
+                        Err(e) => {
+                            out.push(hint_card("calc:b64d:err", "无效 Base64 编码", &format!("解码失败：{e} · 请检查字符与 '=' 补位"), "ERR", &ctx.raw, 9_400));
+                        }
                     }
                     return out;
                 }
@@ -274,6 +289,22 @@ fn copy_card(id: &str, title: &str, subtitle: &str, badge: &str, score: i64) -> 
     }
 }
 
+fn hint_card(id: &str, title: &str, subtitle: &str, badge: &str, fill: &str, score: i64) -> ResultItem {
+    ResultItem {
+        id: id.into(),
+        provider_id: "builtin.calc".into(),
+        title: title.into(),
+        subtitle: subtitle.into(),
+        category: ResultCategory::Calc,
+        score,
+        icon: IconSpec::Monogram("=".into()),
+        badge: Some(badge.into()),
+        copy_text: None,
+        actions: vec![ActionSpec { id: "fill".into(), label: "编辑表达式".into(), shortcut: Some("Enter".into()), kind: ActionKind::FillQuery { query: fill.into() } }],
+        preview: None,
+    }
+}
+
 fn eval_math_item(expr: &str, score: i64) -> Option<ResultItem> {
     let val = eval_expr(expr)?;
     if !val.is_finite() {
@@ -281,11 +312,50 @@ fn eval_math_item(expr: &str, score: i64) -> Option<ResultItem> {
     }
     let formatted = format_number(val);
     let mut subtitle = format!("{expr} = {formatted}  (Enter to copy)");
+    let mut extra_actions = Vec::new();
     if val.fract() == 0.0 && val >= 0.0 && val <= (u64::MAX as f64) {
         let int_v = val as u64;
         if int_v <= 0xFFFF_FFFF {
-            subtitle = format!("{expr} = {formatted}  ·  0x{int_v:X}  ·  0b{int_v:b}");
+            let hex = format!("0x{int_v:X}");
+            let bin = format!("0b{int_v:b}");
+            subtitle = format!("{expr} = {formatted}  ·  {hex}  ·  {bin}");
+            extra_actions.push(ActionSpec {
+                id: "copy_hex".into(),
+                label: format!("复制 Hex ({hex})"),
+                shortcut: None,
+                kind: ActionKind::CopyText { text: hex, paste_immediately: false },
+            });
+            extra_actions.push(ActionSpec {
+                id: "copy_bin".into(),
+                label: format!("复制 Bin ({bin})"),
+                shortcut: None,
+                kind: ActionKind::CopyText { text: bin, paste_immediately: false },
+            });
         }
     }
-    Some(copy_card("calc:result", &formatted, &subtitle, "CALC", score))
+    let mut item = copy_card("calc:result", &formatted, &subtitle, "CALC", score);
+    item.actions.extend(extra_actions);
+    Some(item)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn b64_empty_and_b64d_invalid_give_feedback_and_math_exposes_hex_bin() {
+        let p = CalcProvider::new();
+        let empty_enc = p.query(&QueryContext::new("b64 ", 1, 10).with_keyword("b64", ""));
+        assert_eq!(empty_enc.len(), 1);
+        assert_eq!(empty_enc[0].id, "calc:b64:hint");
+
+        let bad_dec = p.query(&QueryContext::new("b64d !!!", 1, 10).with_keyword("b64d", "!!!"));
+        assert_eq!(bad_dec.len(), 1);
+        assert_eq!(bad_dec[0].id, "calc:b64d:err");
+
+        let math = p.query(&QueryContext::new("=255", 1, 10).with_keyword("=", "255"));
+        assert_eq!(math.len(), 1);
+        assert!(math[0].actions.iter().any(|a| a.id == "copy_hex" && a.label.contains("0xFF")));
+        assert!(math[0].actions.iter().any(|a| a.id == "copy_bin" && a.label.contains("0b11111111")));
+    }
 }

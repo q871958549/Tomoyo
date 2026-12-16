@@ -14,10 +14,13 @@ pub(crate) fn build_prefix_query(
     search_text: &str,
     filter: SearchFilter,
     extra_filter: &str,
+    custom_expr: Option<&str>,
     expanded: bool,
 ) -> String {
     let mut parts = vec![format!("startwith:{search_text}")];
     if let Some(expr) = filter.everything_expr() {
+        parts.push(expr.to_string());
+    } else if let Some(expr) = custom_expr.map(str::trim).filter(|s| !s.is_empty()) {
         parts.push(expr.to_string());
     }
     if expanded && !extra_filter.trim().is_empty() {
@@ -228,5 +231,12 @@ mod tests {
                 .is_empty(),
             "global 2-char ASCII should skip Everything IPC"
         );
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn prefix_fallback_preserves_custom_tab_filter() {
+        let q = build_prefix_query("rep", SearchFilter::Custom(0), " !node_modules ", Some("ext:pdf;docx"), true);
+        assert_eq!(q, "startwith:rep ext:pdf;docx !node_modules");
     }
 }

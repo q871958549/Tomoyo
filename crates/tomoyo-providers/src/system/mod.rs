@@ -23,6 +23,7 @@ use std::sync::{Arc, RwLock};
 use super_match::build_super_match_items;
 use tomoyo_core::{
     score_match, ExternalPluginBridge, IndexedText, Lang, Provider, TomoyoConfig, UpdateManager,
+    PLUGIN_CAPTURE, PLUGIN_OCR,
 };
 use tomoyo_protocol::{
     ActionKind, ActionSpec, IconSpec, InternalCommandKind, QueryContext, ResultCategory,
@@ -230,7 +231,17 @@ impl Provider for SystemProvider {
     }
 
     fn query(&self, ctx: &QueryContext) -> Vec<ResultItem> {
-        let lang = self.config.read().map(|c| c.lang()).unwrap_or(Lang::Zh);
+        let (lang, has_capture, has_ocr) = self
+            .config
+            .read()
+            .map(|c| {
+                (
+                    c.lang(),
+                    c.is_plugin_enabled(PLUGIN_CAPTURE),
+                    c.is_plugin_enabled(PLUGIN_OCR),
+                )
+            })
+            .unwrap_or((Lang::Zh, true, true));
 
         if let Some(attached) = &ctx.attached {
             let mut out = build_super_match_items(
@@ -238,6 +249,7 @@ impl Provider for SystemProvider {
                 attached,
                 &ctx.trimmed,
                 self.plugin_bridge.as_deref(),
+                (has_capture, has_ocr),
                 lang,
             );
             if !ctx.trimmed.trim().is_empty()

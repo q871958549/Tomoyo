@@ -44,7 +44,11 @@ impl AppCore {
     }
 
     pub(super) fn is_preview_visible(&self) -> bool {
-        self.preview_enabled && !self.results.is_empty() && !self.action_menu_open
+        self.preview_enabled
+            && !self.results.is_empty()
+            && !self.action_menu_open
+            && (self.cached_preview.is_some()
+                || self.results.get(self.selected).is_some_and(|i| i.preview.is_some()))
     }
 
     pub(super) fn is_filter_bar_visible(&self) -> bool {

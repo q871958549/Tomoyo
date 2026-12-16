@@ -3,7 +3,6 @@
 //! Anti-Bloat Invariant: ZERO large binary reads or Base64 allocations during `query()`.
 
 use super::super_match_images::{append_single_image_file_actions, build_multi_image_super_match};
-use sha2::{Digest, Sha256};
 use std::path::Path;
 use tomoyo_core::image_decode::is_supported_image_path;
 use tomoyo_core::{score_match, ExternalPluginBridge, IndexedText, Lang, PLUGIN_CAPTURE};
@@ -17,8 +16,10 @@ pub fn build_super_match_items(
     attached: &AttachedContext,
     filter: &str,
     bridge: Option<&dyn ExternalPluginBridge>,
+    plugins_enabled: (bool, bool),
     lang: Lang,
 ) -> Vec<ResultItem> {
+    let (has_capture, has_ocr) = plugins_enabled;
     let mut items = Vec::new();
     let f = filter.to_lowercase();
 
@@ -29,46 +30,50 @@ pub fn build_super_match_items(
             height,
         } => {
             let file_kb = std::fs::metadata(path).map(|m| m.len() / 1024).unwrap_or(0);
-            items.push(ResultItem {
-                id: "super:img:ocr".into(),
-                provider_id: provider_id.into(),
-                title: lang.pick("OCR 识别图片中的文字（离线 WinRT · 0 常驻内存）", "Offline OCR Text Recognition (WinRT · 0 Idle RAM)").into(),
-                subtitle: lang.pick("回车立即识别并可打开原图对照审校窗，15 秒空闲自动销毁", "Enter to recognize & inspect text side-by-side, auto-reaped after 15s").into(),
-                category: ResultCategory::Plugin,
-                score: 10_600,
-                icon: IconSpec::Monogram("OCR".into()),
-                badge: Some("OCR".into()),
-                copy_text: None,
-                actions: vec![ActionSpec {
-                    id: "run_ocr".into(),
-                    label: lang.pick("立即识别图片文字", "Recognize Text Now").into(),
-                    shortcut: Some("Enter".into()),
-                    kind: ActionKind::FillQuery { query: "ocr".into() },
-                }],
-                preview: Some(PreviewSpec::ImagePreview { path: path.clone(), width: *width, height: *height }),
-            });
-            items.push(ResultItem {
-                id: "super:img:pin".into(),
-                provider_id: provider_id.into(),
-                title: lang.pick("将该图片贴图置顶到桌面 (Pin)", "Pin Pasted Image to Desktop").into(),
-                subtitle: format!("{width}×{height} PNG · {file_kb} KB"),
-                category: ResultCategory::Plugin,
-                score: 10_550,
-                icon: IconSpec::Monogram("PIN".into()),
-                badge: Some("PIN".into()),
-                copy_text: None,
-                actions: vec![ActionSpec {
-                    id: "pin_image".into(),
-                    label: lang.pick("桌面贴图", "Pin Image").into(),
-                    shortcut: Some("Enter".into()),
-                    kind: ActionKind::PluginExecute {
-                        plugin_id: PLUGIN_CAPTURE.into(),
-                        action_id: "pin_image".into(),
-                        payload: serde_json::json!({ "path": path }),
-                    },
-                }],
-                preview: Some(PreviewSpec::ImagePreview { path: path.clone(), width: *width, height: *height }),
-            });
+            if has_ocr {
+                items.push(ResultItem {
+                    id: "super:img:ocr".into(),
+                    provider_id: provider_id.into(),
+                    title: lang.pick("OCR 识别图片中的文字（离线 WinRT · 0 常驻内存）", "Offline OCR Text Recognition (WinRT · 0 Idle RAM)").into(),
+                    subtitle: lang.pick("回车立即识别并可打开原图对照审校窗，15 秒空闲自动销毁", "Enter to recognize & inspect text side-by-side, auto-reaped after 15s").into(),
+                    category: ResultCategory::Plugin,
+                    score: 10_600,
+                    icon: IconSpec::Monogram("OCR".into()),
+                    badge: Some("OCR".into()),
+                    copy_text: None,
+                    actions: vec![ActionSpec {
+                        id: "run_ocr".into(),
+                        label: lang.pick("立即识别图片文字", "Recognize Text Now").into(),
+                        shortcut: Some("Enter".into()),
+                        kind: ActionKind::FillQuery { query: "ocr".into() },
+                    }],
+                    preview: Some(PreviewSpec::ImagePreview { path: path.clone(), width: *width, height: *height }),
+                });
+            }
+            if has_capture {
+                items.push(ResultItem {
+                    id: "super:img:pin".into(),
+                    provider_id: provider_id.into(),
+                    title: lang.pick("将该图片贴图置顶到桌面 (Pin)", "Pin Pasted Image to Desktop").into(),
+                    subtitle: format!("{width}×{height} PNG · {file_kb} KB"),
+                    category: ResultCategory::Plugin,
+                    score: 10_550,
+                    icon: IconSpec::Monogram("PIN".into()),
+                    badge: Some("PIN".into()),
+                    copy_text: None,
+                    actions: vec![ActionSpec {
+                        id: "pin_image".into(),
+                        label: lang.pick("桌面贴图", "Pin Image").into(),
+                        shortcut: Some("Enter".into()),
+                        kind: ActionKind::PluginExecute {
+                            plugin_id: PLUGIN_CAPTURE.into(),
+                            action_id: "pin_image".into(),
+                            payload: serde_json::json!({ "path": path }),
+                        },
+                    }],
+                    preview: Some(PreviewSpec::ImagePreview { path: path.clone(), width: *width, height: *height }),
+                });
+            }
             items.push(ResultItem {
                 id: "super:img:open".into(),
                 provider_id: provider_id.into(),
@@ -147,25 +152,55 @@ pub fn build_super_match_items(
                         paths,
                         &image_paths,
                         bridge,
+                        has_capture,
                         lang,
                     ));
-                } else if paths.len() == 1 && image_paths.len() == 1 {
-                    append_single_image_file_actions(&mut items, provider_id, first, lang);
-                } else if paths.len() >= 2 && let Some(br) = bridge {
-                    for spec in br.multi_file_actions_for(paths) {
-                        items.push(ResultItem {
-                            id: format!("super:multi:{}", spec.id),
-                            provider_id: provider_id.into(),
-                            title: spec.label.clone(),
-                            subtitle: format!("{} {}", paths.len(), lang.pick("个文件批量动作", "files action")),
-                            category: ResultCategory::Plugin,
-                            score: 10_600,
-                            icon: IconSpec::Monogram("✦".into()),
-                            badge: Some(lang.pick("批量", "BATCH").into()),
-                            copy_text: None,
-                            actions: vec![spec],
-                            preview: None,
-                        });
+                } else {
+                    if paths.len() == 1 && image_paths.len() == 1 {
+                        append_single_image_file_actions(&mut items, provider_id, first, (has_capture, has_ocr), lang);
+                    }
+                    if paths.len() == 1 && let Some(br) = bridge {
+                        let ext_lower = Path::new(first)
+                            .extension()
+                            .and_then(|s| s.to_str())
+                            .map(str::to_ascii_lowercase)
+                            .unwrap_or_default();
+                        for spec in br.file_actions_for(first, &ext_lower) {
+                            let dup_builtin = image_paths.len() == 1
+                                && ((has_ocr && matches!(spec.id.as_str(), "plug:dev.tomoyo.ocr:ocr_image" | "plug:dev.tomoyo.ocr:ocr_file"))
+                                    || (has_capture && spec.id == "plug:dev.tomoyo.capture:pin_image"));
+                            if !dup_builtin && !items.iter().any(|it| it.title == spec.label) {
+                                items.push(ResultItem {
+                                    id: format!("super:file:{}", spec.id),
+                                    provider_id: provider_id.into(),
+                                    title: spec.label.clone(),
+                                    subtitle: first.clone(),
+                                    category: ResultCategory::Plugin,
+                                    score: 10_520,
+                                    icon: IconSpec::Monogram("✦".into()),
+                                    badge: Some(lang.pick("插件", "PLUGIN").into()),
+                                    copy_text: None,
+                                    actions: vec![spec],
+                                    preview: Some(PreviewSpec::FilePreview { path: first.clone() }),
+                                });
+                            }
+                        }
+                    } else if paths.len() >= 2 && let Some(br) = bridge {
+                        for spec in br.multi_file_actions_for(paths) {
+                            items.push(ResultItem {
+                                id: format!("super:multi:{}", spec.id),
+                                provider_id: provider_id.into(),
+                                title: spec.label.clone(),
+                                subtitle: format!("{} {}", paths.len(), lang.pick("个文件批量动作", "files action")),
+                                category: ResultCategory::Plugin,
+                                score: 10_600,
+                                icon: IconSpec::Monogram("✦".into()),
+                                badge: Some(lang.pick("批量", "BATCH").into()),
+                                copy_text: None,
+                                actions: vec![spec],
+                                preview: None,
+                            });
+                        }
                     }
                 }
 
@@ -196,40 +231,6 @@ pub fn build_super_match_items(
                     }],
                     preview: Some(PreviewSpec::FilePreview { path: first.clone() }),
                 });
-
-                if paths.len() == 1
-                    && Path::new(first).is_file()
-                    && let Ok(meta) = std::fs::metadata(first)
-                    && meta.len() <= 8 * 1024 * 1024
-                    && let Ok(data) = std::fs::read(first)
-                {
-                    let digest: String = Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect();
-                    items.push(ResultItem {
-                        id: "super:files:sha256".into(),
-                        provider_id: provider_id.into(),
-                        title: format!("SHA-256: {digest}"),
-                        subtitle: lang.pick("已自动计算文件校验和 · 回车复制", "File SHA-256 checksum · Enter to copy").into(),
-                        category: ResultCategory::Calc,
-                        score: 10_280,
-                        icon: IconSpec::Monogram("SHA".into()),
-                        badge: Some("SHA256".into()),
-                        copy_text: Some(digest.clone()),
-                        actions: vec![ActionSpec {
-                            id: "copy_sha".into(),
-                            label: lang.pick("复制 SHA-256", "Copy SHA-256").into(),
-                            shortcut: Some("Enter".into()),
-                            kind: ActionKind::CopyText { text: digest.clone(), paste_immediately: false },
-                        }],
-                        preview: Some(PreviewSpec::KeyValue {
-                            title: "文件校验信息".into(),
-                            entries: vec![
-                                ("文件".into(), first.clone()),
-                                ("大小".into(), format!("{} B", meta.len())),
-                                ("SHA-256".into(), digest),
-                            ],
-                        }),
-                    });
-                }
 
                 items.push(ResultItem {
                     id: "super:files:terminal".into(),
@@ -291,11 +292,14 @@ mod tests {
         let attached = AttachedContext::Files {
             paths: vec![r"C:\tmp\r1.jpg".into(), r"C:\tmp\r2.png".into(), r"C:\tmp\r3.webp".into()],
         };
-        let items = build_super_match_items("sys", &attached, "", None, Lang::Zh);
+        let items = build_super_match_items("sys", &attached, "", None, (true, true), Lang::Zh);
         assert!(items.iter().any(|i| i.id == "super:img_merge:vertical" && i.score == 10_950));
         assert!(items.iter().any(|i| i.id == "super:img_merge:horizontal"));
         assert!(items.iter().any(|i| i.id == "super:img_merge:grid"));
         assert!(items.iter().any(|i| i.id == "super:img_merge:studio"));
         assert!(!items.iter().any(|i| i.id == "super:files:sha256"));
+
+        let disabled_items = build_super_match_items("sys", &attached, "", None, (false, false), Lang::Zh);
+        assert!(!disabled_items.iter().any(|i| i.id.starts_with("super:img_merge:")));
     }
 }

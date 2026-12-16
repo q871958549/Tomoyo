@@ -216,8 +216,8 @@ impl Provider for EverythingProvider {
             }
             if let Some(expr) = ctx.filter.everything_expr() {
                 parts.push(expr.to_string());
-            } else if let Some(expr) = _custom_expr {
-                parts.push(expr);
+            } else if let Some(expr) = _custom_expr.as_deref() {
+                parts.push(expr.to_string());
             }
             if expanded && !_extra_filter.trim().is_empty() {
                 parts.push(_extra_filter.trim().to_string());
@@ -248,8 +248,13 @@ impl Provider for EverythingProvider {
                         && !score_text.contains(char::is_whitespace)
                         && !score_text.contains(':');
                     if is_plain_token && resp.total_items > fetch_limit {
-                        let prefix_q =
-                            build_prefix_query(score_text, ctx.filter, &_extra_filter, expanded);
+                        let prefix_q = build_prefix_query(
+                            score_text,
+                            ctx.filter,
+                            &_extra_filter,
+                            _custom_expr.as_deref(),
+                            expanded,
+                        );
                         let prefix_opts = EverythingQueryOptions {
                             max_results: 32,
                             sort: SortOrder::NameAsc,

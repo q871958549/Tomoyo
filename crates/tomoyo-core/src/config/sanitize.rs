@@ -65,6 +65,22 @@ pub fn is_safe_http_url(url: &str) -> bool {
     !host.is_empty() && (host.contains('.') || host.starts_with("localhost"))
 }
 
+/// Percent-encodes a query component for HTTP(S) `{q}` search URL templates.
+pub fn percent_encode_query(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.trim().bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b' ' => out.push('+'),
+            _ => {
+                use std::fmt::Write;
+                let _ = write!(out, "%{b:02X}");
+            }
+        }
+    }
+    out
+}
+
 /// Validates a web search engine entry (`keyword`, `name`, `https?://...{q}...`).
 pub fn validate_web_search(engine: &WebSearchEngine) -> Result<WebSearchEngine, &'static str> {
     let kw = engine.keyword.trim().to_ascii_lowercase();

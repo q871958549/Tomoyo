@@ -18,8 +18,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tomoyo_core::{
-    format_css_font_stack, pinned_super_panel_flows, Lang, TomoyoConfig, PLUGIN_CAPTURE,
-    PLUGIN_CLIPBOARD, PLUGIN_NOTES, PLUGIN_OCR, PLUGIN_TRANSLATE,
+    format_css_font_stack, is_safe_http_url, percent_encode_query, pinned_super_panel_flows,
+    Lang, TomoyoConfig, PLUGIN_CAPTURE, PLUGIN_CLIPBOARD, PLUGIN_NOTES, PLUGIN_OCR,
+    PLUGIN_TRANSLATE,
 };
 use tomoyo_plugin_host::PluginHost;
 use tomoyo_protocol::{ActionKind, AttachedContext, OpenWebViewRequest};
@@ -173,13 +174,17 @@ pub(super) fn build_linux_super_actions(
                 plugin_id: PLUGIN_CAPTURE.into(), action_id: "pin_text".into(), payload: serde_json::json!({ "text": raw }),
             }));
         }
+        let mut has_plugin_note_action = false;
         for spec in host.text_actions_for(raw, kind.as_str()).into_iter().take(2) {
+            if spec.id == "plug:dev.tomoyo.notes:save_selection_note" {
+                has_plugin_note_action = true;
+            }
             if !actions.iter().any(|a| a.label == spec.label) {
                 push(&mut actions, &spec.label, LinuxSuperKind::CoreAction(spec.kind));
             }
         }
         push(&mut actions, lang.pick("网页搜索", "Web Search"), LinuxSuperKind::WebSearch(raw.into()));
-        if has_notes && !actions.iter().any(|a| a.label.contains("备忘")) {
+        if has_notes && !has_plugin_note_action {
             let snip: String = raw.replace(['\r', '\n'], " ").chars().take(180).collect();
             push(&mut actions, lang.pick("存为速记", "Save Note"), LinuxSuperKind::FillLauncher(format!("note + {snip}")));
         }
@@ -198,8 +203,9 @@ pub(super) fn build_linux_super_actions(
         let dir = Path::new(first).parent().filter(|_| !Path::new(first).is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| first.clone());
         let all_imgs = paths.iter().all(|p| tomoyo_core::image_decode::is_supported_image_path(Path::new(p)));
         if all_imgs && paths.len() >= 2 && has_cap {
-            push(&mut actions, lang.pick("竖向拼长图", "Vertical Stitch"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_CAPTURE.into(), action_id: "merge_vertical".into(), payload: serde_json::json!({ "paths": paths, "layout": "vertical", "gap": 8, "padding": 12, "copy": true, "save": true, "reveal": true }) }));
-            push(&mut actions, lang.pick("横向拼图", "Horizontal Stitch"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_CAPTURE.into(), action_id: "merge_horizontal".into(), payload: serde_json::json!({ "paths": paths, "layout": "horizontal", "gap": 8, "padding": 12, "copy": true, "save": true, "reveal": true }) }));
+            let cap = |id: &str, l: &str| ActionKind::PluginExecute { plugin_id: PLUGIN_CAPTURE.into(), action_id: id.into(), payload: serde_json::json!({ "paths": paths, "layout": l, "gap": 8, "padding": 12, "copy": true, "save": true, "reveal": true }) };
+            push(&mut actions, lang.pick("竖向拼长图", "Vertical Stitch"), LinuxSuperKind::CoreAction(cap("merge_vertical", "vertical")));
+            push(&mut actions, lang.pick("横向拼图", "Horizontal Stitch"), LinuxSuperKind::CoreAction(cap("merge_horizontal", "horizontal")));
             push(&mut actions, lang.pick("拼图工作台", "Merge Studio"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_CAPTURE.into(), action_id: "open_merge_studio".into(), payload: serde_json::json!({ "paths": paths, "layout": "vertical" }) }));
         }
         push(&mut actions, lang.pick("Tomoyo 智能匹配", "Tomoyo Match"), LinuxSuperKind::AttachFiles(paths.to_vec()));
@@ -207,6 +213,19 @@ pub(super) fn build_linux_super_actions(
         push(&mut actions, lang.pick("在此打开终端", "Open Terminal"), LinuxSuperKind::CoreAction(ActionKind::OpenTerminalAt { dir }));
         if all_imgs && paths.len() == 1 && has_ocr { push(&mut actions, lang.pick("离线识图 OCR", "Offline OCR"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_OCR.into(), action_id: "ocr_file".into(), payload: serde_json::json!({ "path": first }) })); }
         if all_imgs && paths.len() == 1 && has_cap { push(&mut actions, lang.pick("桌面贴图", "Pin Image"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute { plugin_id: PLUGIN_CAPTURE.into(), action_id: "pin_image".into(), payload: serde_json::json!({ "path": first }) })); }
+        if paths.len() == 1 {
+            for spec in host.file_actions_for_path(first) {
+                if actions.len() >= 6 { break; }
+                let dup = all_imgs && ((has_ocr && spec.id == "plug:dev.tomoyo.ocr:ocr_image") || (has_cap && spec.id == "plug:dev.tomoyo.capture:pin_image"));
+                if !dup && !actions.iter().any(|a| a.label == spec.label) { push(&mut actions, &spec.label, LinuxSuperKind::CoreAction(spec.kind)); }
+            }
+        } else {
+            for spec in host.multi_file_actions_for(paths) {
+                if actions.len() >= 6 { break; }
+                let dup = all_imgs && has_cap && spec.id.starts_with("plug:dev.tomoyo.capture:merge_");
+                if !dup && !actions.iter().any(|a| a.label == spec.label) { push(&mut actions, &spec.label, LinuxSuperKind::CoreAction(spec.kind)); }
+            }
+        }
         actions.truncate(6);
         return (hdr, actions);
     }
@@ -315,14 +334,22 @@ impl AppCore {
     fn exec_linux_super_action(&mut self, act: LinuxSuperAction) {
         match act.kind {
             LinuxSuperKind::OpenTranslator(text) => {
-                let req = OpenWebViewRequest { initial_query: text, ..Default::default() };
+                let trimmed = text.trim();
+                let initial_query = if trimmed.chars().count() <= 2000 { serde_json::json!({ "text": trimmed, "target_lang": "" }).to_string() } else { String::new() };
+                let req = OpenWebViewRequest { entry: None, title: Some("Tomoyo 多源翻译".into()), initial_query, width: Some(780), height: Some(620) };
                 if let Some(wv) = self.plugin_host.resolve_webview_open(PLUGIN_TRANSLATE, &req) {
                     let out = execute_action(&wv, "sp:tr", &self.plugin_host, self.theme.is_dark);
                     if let Some(t) = out.toast { self.show_toast(&t); }
                 }
             }
             LinuxSuperKind::OpenUrl(url) => { let _ = shell_open(&url, None, None); }
-            LinuxSuperKind::WebSearch(q) => { self.show_launcher_with_query(Some(&format!("g {q}"))); }
+            LinuxSuperKind::WebSearch(q) => {
+                let compact: String = q.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect();
+                if compact.is_empty() { return; }
+                let tmpl = self.config.read().ok().and_then(|c| c.web_searches.first().map(|e| e.url.clone())).unwrap_or_else(|| "https://www.bing.com/search?q={q}".into());
+                let url = tmpl.replace("{q}", &percent_encode_query(&compact));
+                if is_safe_http_url(&url) { let _ = shell_open(&url, None, None); }
+            }
             LinuxSuperKind::CopyText { text, toast } => { let _ = set_clipboard_text(&text); self.show_toast(&toast); }
             LinuxSuperKind::FillLauncher(q) => { self.show_launcher_with_query(Some(&q)); }
             LinuxSuperKind::AttachFiles(paths) => {

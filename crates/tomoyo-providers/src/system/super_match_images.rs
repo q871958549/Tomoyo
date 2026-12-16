@@ -55,6 +55,7 @@ pub(super) fn build_multi_image_super_match(
     all_paths: &[String],
     image_paths: &[String],
     bridge: Option<&dyn ExternalPluginBridge>,
+    has_capture: bool,
     lang: Lang,
 ) -> Vec<ResultItem> {
     let n = image_paths.len();
@@ -88,7 +89,8 @@ pub(super) fn build_multi_image_super_match(
         })
     };
 
-    let mut out = vec![
+    let mut out = if has_capture {
+        vec![
         ResultItem {
             id: "super:img_merge:vertical".into(),
             provider_id: provider_id.into(),
@@ -176,7 +178,10 @@ pub(super) fn build_multi_image_super_match(
             }],
             preview: mk_preview(lang.pick("拼图工作台", "Merge Studio")),
         },
-    ];
+    ]
+    } else {
+        Vec::new()
+    };
 
     if let Some(br) = bridge {
         for spec in br.multi_file_actions_for(all_paths) {
@@ -207,52 +212,58 @@ pub(super) fn append_single_image_file_actions(
     items: &mut Vec<ResultItem>,
     provider_id: &str,
     path: &str,
+    plugins_enabled: (bool, bool),
     lang: Lang,
 ) {
-    items.push(ResultItem {
-        id: "super:file:pin_img".into(),
-        provider_id: provider_id.into(),
-        title: lang.pick("将该图片贴图置顶到桌面 (Pin)", "Pin Image to Desktop").into(),
-        subtitle: path.to_string(),
-        category: ResultCategory::Plugin,
-        score: 10_620,
-        icon: IconSpec::Monogram("PIN".into()),
-        badge: Some("PIN".into()),
-        copy_text: None,
-        actions: vec![ActionSpec {
-            id: "pin_image".into(),
-            label: lang.pick("桌面贴图", "Pin Image").into(),
-            shortcut: Some("Enter".into()),
-            kind: ActionKind::PluginExecute {
-                plugin_id: PLUGIN_CAPTURE.into(),
-                action_id: "pin_image".into(),
-                payload: json!({ "path": path }),
-            },
-        }],
-        preview: Some(PreviewSpec::FilePreview { path: path.to_string() }),
-    });
-    items.push(ResultItem {
-        id: "super:file:ocr_img".into(),
-        provider_id: provider_id.into(),
-        title: lang.pick("离线识图取字 OCR", "Offline OCR Text Extraction").into(),
-        subtitle: path.to_string(),
-        category: ResultCategory::Plugin,
-        score: 10_580,
-        icon: IconSpec::Monogram("OCR".into()),
-        badge: Some("OCR".into()),
-        copy_text: None,
-        actions: vec![ActionSpec {
-            id: "ocr_file".into(),
-            label: lang.pick("识别图中文字", "Recognize Text").into(),
-            shortcut: Some("Enter".into()),
-            kind: ActionKind::PluginExecute {
-                plugin_id: PLUGIN_OCR.into(),
-                action_id: "ocr_file".into(),
-                payload: json!({ "path": path }),
-            },
-        }],
-        preview: Some(PreviewSpec::FilePreview { path: path.to_string() }),
-    });
+    let (has_capture, has_ocr) = plugins_enabled;
+    if has_capture {
+        items.push(ResultItem {
+            id: "super:file:pin_img".into(),
+            provider_id: provider_id.into(),
+            title: lang.pick("将该图片贴图置顶到桌面 (Pin)", "Pin Image to Desktop").into(),
+            subtitle: path.to_string(),
+            category: ResultCategory::Plugin,
+            score: 10_620,
+            icon: IconSpec::Monogram("PIN".into()),
+            badge: Some("PIN".into()),
+            copy_text: None,
+            actions: vec![ActionSpec {
+                id: "pin_image".into(),
+                label: lang.pick("桌面贴图", "Pin Image").into(),
+                shortcut: Some("Enter".into()),
+                kind: ActionKind::PluginExecute {
+                    plugin_id: PLUGIN_CAPTURE.into(),
+                    action_id: "pin_image".into(),
+                    payload: json!({ "path": path }),
+                },
+            }],
+            preview: Some(PreviewSpec::FilePreview { path: path.to_string() }),
+        });
+    }
+    if has_ocr {
+        items.push(ResultItem {
+            id: "super:file:ocr_img".into(),
+            provider_id: provider_id.into(),
+            title: lang.pick("离线识图取字 OCR", "Offline OCR Text Extraction").into(),
+            subtitle: path.to_string(),
+            category: ResultCategory::Plugin,
+            score: 10_580,
+            icon: IconSpec::Monogram("OCR".into()),
+            badge: Some("OCR".into()),
+            copy_text: None,
+            actions: vec![ActionSpec {
+                id: "ocr_file".into(),
+                label: lang.pick("识别图中文字", "Recognize Text").into(),
+                shortcut: Some("Enter".into()),
+                kind: ActionKind::PluginExecute {
+                    plugin_id: PLUGIN_OCR.into(),
+                    action_id: "ocr_file".into(),
+                    payload: json!({ "path": path }),
+                },
+            }],
+            preview: Some(PreviewSpec::FilePreview { path: path.to_string() }),
+        });
+    }
 }
 
 #[cfg(test)]
@@ -262,7 +273,7 @@ mod tests {
     #[test]
     fn merge_actions_set_expected_reveal_flags() {
         let imgs = vec!["a.png".to_string(), "b.png".to_string()];
-        let items = build_multi_image_super_match("test", &imgs, &imgs, None, Lang::Zh);
+        let items = build_multi_image_super_match("test", &imgs, &imgs, None, true, Lang::Zh);
         let acts = &items[0].actions;
         let payload_of = |id: &str| match &acts.iter().find(|a| a.id == id).unwrap().kind {
             ActionKind::PluginExecute { payload, .. } => payload.clone(),

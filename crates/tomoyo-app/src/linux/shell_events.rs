@@ -136,14 +136,38 @@ pub unsafe extern "C" fn on_key_cb(ctx: *mut c_void, keyval: u32, state: u32) ->
     let shift = (state & (1 << 0)) != 0;
     let alt = (state & (1 << 3)) != 0;
 
-    if ctrl && (keyval == 0x002C || keyval == 0x003B) && keyval == 0x002C {
+    if ctrl && keyval == 0x002C {
         st.open_settings_center();
         return 1;
     }
-    if ctrl && matches!(keyval, 0x0070 | 0x0050) {
+    if ctrl && shift && matches!(keyval, 0x0070 | 0x0050) && st.trigger_selected_action_by_id("pin") {
+        return 1;
+    }
+    if ctrl && !shift && matches!(keyval, 0x0070 | 0x0050) {
         st.preview_enabled = !st.preview_enabled;
+        st.cached_preview_id = None;
+        st.refresh_selected_preview();
         st.resize_to_fit();
         st.invalidate();
+        return 1;
+    }
+    if ctrl && !shift && !alt && matches!(keyval, 0x0065 | 0x0045) {
+        if !st.trigger_selected_action_by_id("edit_workbench") {
+            st.open_clipboard_plugin_ui_if_installed();
+        }
+        return 1;
+    }
+    if ctrl && !shift && !alt && matches!(keyval, 0x0064 | 0x0044)
+        && st.trigger_selected_action_by_id("delete")
+    {
+        return 1;
+    }
+    if ctrl && !shift && !alt && matches!(keyval, 0x0063 | 0x0043) && st.current_query.is_empty() {
+        if let Some(txt) = st.results.get(st.selected).and_then(|i| i.copy_text.as_deref()).map(str::to_string)
+            && crate::actions::set_clipboard_text(&txt)
+        {
+            st.show_toast(st.lang.pick("已复制选中项内容", "Copied selected result"));
+        }
         return 1;
     }
     if ctrl && matches!(keyval, 0x006B | 0x004B) {
@@ -208,8 +232,19 @@ pub unsafe extern "C" fn on_key_cb(ctx: *mut c_void, keyval: u32, state: u32) ->
             1
         }
         0xFF0D | 0xFF8D => {
-            let idx = if st.action_menu_open { st.selected_action } else { 0 };
-            st.execute_selected(idx);
+            if st.action_menu_open {
+                st.execute_selected(st.selected_action);
+            } else if ctrl && shift {
+                if !st.trigger_selected_action_by_id("run_admin") {
+                    st.execute_selected(0);
+                }
+            } else if ctrl {
+                st.execute_selected(1);
+            } else if shift {
+                st.execute_selected(2);
+            } else {
+                st.execute_selected(0);
+            }
             1
         }
         _ => 0,

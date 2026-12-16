@@ -9,10 +9,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use windows::Win32::Foundation::{HANDLE, HGLOBAL, POINT};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, POINT};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
-    IsClipboardFormatAvailable, SetClipboardData,
+    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
+    GetClipboardFormatNameW, GetClipboardSequenceNumber, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT};
@@ -43,6 +43,50 @@ impl SuperContext {
     }
 }
 
+fn is_safe_hglobal_clipboard_format(fmt: u32) -> bool {
+    // Exclude GDI handle formats (`CF_BITMAP`, `CF_METAFILEPICT`, `CF_PALETTE`, `CF_ENHMETAFILE`),
+    // owner/DSP display handles (`0x80..=0x8F`), and private GDI/object handle ranges (`0x0200..=0x03FF`).
+    if matches!(fmt, 2..=6 | 9..=12 | 14)
+        || (0x80..=0x8F).contains(&fmt)
+        || (0x0200..=0x03FF).contains(&fmt)
+    {
+        return false;
+    }
+    if fmt < 0xC000 {
+        return true;
+    }
+    let mut name_buf = [0u16; 128];
+    let n = unsafe { GetClipboardFormatNameW(fmt, &mut name_buf) };
+    if n <= 0 {
+        return true;
+    }
+    let name = String::from_utf16_lossy(&name_buf[..n as usize]);
+    !matches!(
+        name.as_str(),
+        "Ole Private Data" | "DataObject" | "Object Descriptor" | "Link Source Descriptor" | "Embed Source"
+    )
+}
+
+fn format_priority(fmt: u32) -> u8 {
+    if fmt == CF_UNICODETEXT.0 as u32 || fmt == CF_HDROP.0 as u32 {
+        return 0;
+    }
+    if fmt == 17 /* CF_DIBV5 */ || fmt == CF_DIB.0 as u32 {
+        return 1;
+    }
+    if fmt >= 0xC000 {
+        let mut name_buf = [0u16; 64];
+        let n = unsafe { GetClipboardFormatNameW(fmt, &mut name_buf) };
+        if n > 0 {
+            let name = String::from_utf16_lossy(&name_buf[..n as usize]);
+            if matches!(name.as_str(), "HTML Format" | "Rich Text Format" | "PNG") {
+                return 2;
+            }
+        }
+    }
+    3
+}
+
 struct ClipboardBackup {
     captured_ok: bool,
     entries: Vec<(u32, Vec<u8>)>,
@@ -50,24 +94,35 @@ struct ClipboardBackup {
 
 impl ClipboardBackup {
     fn capture() -> Self {
-        let formats = [CF_UNICODETEXT.0 as u32, CF_HDROP.0 as u32, CF_DIB.0 as u32];
         let mut entries = Vec::new();
         let captured_ok = unsafe {
             if !open_clipboard_owned(4) {
                 return Self { captured_ok: false, entries };
             }
-            for fmt in formats {
-                if IsClipboardFormatAvailable(fmt).is_ok()
-                    && let Ok(handle) = GetClipboardData(fmt)
-                {
+            let mut formats = Vec::new();
+            let mut fmt = EnumClipboardFormats(0);
+            while fmt != 0 && formats.len() < 32 {
+                if is_safe_hglobal_clipboard_format(fmt) {
+                    formats.push(fmt);
+                }
+                fmt = EnumClipboardFormats(fmt);
+            }
+            formats.sort_by_key(|&f| format_priority(f));
+            let mut total_bytes = 0usize;
+            for f in formats {
+                if entries.len() >= 16 {
+                    break;
+                }
+                if let Ok(handle) = GetClipboardData(f) {
                     let hmem = HGLOBAL(handle.0);
                     let len = GlobalSize(hmem);
-                    if len > 0 && len <= MAX_SNAPSHOT_BYTES {
+                    if len > 0 && total_bytes.saturating_add(len) <= MAX_SNAPSHOT_BYTES {
                         let ptr = GlobalLock(hmem) as *const u8;
                         if !ptr.is_null() {
                             let bytes = std::slice::from_raw_parts(ptr, len).to_vec();
                             let _ = GlobalUnlock(hmem);
-                            entries.push((fmt, bytes));
+                            total_bytes += bytes.len();
+                            entries.push((f, bytes));
                         }
                     }
                 }
@@ -93,7 +148,11 @@ impl ClipboardBackup {
                     if !ptr.is_null() {
                         std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
                         let _ = GlobalUnlock(hmem);
-                        let _ = SetClipboardData(fmt, Some(HANDLE(hmem.0)));
+                        if SetClipboardData(fmt, Some(HANDLE(hmem.0))).is_err() {
+                            let _ = GlobalFree(Some(hmem));
+                        }
+                    } else {
+                        let _ = GlobalFree(Some(hmem));
                     }
                 }
             }
