@@ -10,14 +10,17 @@ XDG_CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
 DATA_DIR="${TOMOYO_DATA_DIR:-$XDG_DATA/tomoyo}"
 
 NO_LAUNCH=0
+NO_STOP=0
 ENABLE_AUTOSTART=0
 BUILD_FIRST=0
 PROFILE="suite"
 CORE_ONLY=0
 WITH_EXAMPLES=0
+[ "${TOMOYO_SKIP_STOP:-0}" = "1" ] && NO_STOP=1
 for arg in "$@"; do
   case "$arg" in
     --no-launch) NO_LAUNCH=1 ;;
+    --no-stop) NO_STOP=1 ;;
     --enable-autostart) ENABLE_AUTOSTART=1 ;;
     --build) BUILD_FIRST=1 ;;
     --profile=*) PROFILE="${arg#*=}" ;;
@@ -26,7 +29,7 @@ for arg in "$@"; do
     --bin-dir=*) BIN_DIR="${arg#*=}" ;;
     --data-dir=*) DATA_DIR="${arg#*=}" ;;
     -h|--help)
-      echo "Usage: $0 [--profile=suite|core] [--core-only] [--with-examples] [--build] [--no-launch] [--enable-autostart] [--bin-dir=PATH] [--data-dir=PATH]"
+      echo "Usage: $0 [--profile=suite|core] [--core-only] [--with-examples] [--build] [--no-launch] [--no-stop] [--enable-autostart] [--bin-dir=PATH] [--data-dir=PATH]"
       exit 0
       ;;
     *) echo "Unknown option: $arg" >&2; exit 2 ;;
@@ -34,20 +37,34 @@ for arg in "$@"; do
 done
 
 if [ "$BUILD_FIRST" -eq 1 ]; then
+  if [ ! -f "$REPO_ROOT/Cargo.toml" ]; then
+    echo "--build requires source repository (Cargo.toml not found at $REPO_ROOT)." >&2
+    exit 1
+  fi
   (cd "$REPO_ROOT/frontend" && npm run build)
   cargo build --manifest-path "$REPO_ROOT/Cargo.toml" --release --workspace
 fi
 
-if [ ! -x "$RELEASE_DIR/tomoyo" ]; then
-  echo "Release binary not found at $RELEASE_DIR/tomoyo. Run 'cargo build --release --workspace' or pass --build." >&2
+if [ -x "$REPO_ROOT/target/release/tomoyo" ]; then
+  RELEASE_DIR="$REPO_ROOT/target/release"
+elif [ -x "$REPO_ROOT/tomoyo" ]; then
+  RELEASE_DIR="$REPO_ROOT"
+else
+  echo "Release binary not found at $REPO_ROOT/target/release/tomoyo or $REPO_ROOT/tomoyo. Run 'cargo build --release --workspace', pass --build, or run inside an unpacked release archive." >&2
   exit 1
 fi
 
-VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$REPO_ROOT/Cargo.toml" | head -n1)"
-VERSION="${VERSION:-3.0.0}"
+VERSION=""
+if [ -f "$REPO_ROOT/VERSION" ]; then
+  VERSION="$(tr -d ' \t\r\n' < "$REPO_ROOT/VERSION")"
+elif [ -f "$REPO_ROOT/Cargo.toml" ]; then
+  VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$REPO_ROOT/Cargo.toml" | head -n1)"
+fi
+VERSION="${VERSION:-4.0.1}"
 echo "=== Installing Tomoyo v$VERSION ($PROFILE profile) -> $BIN_DIR & $DATA_DIR ==="
 
 # Stop any running Tomoyo instances safely before overwriting binaries
+if [ "$NO_STOP" -eq 0 ]; then
 if command -v systemctl >/dev/null 2>&1; then
   for u in app-tomoyo@launcher.service tomoyo-launcher.service tomoyo-tray.service; do
     systemctl --user stop "$u" >/dev/null 2>&1 || true
@@ -76,6 +93,7 @@ pkill -x tomoyo >/dev/null 2>&1 || true
 pkill -x tomoyo-capture >/dev/null 2>&1 || true
 pkill -f '(^|/)tomoyo-(webview-host|plugin-[a-z0-9-]+)([[:space:]]|$)' >/dev/null 2>&1 || true
 sleep 0.3
+fi
 
 mkdir -p "$BIN_DIR" "$DATA_DIR/fonts" "$DATA_DIR/plugin-icons" "$DATA_DIR/assets" "$DATA_DIR/registry" \
   "$XDG_DATA/applications" \
@@ -151,8 +169,10 @@ PY
   done
 fi
 
-install -Dm644 "$REPO_ROOT/assets/tomoyo-icon-transparent.png" "$XDG_DATA/icons/hicolor/512x512/apps/tomoyo.png"
-install -Dm644 "$REPO_ROOT/assets/tomoyo-icon-transparent.png" "$XDG_DATA/icons/hicolor/256x256/apps/tomoyo.png"
+ICON_PNG="$REPO_ROOT/assets/tomoyo-icon-transparent.png"
+[ -f "$ICON_PNG" ] || ICON_PNG="$REPO_ROOT/assets/tomoyo-icon.png"
+install -Dm644 "$ICON_PNG" "$XDG_DATA/icons/hicolor/512x512/apps/tomoyo.png"
+install -Dm644 "$ICON_PNG" "$XDG_DATA/icons/hicolor/256x256/apps/tomoyo.png"
 install -Dm644 "$REPO_ROOT/assets/tomoyo-icon.svg" "$XDG_DATA/icons/hicolor/scalable/apps/tomoyo.svg"
 
 DESKTOP_DST="$XDG_DATA/applications/tomoyo.desktop"

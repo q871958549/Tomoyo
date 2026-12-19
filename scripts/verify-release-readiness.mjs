@@ -40,6 +40,8 @@ const requiredFiles = [
   'packaging/winget/TomoyoContributors.Tomoyo.installer.yaml',
   'packaging/winget/TomoyoContributors.Tomoyo.locale.en-US.yaml',
   'packaging/winget/TomoyoContributors.Tomoyo.locale.zh-CN.yaml',
+  'scripts/install-local.sh',
+  'scripts/package-linux-tarball.sh',
 ];
 requiredFiles.forEach(assertExists);
 
@@ -116,6 +118,22 @@ try {
   }
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+
+const installSh = fs.readFileSync('scripts/install-local.sh', 'utf8');
+if (!installSh.includes('"$REPO_ROOT/tomoyo"') || !installSh.includes('"$REPO_ROOT/VERSION"') || !installSh.includes('tomoyo-icon-transparent.png')) {
+  console.error('[FAIL] scripts/install-local.sh must support unpacked root binaries, VERSION file, and transparent icon fallback');
+  process.exit(1);
+}
+const pkgLinuxSh = fs.readFileSync('scripts/package-linux-tarball.sh', 'utf8');
+const relYml = fs.readFileSync('.github/workflows/release.yml', 'utf8');
+if (!pkgLinuxSh.includes('tomoyo-icon-transparent.png') || !pkgLinuxSh.includes('$STAGE/VERSION') || !pkgLinuxSh.includes('install-local.sh')) {
+  console.error('[FAIL] scripts/package-linux-tarball.sh must stage transparent icon, VERSION, and test unpacked install-local.sh');
+  process.exit(1);
+}
+if (!relYml.includes('package-linux-tarball.sh "$tag" "x86_64" "$tgz" --verify') || !relYml.includes('package-linux-tarball.sh "$tag" "arm64" "$tgz" --verify')) {
+  console.error('[FAIL] .github/workflows/release.yml must package & verify both x86_64 and arm64 tarballs via package-linux-tarball.sh');
+  process.exit(1);
 }
 
 console.log(`[OK] Release readiness verified (${requiredFiles.length} docs/manifests + ${totalShardPlugins} registry plugins across ${regIndex.shards.length} shards + dry-run sync).`);

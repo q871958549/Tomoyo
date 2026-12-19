@@ -130,6 +130,12 @@ jobs:
           ./target/release/tomoyo-cli mcp list
           cargo package --list --allow-dirty -p tomoyo-protocol -p tomoyo-sdk -p tomoyo-wasm-sdk
 
+      - name: Verify Linux release tarball unpack & install-local.sh
+        run: |
+          ver="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)"
+          bash scripts/package-linux-tarball.sh "v${ver}" "x86_64" "/tmp/tomoyo-ci-smoke.tar.gz" --verify
+          rm -f /tmp/tomoyo-ci-smoke.tar.gz
+
   windows-test:
     runs-on: windows-latest
     steps:
