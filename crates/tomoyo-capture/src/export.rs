@@ -41,25 +41,53 @@ pub fn default_save_path(custom_dir: &str) -> PathBuf {
     dir.join(format!("Tomoyo_{ts}.png"))
 }
 
+pub(crate) fn write_rgba_png_to(w: &mut dyn Write, width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
+    let mut enc = png::Encoder::new(w, width, height);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().map_err(|e| format!("png header: {e}"))?;
+    writer.write_image_data(rgba).map_err(|e| format!("png data: {e}"))
+}
+
+pub(crate) fn write_bgra_png_to(
+    w: &mut dyn Write,
+    width: u32,
+    height: u32,
+    bgra: &[u8],
+    preserve_alpha: bool,
+    fast: bool,
+) -> Result<(), String> {
+    let mut enc = png::Encoder::new(w, width, height);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    if fast {
+        enc.set_compression(png::Compression::Fast);
+    }
+    let mut writer = enc.write_header().map_err(|e| format!("png header: {e}"))?;
+    let mut stream = writer.stream_writer().map_err(|e| format!("png stream: {e}"))?;
+    let row_bytes = (width as usize) * 4;
+    let mut row = vec![0u8; row_bytes];
+    for y in 0..(height as usize) {
+        let src_row = &bgra[y * row_bytes..(y + 1) * row_bytes];
+        for (src, dst) in src_row.as_chunks::<4>().0.iter().zip(row.as_chunks_mut::<4>().0.iter_mut()) {
+            dst[0] = src[2];
+            dst[1] = src[1];
+            dst[2] = src[0];
+            dst[3] = if preserve_alpha { src[3] } else { 255 };
+        }
+        stream.write_all(&row).map_err(|e| format!("png row: {e}"))?;
+    }
+    stream.finish().map_err(|e| format!("png finish: {e}"))
+}
+
 pub fn save_bgra_as_png(path: &Path, width: u32, height: u32, bgra: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let mut rgba = Vec::with_capacity((width as usize) * (height as usize) * 4);
-    for px in bgra.as_chunks::<4>().0 {
-        rgba.push(px[2]);
-        rgba.push(px[1]);
-        rgba.push(px[0]);
-        rgba.push(255);
-    }
     let file = std::fs::File::create(path).map_err(|e| format!("create png: {e}"))?;
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), width, height);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    let mut writer = enc.write_header().map_err(|e| format!("png header: {e}"))?;
-    writer
-        .write_image_data(&rgba)
-        .map_err(|e| format!("png data: {e}"))
+    let mut bw = std::io::BufWriter::new(file);
+    write_bgra_png_to(&mut bw, width, height, bgra, false, false)?;
+    bw.flush().map_err(|e| format!("flush png: {e}"))
 }
 
 /// Pure-Rust 24-bit uncompressed BMP encoder (4-byte aligned bottom-up BGR rows).

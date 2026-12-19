@@ -25,17 +25,7 @@ fn encode_bgra_png_fast(width: u32, height: u32, bgra: &[u8]) -> Result<Vec<u8>,
         return Err("截图尺寸不匹配".into());
     }
     let mut out = Vec::new();
-    let mut enc = png::Encoder::new(&mut out, width, height);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    enc.set_compression(png::Compression::Fast);
-    let mut w = enc.write_header().map_err(|e| format!("png header: {e}"))?;
-    let mut rgba = Vec::with_capacity((width as usize) * (height as usize) * 4);
-    for px in bgra.as_chunks::<4>().0 {
-        rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
-    }
-    w.write_image_data(&rgba).map_err(|e| format!("png data: {e}"))?;
-    drop(w);
+    crate::export::write_bgra_png_to(&mut out, width, height, bgra, false, true)?;
     Ok(out)
 }
 

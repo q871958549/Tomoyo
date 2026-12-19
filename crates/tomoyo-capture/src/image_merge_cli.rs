@@ -18,37 +18,9 @@ struct InspectReq {
     paths: Vec<String>,
 }
 
-fn write_bgra_png_streaming<W: std::io::Write>(
-    w: W,
-    width: u32,
-    height: u32,
-    bgra: &[u8],
-    preserve_alpha: bool,
-) -> Result<(), String> {
-    use std::io::Write;
-    let mut enc = png::Encoder::new(w, width, height);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    let mut writer = enc.write_header().map_err(|e| format!("png header: {e}"))?;
-    let mut stream = writer.stream_writer().map_err(|e| format!("png stream: {e}"))?;
-    let row_bytes = (width as usize) * 4;
-    let mut row = vec![0u8; row_bytes];
-    for y in 0..(height as usize) {
-        let src_row = &bgra[y * row_bytes..(y + 1) * row_bytes];
-        for (src, dst) in src_row.as_chunks::<4>().0.iter().zip(row.as_chunks_mut::<4>().0.iter_mut()) {
-            dst[0] = src[2];
-            dst[1] = src[1];
-            dst[2] = src[0];
-            dst[3] = if preserve_alpha { src[3] } else { 255 };
-        }
-        stream.write_all(&row).map_err(|e| format!("png row: {e}"))?;
-    }
-    stream.finish().map_err(|e| format!("png finish: {e}"))
-}
-
 fn encode_bgra_png_bytes(width: u32, height: u32, bgra: &[u8], preserve_alpha: bool) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
-    write_bgra_png_streaming(&mut out, width, height, bgra, preserve_alpha)?;
+    crate::export::write_bgra_png_to(&mut out, width, height, bgra, preserve_alpha, false)?;
     Ok(out)
 }
 
@@ -60,7 +32,7 @@ fn save_composed_image(dest: &Path, img: &ComposedImage) -> Result<(), String> {
         }
         let file = std::fs::File::create(dest).map_err(|e| format!("创建 PNG 失败: {e}"))?;
         let mut buf = std::io::BufWriter::new(file);
-        write_bgra_png_streaming(&mut buf, img.width, img.height, &img.bgra, img.transparent_bg)?;
+        crate::export::write_bgra_png_to(&mut buf, img.width, img.height, &img.bgra, img.transparent_bg, false)?;
         return std::io::Write::flush(&mut buf).map_err(|e| format!("写 PNG 失败: {e}"));
     }
     save_bgra_by_path(dest, img.width, img.height, &img.bgra)
@@ -159,13 +131,7 @@ fn run_merge_preview(spec_path: &Path) -> serde_json::Value {
 
 fn encode_rgba_png_data_url(w: u32, h: u32, rgba: &[u8]) -> Option<String> {
     let mut out = Vec::new();
-    {
-        let mut enc = png::Encoder::new(&mut out, w, h);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        let mut writer = enc.write_header().ok()?;
-        writer.write_image_data(rgba).ok()?;
-    }
+    crate::export::write_rgba_png_to(&mut out, w, h, rgba).ok()?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&out);
     Some(format!("data:image/png;base64,{b64}"))
 }
