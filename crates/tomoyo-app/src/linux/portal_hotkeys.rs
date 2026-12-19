@@ -2,7 +2,7 @@
 
 use crate::linux::hotkeys::HotkeyAction;
 use std::ffi::{c_char, c_void, CString};
-use tomoyo_core::{load_or_init_flows, parse_hotkey, HotkeyHealthReport, TomoyoConfig};
+use tomoyo_core::{load_or_init_flows, parse_hotkey, HotkeyHealthReport, HotkeySlotStatus, TomoyoConfig};
 use tomoyo_plugin_host::PluginHost;
 
 unsafe extern "C" {

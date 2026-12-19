@@ -155,7 +155,8 @@ pub unsafe extern "C" fn on_key_cb(ctx: *mut c_void, keyval: u32, state: u32) ->
         if let Some(txt) = st.results.get(st.selected).and_then(|i| i.copy_text.as_deref()).map(str::to_string)
             && crate::actions::set_clipboard_text(&txt)
         {
-            st.show_toast(st.lang.pick("已复制选中项内容", "Copied selected result"));
+            let msg = st.lang.pick("已复制选中项内容", "Copied selected result");
+            st.show_toast(msg);
         }
         return 1;
     }
@@ -165,7 +166,8 @@ pub unsafe extern "C" fn on_key_cb(ctx: *mut c_void, keyval: u32, state: u32) ->
     }
     if ctrl && keyval == 0xFF09 {
         let tabs = st.visible_filter_tabs();
-        st.set_active_filter(st.active_filter.cycle_visible(&tabs, !shift));
+        let next = st.active_filter.cycle_visible(&tabs, !shift);
+        st.set_active_filter(next);
         return 1;
     }
     if ctrl && (0x0031..=0x0039).contains(&keyval) {
@@ -214,7 +216,8 @@ pub unsafe extern "C" fn on_key_cb(ctx: *mut c_void, keyval: u32, state: u32) ->
         }
         0xFF0D | 0xFF8D => {
             if st.action_menu_open {
-                st.execute_selected(st.selected_action);
+                let act = st.selected_action;
+                st.execute_selected(act);
             } else if ctrl && shift {
                 if !st.trigger_selected_action_by_id("run_admin") {
                     st.execute_selected(0);
