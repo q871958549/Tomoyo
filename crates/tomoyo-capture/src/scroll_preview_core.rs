@@ -163,19 +163,16 @@ pub(crate) fn pick_scroll_target(
     (region.x + region.w / 2, region.y + region.h * 11 / 20)
 }
 
-#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PlacedRect {
     pub rect: ScreenRect,
     pub overlaps_region: bool,
 }
 
-#[cfg(any(target_os = "linux", test))]
-fn rects_overlap(a: ScreenRect, b: ScreenRect) -> bool {
+pub(crate) fn rects_overlap(a: ScreenRect, b: ScreenRect) -> bool {
     a.x < b.right() && a.right() > b.x && a.y < b.bottom() && a.bottom() > b.y
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn inside_screen(r: ScreenRect, screen: ScreenRect, margin: i32) -> bool {
     r.x >= screen.x + margin
         && r.y >= screen.y + margin
@@ -183,7 +180,6 @@ fn inside_screen(r: ScreenRect, screen: ScreenRect, margin: i32) -> bool {
         && r.bottom() <= screen.bottom() - margin
 }
 
-#[cfg(any(target_os = "linux", test))]
 pub(crate) fn place_hud_outside(region: ScreenRect, screen: ScreenRect, w: i32, h: i32) -> PlacedRect {
     let cx = (region.x + (region.w - w) / 2).clamp(screen.x + 8, (screen.right() - w - 8).max(screen.x + 8));
     let cy_bot = (region.bottom() - h).clamp(screen.y + 8, (screen.bottom() - h - 8).max(screen.y + 8));
@@ -202,7 +198,6 @@ pub(crate) fn place_hud_outside(region: ScreenRect, screen: ScreenRect, w: i32, 
     PlacedRect { rect: fb, overlaps_region: rects_overlap(fb, region) }
 }
 
-#[cfg(any(target_os = "linux", test))]
 pub(crate) fn place_preview_outside(
     region: ScreenRect,
     hud: ScreenRect,
@@ -251,6 +246,11 @@ pub(crate) fn place_preview_outside(
     PlacedRect { rect: fb, overlaps_region: rects_overlap(fb, region) }
 }
 
+#[cfg(any(windows, test))]
+pub(crate) fn should_exclude_recording_hud(mode: u8, hud_rect: ScreenRect, capture_rect: ScreenRect) -> bool {
+    mode <= 1 && rects_overlap(hud_rect, capture_rect)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -286,5 +286,29 @@ mod tests {
         assert!(fs_hud.overlaps_region);
         let fs_pv = place_preview_outside(fullscreen, fs_hud.rect, scr, ScrollAxis::Vertical, 220, 420);
         assert!(fs_pv.overlaps_region);
+    }
+
+    #[test]
+    fn remote_visible_placement_disjoint_for_windowed_and_excluded_for_fullscreen() {
+        let scr = ScreenRect { x: 0, y: 0, w: 1920, h: 1080 };
+        let wecom = ScreenRect { x: 414, y: 151, w: 1502, h: 618 };
+        let hud = place_hud_outside(wecom, scr, 486, 74);
+        assert!(!hud.overlaps_region && !rects_overlap(hud.rect, wecom));
+
+        let pv_v = place_preview_outside(wecom, hud.rect, scr, ScrollAxis::Vertical, 220, 420);
+        assert!(!pv_v.overlaps_region && !rects_overlap(pv_v.rect, wecom) && !rects_overlap(pv_v.rect, hud.rect));
+
+        let pv_h = place_preview_outside(wecom, hud.rect, scr, ScrollAxis::Horizontal, 444, 128);
+        assert!(!pv_h.overlaps_region && !rects_overlap(pv_h.rect, wecom) && !rects_overlap(pv_h.rect, hud.rect));
+
+        let rec_hud = place_hud_outside(wecom, scr, 326, 44);
+        assert!(!should_exclude_recording_hud(0, rec_hud.rect, wecom));
+
+        let fs_rec_hud = place_hud_outside(scr, scr, 326, 44);
+        assert!(should_exclude_recording_hud(0, fs_rec_hud.rect, scr));
+        assert!(should_exclude_recording_hud(1, fs_rec_hud.rect, scr));
+        assert!(!should_exclude_recording_hud(2, fs_rec_hud.rect, scr));
+        assert!(!should_exclude_recording_hud(3, fs_rec_hud.rect, scr));
+        assert!(!should_exclude_recording_hud(4, fs_rec_hud.rect, scr));
     }
 }

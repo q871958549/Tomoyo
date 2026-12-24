@@ -1,9 +1,11 @@
-//! Floating Win32 recording border & control/completion capsule HUD (`WDA_EXCLUDEFROMCAPTURE`).
+//! Floating Win32 recording border & control/completion capsule HUD (overlap-gated capture exclusion).
 
 #![cfg(windows)]
 
 use crate::pin_card::resolve_ui_font_face;
 use crate::screen::ScreenRect;
+use crate::scroll_hud::sync_capture_exclusion;
+use crate::scroll_preview_core::{place_hud_outside, should_exclude_recording_hud};
 use crate::win_record::SharedRecState;
 use crate::win_record_hud_draw::{
     build_rec_hud_buttons, copy_file_to_clipboard, paint_rec_hud, HudButton, HudCmd, HUD_H,
@@ -28,14 +30,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, VK_ESCAPE, VK_
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
-    GetSystemMetrics, GetWindowLongPtrW, KillTimer, LoadCursorW, PostQuitMessage, RegisterClassW,
-    SendMessageW, SetCursor, SetLayeredWindowAttributes, SetTimer, SetWindowDisplayAffinity,
+    GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, KillTimer, LoadCursorW, PostQuitMessage,
+    RegisterClassW, SendMessageW, SetCursor, SetLayeredWindowAttributes, SetTimer,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, GWLP_USERDATA, HTCAPTION,
     IDC_ARROW, IDC_HAND, LWA_COLORKEY, MSG, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
     SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_SHOW,
-    SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_NCLBUTTONDOWN, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    SW_SHOWNOACTIVATE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOVE,
+    WM_MOUSEMOVE, WM_NCLBUTTONDOWN, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 const TIMER_HUD_TICK: usize = 801;
@@ -48,6 +50,7 @@ struct RecHudState {
     stop_event: HANDLE,
     frame_hwnd: HWND,
     frame_paused: bool,
+    excluded_from_capture: bool,
     win_w: i32,
     resized_mode: u8,
     hovered: Option<usize>,
@@ -82,11 +85,26 @@ impl RecHudState {
         }
     }
 
+    fn sync_exclusion(&mut self, hwnd: HWND) {
+        let mut rc = RECT::default();
+        let cur = if unsafe { GetWindowRect(hwnd, &mut rc).is_ok() } {
+            ScreenRect { x: rc.left, y: rc.top, w: rc.right - rc.left, h: rc.bottom - rc.top }
+        } else {
+            self.rect
+        };
+        let want = should_exclude_recording_hud(self.shared.mode.load(Ordering::Acquire), cur, self.rect);
+        if want != self.excluded_from_capture {
+            self.excluded_from_capture = want;
+            sync_capture_exclusion(hwnd, want);
+        }
+    }
+
     fn begin_finish(&mut self, hwnd: HWND) {
         if self.shared.mode.load(Ordering::Acquire) >= 2 { return; }
         self.shared.mode.store(2, Ordering::Release);
         self.shared.stop_requested.store(true, Ordering::Release);
         self.hide_border();
+        self.sync_exclusion(hwnd);
         self.rebuild_buttons();
         unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
     }
@@ -146,20 +164,14 @@ pub(crate) fn run_recording_hud_loop(
         if !frame_hwnd.is_invalid() {
             SetWindowLongPtrW(frame_hwnd, GWLP_USERDATA, 0);
             let _ = SetLayeredWindowAttributes(frame_hwnd, COLORREF(0x00FF_00FF), 0, LWA_COLORKEY);
-            let _ = SetWindowDisplayAffinity(frame_hwnd, WDA_EXCLUDEFROMCAPTURE);
             let _ = ShowWindow(frame_hwnd, SW_SHOWNOACTIVATE);
         }
 
-        let (vx, vy) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
-        let (vw, vh) = (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
-        let hud_x = (rect.x + (rect.w - HUD_W_REC) / 2).clamp(vx + 8, (vx + vw - HUD_W_REC - 8).max(vx + 8));
-        let hud_y = if rect.bottom() + 10 + HUD_H <= vy + vh - 8 {
-            rect.bottom() + 10
-        } else if rect.y - 10 - HUD_H >= vy + 8 {
-            rect.y - 10 - HUD_H
-        } else {
-            vy + 14
+        let vscreen = ScreenRect {
+            x: GetSystemMetrics(SM_XVIRTUALSCREEN), y: GetSystemMetrics(SM_YVIRTUALSCREEN),
+            w: GetSystemMetrics(SM_CXVIRTUALSCREEN), h: GetSystemMetrics(SM_CYVIRTUALSCREEN),
         };
+        let hud_placed = place_hud_outside(rect, vscreen, HUD_W_REC, HUD_H);
 
         let mem_dc = CreateCompatibleDC(None);
         let bmi = BITMAPINFO {
@@ -181,15 +193,15 @@ pub(crate) fn run_recording_hud_loop(
 
         let mut st = Box::new(RecHudState {
             rect, shared: Arc::clone(&shared), worker, stop_event, frame_hwnd, frame_paused: false,
-            win_w: HUD_W_REC, resized_mode: 0, hovered: None, tick_phase: 0, active_ms: 0,
-            last_tick: Instant::now(), buttons: Vec::new(), mem_dc, dib_bmp,
-            dib_bits: bits as *mut u8, font,
+            excluded_from_capture: false, win_w: HUD_W_REC, resized_mode: 0, hovered: None,
+            tick_phase: 0, active_ms: 0, last_tick: Instant::now(), buttons: Vec::new(), mem_dc,
+            dib_bmp, dib_bits: bits as *mut u8, font,
         });
         st.rebuild_buttons();
 
         let Ok(hud_hwnd) = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW, hud_cls, w!("Tomoyo 录屏控制"), WS_POPUP,
-            hud_x, hud_y, HUD_W_REC, HUD_H, None, None, Some(hinst.into()), None,
+            hud_placed.rect.x, hud_placed.rect.y, HUD_W_REC, HUD_H, None, None, Some(hinst.into()), None,
         ) else {
             st.hide_border();
             shared.discard_on_stop.store(true, Ordering::Release);
@@ -198,7 +210,7 @@ pub(crate) fn run_recording_hud_loop(
             return;
         };
         SetWindowLongPtrW(hud_hwnd, GWLP_USERDATA, &mut *st as *mut RecHudState as isize);
-        let _ = SetWindowDisplayAffinity(hud_hwnd, WDA_EXCLUDEFROMCAPTURE);
+        st.sync_exclusion(hud_hwnd);
         let _ = ShowWindow(hud_hwnd, SW_SHOWNOACTIVATE);
         let _ = InvalidateRect(Some(hud_hwnd), None, false);
         SetTimer(Some(hud_hwnd), TIMER_HUD_TICK, 120, None);
@@ -274,10 +286,12 @@ unsafe extern "system" fn rec_hud_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, 
                 st.resize_dib(if m == 3 { HUD_W_DONE } else { HUD_W_ERR });
                 st.rebuild_buttons();
                 unsafe { let _ = SetWindowPos(hwnd, None, 0, 0, st.win_w, HUD_H, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); }
+                st.sync_exclusion(hwnd);
             }
             unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
             LRESULT(0)
         }
+        WM_MOVE => { st.sync_exclusion(hwnd); LRESULT(0) }
         WM_MOUSEMOVE => {
             let (x, y) = ((lparam.0 & 0xFFFF) as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as i16 as i32);
             let h = st.buttons.iter().position(|(_, r, _, _, _)| r.contains(x, y));

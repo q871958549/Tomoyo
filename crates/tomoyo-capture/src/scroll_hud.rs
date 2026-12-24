@@ -30,9 +30,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DefWindowProcW, GetClientRect, GetCursorPos, GetWindowLongPtrW, PostMessageW,
-    SetCursorPos, SetWindowsHookExW, UnhookWindowsHookEx, WindowFromPoint, GWLP_USERDATA,
-    HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, WH_KEYBOARD_LL, WM_APP, WM_KEYDOWN,
-    WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_PAINT, WM_SYSKEYDOWN,
+    SetCursorPos, SetWindowDisplayAffinity, SetWindowsHookExW, UnhookWindowsHookEx,
+    WindowFromPoint, GWLP_USERDATA, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WH_KEYBOARD_LL, WM_APP, WM_KEYDOWN, WM_MOUSEHWHEEL,
+    WM_MOUSEWHEEL, WM_PAINT, WM_SYSKEYDOWN,
 };
 
 pub(crate) const HUD_W: i32 = 486;
@@ -81,6 +82,11 @@ pub(crate) fn apply_scroll_dwm(hwnd: HWND, is_dark: bool) {
         let border = if is_dark { COLORREF(0x0046_3832) } else { COLORREF(0x00E9_DED8) };
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border as *const _ as *const c_void, std::mem::size_of::<COLORREF>() as u32);
     }
+}
+
+pub(crate) fn sync_capture_exclusion(hwnd: HWND, exclude: bool) {
+    let affinity = if exclude { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+    unsafe { let _ = SetWindowDisplayAffinity(hwnd, affinity); }
 }
 
 pub(crate) unsafe extern "system" fn frame_wndproc(

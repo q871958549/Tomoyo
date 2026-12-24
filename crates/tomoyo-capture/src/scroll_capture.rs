@@ -10,9 +10,10 @@ use crate::screen::ScreenRect;
 use crate::scroll_hud::{
     apply_scroll_dwm, capture_region_bgra, cursor_pos, frame_wndproc, init_scroll_log,
     install_scroll_key_hook, log_scroll_event, paint_hud_canvas, pick_scroll_target,
-    send_scroll_step, HudCmd, HUD_H, HUD_W, WM_APP_SCROLL_CMD,
+    send_scroll_step, sync_capture_exclusion, HudCmd, HUD_H, HUD_W, WM_APP_SCROLL_CMD,
 };
 use crate::scroll_preview::{LivePreviewStrip, WM_APP_PREVIEW_TOGGLE, WM_APP_PREVIEW_WHEEL};
+use crate::scroll_preview_core::place_hud_outside;
 use crate::scroll_state::{
     initial_wheel_delta, ScrollState, HINT_MANUAL, TIMER_CAPTURE, TIMER_INTERVAL_MS,
 };
@@ -30,12 +31,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_ES
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
     GetSystemMetrics, GetWindowLongPtrW, LoadCursorW, PostQuitMessage, RegisterClassW,
-    SetLayeredWindowAttributes, SetTimer, SetWindowDisplayAffinity, SetWindowLongPtrW, ShowWindow,
-    TranslateMessage, CS_DROPSHADOW, GWLP_USERDATA, IDC_ARROW, LWA_COLORKEY, MA_NOACTIVATE, MSG,
-    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOWNOACTIVATE,
-    WDA_EXCLUDEFROMCAPTURE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, ShowWindow, TranslateMessage,
+    GWLP_USERDATA, IDC_ARROW, LWA_COLORKEY, MA_NOACTIVATE, MSG, SM_CXVIRTUALSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOWNOACTIVATE, WM_DESTROY,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_TIMER,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 pub use crate::scroll_state::ScrollOutcome;
@@ -59,7 +60,6 @@ pub fn run_scroll_capture(
         });
         let hud_cls = w!("TomoyoScrollHudClass");
         let _ = RegisterClassW(&WNDCLASSW {
-            style: CS_DROPSHADOW,
             lpfnWndProc: Some(hud_wndproc), hInstance: hinst.into(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: hud_cls,
             ..Default::default()
@@ -74,7 +74,6 @@ pub fn run_scroll_capture(
         ).map_err(|e| format!("Scroll frame create failed: {e}"))?;
         SetWindowLongPtrW(frame_hwnd, GWLP_USERDATA, 0);
         let _ = SetLayeredWindowAttributes(frame_hwnd, COLORREF(0x00FF_00FF), 0, LWA_COLORKEY);
-        let _ = SetWindowDisplayAffinity(frame_hwnd, WDA_EXCLUDEFROMCAPTURE);
         let _ = ShowWindow(frame_hwnd, SW_SHOWNOACTIVATE);
 
         let vscreen = ScreenRect {
@@ -82,15 +81,8 @@ pub fn run_scroll_capture(
             w: GetSystemMetrics(SM_CXVIRTUALSCREEN), h: GetSystemMetrics(SM_CYVIRTUALSCREEN),
         };
         let region = ScreenRect { x: screen_x, y: screen_y, w, h };
-        let hud_x = (screen_x + (w - HUD_W) / 2).clamp(vscreen.x + 8, (vscreen.right() - HUD_W - 8).max(vscreen.x + 8));
-        let hud_y = if screen_y + h + 10 + HUD_H <= vscreen.bottom() - 8 {
-            screen_y + h + 10
-        } else if screen_y - 10 - HUD_H >= vscreen.y + 8 {
-            screen_y - 10 - HUD_H
-        } else {
-            vscreen.y + 14
-        };
-        let hud_rect = ScreenRect { x: hud_x, y: hud_y, w: HUD_W, h: HUD_H };
+        let hud_placed = place_hud_outside(region, vscreen, HUD_W, HUD_H);
+        let hud_rect = hud_placed.rect;
 
         let mem_dc = CreateCompatibleDC(None);
         let bmi = BITMAPINFO {
@@ -109,9 +101,9 @@ pub fn run_scroll_capture(
 
         let hud_hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, hud_cls, w!("Tomoyo Long Capture"), WS_POPUP,
-            hud_x, hud_y, HUD_W, HUD_H, None, None, Some(hinst.into()), None,
+            hud_rect.x, hud_rect.y, HUD_W, HUD_H, None, None, Some(hinst.into()), None,
         ).map_err(|e| format!("HUD window create failed: {e}"))?;
-        let _ = SetWindowDisplayAffinity(hud_hwnd, WDA_EXCLUDEFROMCAPTURE);
+        sync_capture_exclusion(hud_hwnd, hud_placed.overlaps_region);
         apply_scroll_dwm(hud_hwnd, !is_light);
 
         let mut preview = LivePreviewStrip::create(hinst.into(), hud_hwnd, region, hud_rect, vscreen, is_light);
@@ -120,7 +112,10 @@ pub fn run_scroll_capture(
         }
 
         init_scroll_log();
-        log_scroll_event(&format!("session start {w}x{h} at ({screen_x},{screen_y})"));
+        log_scroll_event(&format!(
+            "session start {w}x{h} at ({screen_x},{screen_y}) hud_overlap={}",
+            hud_placed.overlaps_region
+        ));
         let mut st = Box::new(ScrollState {
             region, hud_rect, save_dir, canvas, last_raw, last_stitched,
             auto_scroll: false, awaiting_settle: false, settle_ticks: 0, quiet_ticks: 0,

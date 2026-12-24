@@ -2,13 +2,15 @@
 
 //! Frameless, content-adaptive live docked preview strip for Long-Screenshot capture.
 //!
-//! Uses DWM native rounded corners + `CS_DROPSHADOW` (zero outer black frame), automatically
+//! Uses DWM native rounded corners with overlap-gated capture exclusion (zero outer black frame), automatically
 //! switches between Porcelain Light and Obsidian Dark palettes, shifts into a wide horizontal
 //! filmstrip in horizontal mode, supports Box-Filter sharp downscaling, wheel review, and collapse.
 
 use crate::screen::ScreenRect;
-use crate::scroll_hud::{apply_scroll_dwm, pill_colors, surface_colors, theme_palette};
-use crate::scroll_preview_core::{compute_preview_layout, draw_box_filtered};
+use crate::scroll_hud::{
+    apply_scroll_dwm, pill_colors, surface_colors, sync_capture_exclusion, theme_palette,
+};
+use crate::scroll_preview_core::{compute_preview_layout, draw_box_filtered, place_preview_outside};
 use crate::stitch::{ScrollAxis, StitchCanvas};
 use std::ffi::c_void;
 use tomoyo_core::dwrite::{draw_text, DWriteAlign, DWriteFont};
@@ -21,11 +23,10 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowLongPtrW, PostMessageW,
-    RegisterClassW, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    CS_DROPSHADOW, GWLP_USERDATA, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOWNOACTIVATE,
-    WDA_EXCLUDEFROMCAPTURE, WM_APP, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_MOUSEACTIVATE,
-    WM_MOUSEWHEEL, WM_PAINT, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP, MA_NOACTIVATE,
+    RegisterClassW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_USERDATA, HWND_TOPMOST,
+    MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WM_APP, WM_ERASEBKGND,
+    WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEWHEEL, WM_PAINT, WNDCLASSW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 pub(crate) const WM_APP_PREVIEW_TOGGLE: u32 = WM_APP + 71;
@@ -56,6 +57,7 @@ pub struct LivePreviewStrip {
     width: i32,
     height: i32,
     collapsed: bool,
+    excluded_from_capture: bool,
     scroll_ratio: Option<f32>,
     is_light: bool,
     mem_dc: HDC,
@@ -85,7 +87,6 @@ impl LivePreviewStrip {
         let cls = w!("TomoyoScrollPreviewClass");
         unsafe {
             let _ = RegisterClassW(&WNDCLASSW {
-                style: CS_DROPSHADOW,
                 lpfnWndProc: Some(preview_wndproc),
                 hInstance: hinst,
                 lpszClassName: cls,
@@ -106,21 +107,24 @@ impl LivePreviewStrip {
 
             let init_w = V_PANEL_W;
             let init_h = 120;
+            let init_placed = place_preview_outside(region, hud_rect, vscreen, ScrollAxis::Vertical, init_w, init_h);
+            let (ix, iy) = (init_placed.rect.x, init_placed.rect.y);
             let hwnd = CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 cls, w!("Tomoyo Preview"), WS_POPUP,
-                vscreen.x, vscreen.y, init_w, init_h, None, None, Some(hinst), None,
+                ix, iy, init_w, init_h, None, None, Some(hinst), None,
             ).ok()?;
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            sync_capture_exclusion(hwnd, init_placed.overlaps_region);
             apply_scroll_dwm(hwnd, !is_light);
             let mut ctx = Box::new(PreviewWndCtx { mem_dc, hud_hwnd, toggle_rect: ScreenRect::default() });
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, &mut *ctx as *mut PreviewWndCtx as isize);
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), vscreen.x, vscreen.y, init_w, init_h, SWP_NOACTIVATE);
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), ix, iy, init_w, init_h, SWP_NOACTIVATE);
 
             Some(Self {
-                hwnd, ctx, region, hud_rect, vscreen, x: vscreen.x, y: vscreen.y, width: init_w, height: init_h,
-                collapsed: false, scroll_ratio: None, is_light, mem_dc, dib_bmp, dib_bits: bits as *mut u8,
+                hwnd, ctx, region, hud_rect, vscreen, x: ix, y: iy, width: init_w, height: init_h,
+                collapsed: false, excluded_from_capture: init_placed.overlaps_region,
+                scroll_ratio: None, is_light, mem_dc, dib_bmp, dib_bits: bits as *mut u8,
             })
         }
     }
@@ -143,35 +147,6 @@ impl LivePreviewStrip {
         self.redraw(canvas, font);
     }
 
-    fn place_window(&self, axis: ScrollAxis, pw: i32, ph: i32) -> (i32, i32) {
-        let (vx, vy, vw, vh) = (self.vscreen.x, self.vscreen.y, self.vscreen.w, self.vscreen.h);
-        if self.collapsed || axis == ScrollAxis::Vertical {
-            let x = if self.region.right() + 12 + pw <= vx + vw - 8 {
-                self.region.right() + 12
-            } else if self.region.x - 12 - pw >= vx + 8 {
-                self.region.x - 12 - pw
-            } else {
-                (vx + vw - pw - 12).max(vx + 8)
-            };
-            let y = self.region.y.clamp(vy + 8, (vy + vh - ph - 8).max(vy + 8));
-            (x, y)
-        } else {
-            let x = (self.region.x + (self.region.w - pw) / 2).clamp(vx + 8, (vx + vw - pw - 8).max(vx + 8));
-            let top_y = self.region.y - 10 - ph;
-            let bot_y = self.region.bottom() + 10;
-            let cands = [top_y, bot_y, vy + 10, (vy + vh - ph - 10).max(vy + 8)];
-            for cy in cands {
-                if cy >= vy + 6 && cy + ph <= vy + vh - 6 {
-                    let cand = ScreenRect { x, y: cy, w: pw, h: ph };
-                    let overlaps_hud = cand.x < self.hud_rect.right() && cand.right() > self.hud_rect.x
-                        && cand.y < self.hud_rect.bottom() && cand.bottom() > self.hud_rect.y;
-                    if !overlaps_hud { return (x, cy); }
-                }
-            }
-            (x, top_y.clamp(vy + 8, (vy + vh - ph - 8).max(vy + 8)))
-        }
-    }
-
     pub fn redraw(&mut self, canvas: &StitchCanvas, font: Option<&DWriteFont>) {
         self.is_light = canvas.is_light_content();
         let pal = theme_palette(self.is_light);
@@ -189,10 +164,16 @@ impl LivePreviewStrip {
             ((lo.view_w + PAD * 2).clamp(160, H_PANEL_MAX_W), H_PANEL_H, Some(lo))
         };
 
-        let (nx, ny) = self.place_window(canvas.axis, pw, ph);
+        let place_axis = if self.collapsed { ScrollAxis::Vertical } else { canvas.axis };
+        let placed = place_preview_outside(self.region, self.hud_rect, self.vscreen, place_axis, pw, ph);
+        let (nx, ny) = (placed.rect.x, placed.rect.y);
         if pw != self.width || ph != self.height || nx != self.x || ny != self.y {
             (self.width, self.height, self.x, self.y) = (pw, ph, nx, ny);
             unsafe { let _ = SetWindowPos(self.hwnd, None, nx, ny, pw, ph, SWP_NOZORDER | SWP_NOACTIVATE); }
+        }
+        if placed.overlaps_region != self.excluded_from_capture {
+            self.excluded_from_capture = placed.overlaps_region;
+            sync_capture_exclusion(self.hwnd, placed.overlaps_region);
         }
 
         let dst = unsafe { std::slice::from_raw_parts_mut(self.dib_bits, (MAX_DIB_W * MAX_DIB_H * 4) as usize) };
