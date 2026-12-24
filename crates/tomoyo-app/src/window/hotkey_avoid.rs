@@ -51,6 +51,7 @@ pub(super) fn norm_exe_token(raw: &str) -> String {
     base.strip_suffix(".exe").unwrap_or(base).to_string()
 }
 
+#[cfg(test)]
 pub(super) fn is_small_rustdesk_cm_rect(w: i32, h: i32) -> bool {
     w < 540 || h < 340
 }
