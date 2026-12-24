@@ -39,6 +39,8 @@ static HOOK_HANDLE: AtomicIsize = AtomicIsize::new(0);
 static MSG_ARM: AtomicU32 = AtomicU32::new(0);
 static MSG_FIRE: AtomicU32 = AtomicU32::new(0);
 static TRIGGER_MODE: AtomicU8 = AtomicU8::new(MODE_OFF);
+static CLICK_WATCH_ACTIVE: AtomicBool = AtomicBool::new(false);
+static CLICK_NOTIFY_MSG: AtomicU32 = AtomicU32::new(0);
 
 static PANEL_OPEN: AtomicBool = AtomicBool::new(false);
 static PANEL_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -116,7 +118,9 @@ pub fn sync_trigger_hook(hwnd: HWND, cfg: &SuperPanelConfig, msg_arm: u32, msg_f
     TRIGGER_MODE.store(mode, Ordering::SeqCst);
 
     if mode == MODE_OFF {
-        uninstall_trigger_hook();
+        if !CLICK_WATCH_ACTIVE.load(Ordering::Relaxed) {
+            uninstall_trigger_hook();
+        }
         return;
     }
     if HOOK_HANDLE.load(Ordering::SeqCst) != 0 {
@@ -135,8 +139,23 @@ pub fn sync_trigger_hook(hwnd: HWND, cfg: &SuperPanelConfig, msg_arm: u32, msg_f
     }
 }
 
+pub fn set_remote_click_watch(hwnd: HWND, notify_msg: u32, active: bool) {
+    TARGET_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
+    CLICK_NOTIFY_MSG.store(notify_msg, Ordering::SeqCst);
+    CLICK_WATCH_ACTIVE.store(active, Ordering::SeqCst);
+    if !active {
+        if TRIGGER_MODE.load(Ordering::SeqCst) == MODE_OFF { uninstall_trigger_hook(); }
+        return;
+    }
+    if HOOK_HANDLE.load(Ordering::SeqCst) != 0 { return; }
+    if let Ok(hhook) = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_ll_proc), None, 0) } {
+        HOOK_HANDLE.store(hhook.0 as isize, Ordering::SeqCst);
+    }
+}
+
 pub fn uninstall_trigger_hook() {
     TRIGGER_MODE.store(MODE_OFF, Ordering::SeqCst);
+    CLICK_WATCH_ACTIVE.store(false, Ordering::SeqCst);
     ARM_BUTTON.store(BTN_NONE, Ordering::SeqCst);
     SWALLOWED_DOWN.store(BTN_NONE, Ordering::SeqCst);
     SWALLOW_UP_BUTTON.store(BTN_NONE, Ordering::SeqCst);
@@ -255,6 +274,23 @@ unsafe extern "system" fn mouse_ll_proc(code: i32, wparam: WPARAM, lparam: LPARA
         if info.dwExtraInfo != REPLAY_EXTRA_INFO {
             let msg = wparam.0 as u32;
             let mode = TRIGGER_MODE.load(Ordering::Relaxed);
+
+            if CLICK_WATCH_ACTIVE.load(Ordering::Relaxed)
+                && matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN)
+            {
+                let c_msg = CLICK_NOTIFY_MSG.load(Ordering::Relaxed);
+                let host = TARGET_HWND.load(Ordering::Acquire);
+                if host != 0 && c_msg != 0 {
+                    unsafe {
+                        let _ = PostMessageW(
+                            Some(HWND(host as *mut c_void)),
+                            c_msg,
+                            WPARAM(info.pt.x as u32 as usize),
+                            LPARAM(info.pt.y as isize),
+                        );
+                    }
+                }
+            }
 
             // 1. Resolve matched physical button-up for any swallowed DOWN first.
             if matches!(msg, WM_RBUTTONUP | WM_MBUTTONUP) {

@@ -5,10 +5,9 @@ use crate::actions::{
     read_clipboard_text, read_primary_selection_text, send_ctrl_c_cleanly, set_clipboard_text,
     shell_open, spawn_settings_window_at, ActionOutcome,
 };
-use crate::linux::{tomoyo_linux_tray_set_title, tomoyo_linux_ui_quit};
+use crate::linux::tomoyo_linux_ui_quit;
 use crate::linux::ipc::schedule_on_ui;
 use crate::linux::shell_state::{with_current_core, AppCore};
-use std::ffi::CString;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
@@ -214,11 +213,7 @@ impl AppCore {
     pub(super) fn toggle_hotkeys_paused(&mut self) {
         let cfg = self.config.read().map(|c| c.clone()).unwrap_or_default();
         let paused = self.hotkeys.set_paused(!self.hotkeys.is_paused(), &cfg, &self.plugin_host);
-        if !self.ui.is_null()
-            && let Ok(t) = CString::new(format!("Tomoyo ({})", self.hotkeys.active_label))
-        {
-            unsafe { tomoyo_linux_tray_set_title(self.ui, t.as_ptr()); }
-        }
+        self.refresh_tray_title();
         self.rebuild_tray_menu();
         let msg = if paused {
             self.lang.pick("已停用全部全局快捷键（托盘右键可随时恢复）", "All global hotkeys paused")
@@ -331,14 +326,7 @@ impl AppCore {
     }
 
     pub(super) fn sync_auto_yield_hotkeys(&mut self) {
-        if self.is_visible() || self.hotkeys.is_paused() {
-            return;
-        }
-        let want_yield = crate::linux::hotkey_avoid::should_avoid_hotkey(false);
-        if want_yield != self.hotkeys.is_auto_yielded() {
-            let cfg = self.config.read().map(|c| c.clone()).unwrap_or_default();
-            self.hotkeys.set_auto_yielded(want_yield, &cfg, &self.plugin_host);
-        }
+        self.sync_hotkey_context_from_fg();
     }
 
     fn reload_config_and_all(&mut self, force_providers: bool) {
@@ -360,11 +348,7 @@ impl AppCore {
         );
         self.hotkeys.register_all(&cfg_clone, &self.plugin_host);
         self.sync_auto_yield_hotkeys();
-        if !self.ui.is_null()
-            && let Ok(t) = CString::new(format!("Tomoyo ({})", self.hotkeys.active_label))
-        {
-            unsafe { tomoyo_linux_tray_set_title(self.ui, t.as_ptr()); }
-        }
+        self.refresh_tray_title();
         self.rebuild_tray_menu();
         if self.is_visible() { self.resize_to_fit(); self.dispatch_query(); }
     }

@@ -105,6 +105,8 @@ pub struct AppCore {
     pub(super) hibernate_source: u32,
     pub(super) everything_ok: bool,
     pub(super) tray_plugin_actions: Vec<ActivePluginTrayAction>,
+    pub(super) hotkey_ctx: tomoyo_core::HotkeyContextState,
+    pub(super) last_pointer_zone: i32,
 }
 
 impl AppCore {
@@ -186,6 +188,8 @@ impl AppCore {
             hibernate_source: 0,
             everything_ok: is_linux_file_search_available(),
             tray_plugin_actions: Vec::new(),
+            hotkey_ctx: tomoyo_core::HotkeyContextState::new(),
+            last_pointer_zone: 0,
         }));
 
         CURRENT_CORE.with(|c| *c.borrow_mut() = Some(Rc::downgrade(&core)));
@@ -227,14 +231,22 @@ impl AppCore {
                         if st.hotkeys.is_paused() {
                             return;
                         }
+                        if matches!(act, HotkeyAction::ToggleLocalContext) {
+                            st.toggle_local_context_override();
+                            return;
+                        }
                         let is_sp = matches!(act, HotkeyAction::SuperPanel);
                         let toggle_visible = matches!(act, HotkeyAction::ToggleMain) && st.is_visible();
-                        if !toggle_visible && (st.hotkeys.is_auto_yielded() || crate::linux::hotkey_avoid::should_avoid_hotkey(is_sp)) {
+                        if !toggle_visible
+                            && !st.hotkey_ctx.is_local_override()
+                            && (st.hotkeys.is_auto_yielded() || crate::linux::hotkey_avoid::should_avoid_hotkey(is_sp))
+                        {
                             return;
                         }
                         match act {
                             HotkeyAction::ToggleMain => st.toggle_launcher(),
                             HotkeyAction::SuperPanel => st.open_super_panel(),
+                            HotkeyAction::ToggleLocalContext => {}
                             HotkeyAction::Plugin(hk) => st.handle_plugin_hotkey(hk),
                             HotkeyAction::Flow(id) => st.execute_workflow(&id, ""),
                         }

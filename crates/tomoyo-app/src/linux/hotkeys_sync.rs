@@ -54,6 +54,20 @@ impl HotkeyManager {
                 tracing::warn!(slot = "super_panel", hotkey = %sp, reason = %st.reason, "Super panel global hotkey failed");
             }
         }
+        if !cfg.hotkey_local_toggle.trim().is_empty() {
+            let ht = cfg.hotkey_local_toggle.trim();
+            let st = self.try_slot(
+                crate::linux::hotkeys::HOST_TOGGLE_SLOT_ID,
+                "切换本机/远控热键",
+                ht,
+                ov,
+                HotkeyAction::ToggleLocalContext,
+            );
+            summary.push(format!("host_toggle={ht}({})", if st.ok { "ok" } else { "fail" }));
+            if !st.ok && !st.reason.is_empty() {
+                tracing::warn!(slot = "host_toggle", hotkey = %ht, reason = %st.reason, "Host toggle hotkey failed");
+            }
+        }
         for (i, hk) in plugin_host.active_plugin_hotkeys(cfg).into_iter().take(16).enumerate() {
             let id = format!("plugin_{i}");
             let label = format!("{} ({})", hk.plugin_id, hk.hotkey_id);
@@ -79,6 +93,26 @@ impl HotkeyManager {
         }
         tracing::info!("Linux KGlobalAccel shortcuts synced: {}", summary.join(", "));
         save_hotkey_health(health);
+    }
+
+    pub(super) fn register_host_toggle_only(&mut self, cfg: &TomoyoConfig) {
+        let ht = cfg.hotkey_local_toggle.trim();
+        if self.kga.is_null() || ht.is_empty() {
+            return;
+        }
+        let ov = c_int::from(cfg.override_conflict_hotkeys);
+        let st = self.try_slot(
+            crate::linux::hotkeys::HOST_TOGGLE_SLOT_ID,
+            "切换本机/远控热键",
+            ht,
+            ov,
+            HotkeyAction::ToggleLocalContext,
+        );
+        if st.ok {
+            self.owns_kga_slots = true;
+        } else if !st.reason.is_empty() {
+            tracing::warn!(slot = "host_toggle", hotkey = %ht, reason = %st.reason, "Host toggle hotkey failed");
+        }
     }
 
     fn try_slot(

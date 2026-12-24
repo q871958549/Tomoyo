@@ -6,6 +6,7 @@ mod autostart_win;
 mod capture;
 mod capture_hotkeys;
 mod hotkey;
+mod hotkey_context;
 mod local_override;
 mod modules;
 mod paths;
@@ -32,6 +33,9 @@ pub use crate::translate::TranslateConfig;
 pub use hotkey::{
     format_hotkey, is_standalone_allowed_vk, load_hotkey_health, parse_hotkey,
     save_hotkey_health, vk_to_key_name, HotkeyHealthReport, HotkeySlotStatus, ParsedHotkey,
+};
+pub use hotkey_context::{
+    classify_excluded_window, HotkeyContext, HotkeyContextState, LocalOverrideKind,
 };
 pub use local_override::LocalConfigOverride;
 pub use modules::{
@@ -70,6 +74,12 @@ pub struct TomoyoConfig {
     /// Foreground process executables (e.g. `raylink.exe`, `mstsc.exe`) where Tomoyo yields hotkeys.
     #[serde(default = "default_hotkey_excluded_apps")]
     pub hotkey_excluded_apps: Vec<String>,
+    /// Non-yieldable Host Key that toggles local/remote hotkey context even during fullscreen remote sessions.
+    #[serde(default = "default_hotkey_local_toggle")]
+    pub hotkey_local_toggle: String,
+    /// Automatically restore host hotkeys when clicking outside remote canvas / dwelling on taskbar.
+    #[serde(default = "default_true")]
+    pub hotkey_yield_taskbar_restore: bool,
     /// UI theme preset: `"dark"`, `"light"`, or `"midnight"`.
     #[serde(default = "default_theme")]
     pub theme: String,
@@ -146,6 +156,7 @@ pub struct TomoyoConfig {
 
 fn default_language() -> String { "zh".into() }
 fn default_hotkey() -> String { "Alt+Space".into() }
+pub fn default_hotkey_local_toggle() -> String { "Ctrl+Alt+Space".into() }
 fn default_theme() -> String { "dark".into() }
 fn default_hibernate_secs() -> u32 { 15 }
 
@@ -157,6 +168,8 @@ impl Default for TomoyoConfig {
             override_conflict_hotkeys: true,
             suspend_hotkeys_in_fullscreen: true,
             hotkey_excluded_apps: default_hotkey_excluded_apps(),
+            hotkey_local_toggle: default_hotkey_local_toggle(),
+            hotkey_yield_taskbar_restore: true,
             theme: default_theme(),
             hibernate_delay_secs: default_hibernate_secs(),
             auto_preview: true,

@@ -216,8 +216,11 @@ impl AppShell {
     pub(super) fn toggle_hotkeys_paused(&mut self) {
         self.hotkeys_paused = !self.hotkeys_paused;
         self.hotkeys_auto_yielded = false;
+        super::hotkey_avoid::set_local_override_active(false);
         if self.hotkeys_paused {
+            self.hotkey_ctx.on_foreground_activated(None);
             unregister_all_hotkeys(self.hwnd);
+            self.sync_remote_click_watch();
             self.hotkey_label = self.lang.pick("快捷键已停用", "Hotkeys Paused").into();
             if let Some(tray) = &mut self.tray { tray.update_tooltip(&self.hotkey_label); }
             tracing::info!("Windows global hotkeys paused via tray toggle");
@@ -228,19 +231,16 @@ impl AppShell {
     }
 
     pub(super) fn sync_auto_yield_hotkeys(&mut self) {
-        if self.hotkeys_paused { self.hotkeys_auto_yielded = false; return; }
-        let want_yield = super::hotkey_avoid::should_avoid_hotkey(self.hwnd);
-        if want_yield == self.hotkeys_auto_yielded { return; }
-        self.hotkeys_auto_yielded = want_yield;
-        if want_yield { unregister_all_hotkeys(self.hwnd); tracing::info!("Auto-yielded Windows hotkeys to excluded/fullscreen foreground window"); }
-        else { self.apply_registered_hotkeys(); tracing::info!("Restored Windows hotkeys after leaving excluded/fullscreen window"); }
+        self.sync_hotkey_context_from_fg();
     }
 
     pub(super) fn on_wts_session_restored(&mut self) {
         if self.hotkeys_paused { self.resync_clipboard_listener_after_session_change(); return; }
-        self.hotkeys_auto_yielded = super::hotkey_avoid::should_avoid_hotkey(self.hwnd);
-        if self.hotkeys_auto_yielded { unregister_all_hotkeys(self.hwnd); } else { self.apply_registered_hotkeys(); }
-        self.sync_super_panel_hook(); self.resync_clipboard_listener_after_session_change();
+        let target = super::hotkey_avoid::query_yield_target(self.hwnd);
+        self.hotkey_ctx.on_foreground_activated(target);
+        self.apply_hotkey_context();
+        self.sync_super_panel_hook();
+        self.resync_clipboard_listener_after_session_change();
     }
 }
 
@@ -281,6 +281,19 @@ pub(super) fn unregister_all_hotkeys(hwnd: HWND) {
     unsafe {
         let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ID);
         let _ = UnregisterHotKey(Some(hwnd), HOTKEY_SUPER_PANEL_ID);
+        let _ = UnregisterHotKey(Some(hwnd), super::HOTKEY_LOCAL_TOGGLE_ID);
+    }
+}
+
+pub(super) fn unregister_yieldable_hotkeys_keep_host(hwnd: HWND, cfg: &TomoyoConfig) {
+    unregister_all_hotkeys(hwnd);
+    let spec = cfg.hotkey_local_toggle.trim();
+    if spec.is_empty() { return; }
+    if !register_optional_hotkey(hwnd, super::HOTKEY_LOCAL_TOGGLE_ID, spec)
+        && cfg.override_conflict_hotkeys
+        && let Some(p) = parse_hotkey(spec)
+    {
+        let _ = sync_conflict_override_hook(hwnd, &[(super::HOTKEY_LOCAL_TOGGLE_ID, p.modifiers, p.vk)]);
     }
 }
 
@@ -342,6 +355,13 @@ pub(super) fn register_all_hotkeys(
         && let Some(p) = parse_hotkey(&cfg.super_panel.hotkey)
     {
         override_entries.push((HOTKEY_SUPER_PANEL_ID, p.modifiers, p.vk));
+    }
+    if !cfg.hotkey_local_toggle.trim().is_empty()
+        && !register_optional_hotkey(hwnd, super::HOTKEY_LOCAL_TOGGLE_ID, &cfg.hotkey_local_toggle)
+        && allow_override
+        && let Some(p) = parse_hotkey(&cfg.hotkey_local_toggle)
+    {
+        override_entries.push((super::HOTKEY_LOCAL_TOGGLE_ID, p.modifiers, p.vk));
     }
 
     if !sync_conflict_override_hook(hwnd, &override_entries) {

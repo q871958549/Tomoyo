@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::PWSTR;
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::RemoteDesktop::{
     WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
 };
@@ -23,9 +23,10 @@ use windows::Win32::UI::Shell::{
     QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
-    PostMessageW, EVENT_SYSTEM_FOREGROUND, GWL_STYLE, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WS_CAPTION,
+    GetAncestor, GetClassNameW, GetClientRect, GetForegroundWindow, GetWindowLongW, GetWindowRect,
+    GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WindowFromPoint,
+    EVENT_SYSTEM_FOREGROUND, GA_ROOT, GWL_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    WS_CAPTION,
 };
 
 static SUSPEND_FULLSCREEN: AtomicBool = AtomicBool::new(true);
@@ -33,6 +34,16 @@ static EXCLUDED_APPS: OnceLock<RwLock<Vec<String>>> = OnceLock::new();
 static LAST_YIELD_LOG_MS: AtomicU64 = AtomicU64::new(0);
 static FG_NOTIFY_HWND: AtomicUsize = AtomicUsize::new(0);
 static FG_EVENT_HOOK: AtomicUsize = AtomicUsize::new(0);
+static LOCAL_OVERRIDE_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_local_override_active(active: bool) {
+    LOCAL_OVERRIDE_ACTIVE.store(active, Ordering::Release);
+}
+
+#[allow(dead_code)]
+pub(crate) fn is_local_override_active() -> bool {
+    LOCAL_OVERRIDE_ACTIVE.load(Ordering::Acquire)
+}
 
 pub(super) fn norm_exe_token(raw: &str) -> String {
     let lower = raw.trim().replace('\\', "/").to_ascii_lowercase();
@@ -118,71 +129,130 @@ pub(super) fn unregister_session_notify(hwnd: HWND) {
     unsafe { let _ = WTSUnRegisterSessionNotification(hwnd); }
 }
 
-/// Returns `true` when Tomoyo should yield a global hotkey to the current foreground window.
-pub(crate) fn should_avoid_hotkey(self_hwnd: HWND) -> bool {
+fn query_window_title(hwnd: HWND) -> String {
+    let mut buf = [0u16; 160];
+    let len = unsafe { GetWindowTextW(hwnd, &mut buf) };
+    if len <= 0 { String::new() } else { String::from_utf16_lossy(&buf[..len as usize]) }
+}
+
+fn query_window_class(hwnd: HWND) -> String {
+    let mut buf = [0u16; 64];
+    let len = unsafe { GetClassNameW(hwnd, &mut buf) };
+    if len <= 0 { String::new() } else { String::from_utf16_lossy(&buf[..len as usize]) }
+}
+
+fn is_window_fullscreen_rect(hwnd: HWND) -> bool {
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        if (style & WS_CAPTION.0) != 0 { return false; }
+        let mut wr = RECT::default();
+        if GetWindowRect(hwnd, &mut wr).is_err() { return false; }
+        let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(hmon, &mut mi).as_bool() { return false; }
+        let mr = mi.rcMonitor;
+        wr.left <= mr.left && wr.top <= mr.top && wr.right >= mr.right && wr.bottom >= mr.bottom
+    }
+}
+
+/// Checks whether `hwnd` belongs to an excluded remote-desktop session window (exempting lobby/CM).
+pub(crate) fn is_excluded_remote_hwnd(hwnd: HWND) -> Option<(String, bool)> {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)); }
+    if pid == 0 || pid == std::process::id() { return None; }
+    let exe_lower = query_process_basename_lower(pid).unwrap_or_default();
+    let token = norm_exe_token(&exe_lower);
+    if token.is_empty() { return None; }
+    let matched = excluded_store().try_read().ok()?.iter().any(|ex| ex == &token);
+    if !matched { return None; }
+    let mut wr = RECT::default();
+    let (w, h) = if unsafe { GetWindowRect(hwnd, &mut wr).is_ok() } {
+        (wr.right - wr.left, wr.bottom - wr.top)
+    } else {
+        (0, 0)
+    };
+    let title = query_window_title(hwnd);
+    if !tomoyo_core::classify_excluded_window(&token, &title, w, h) {
+        return None;
+    }
+    Some((token, is_window_fullscreen_rect(hwnd)))
+}
+
+/// Classifies a global click coordinate: `Some(true)` = inside remote canvas, `Some(false)` = taskbar/desktop/local UI/titlebar.
+pub(crate) fn is_point_in_remote_canvas(pt: POINT) -> Option<bool> {
+    unsafe {
+        let under = WindowFromPoint(pt);
+        if under.is_invalid() { return Some(false); }
+        let root = GetAncestor(under, GA_ROOT);
+        let target = if root.is_invalid() { under } else { root };
+        let cls = query_window_class(target);
+        if matches!(cls.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Progman" | "WorkerW") {
+            return Some(false);
+        }
+        if let Some((_, is_fs)) = is_excluded_remote_hwnd(target) {
+            let mut cr = RECT::default();
+            let mut tl = POINT { x: 0, y: 0 };
+            if GetClientRect(target, &mut cr).is_ok() && ClientToScreen(target, &mut tl).as_bool() {
+                let top_pad = if is_fs { 0 } else { 36 };
+                let inside = pt.x >= tl.x && pt.x < tl.x + cr.right
+                    && pt.y >= tl.y + top_pad && pt.y < tl.y + cr.bottom;
+                return Some(inside);
+            }
+            return Some(true);
+        }
+        Some(false)
+    }
+}
+
+/// Returns `Some((app_token, reason))` when the current foreground window warrants yielding hotkeys.
+pub(crate) fn query_yield_target(self_hwnd: HWND) -> Option<(String, &'static str)> {
     unsafe {
         if !self_hwnd.is_invalid() && IsWindowVisible(self_hwnd).as_bool() {
-            return false;
+            return None;
         }
         let fg = GetForegroundWindow();
         if fg.is_invalid() || fg == self_hwnd {
-            return false;
+            return None;
         }
         let mut fg_pid = 0u32;
         GetWindowThreadProcessId(fg, Some(&mut fg_pid));
         if fg_pid == 0 || fg_pid == std::process::id() {
-            return false;
+            return None;
         }
 
-        let exe_lower = query_process_basename_lower(fg_pid).unwrap_or_default();
-        let token = norm_exe_token(&exe_lower);
-        if !token.is_empty()
-            && let Ok(guard) = excluded_store().try_read()
-                && guard.iter().any(|ex| ex == &token) {
-                    if token == "rustdesk" {
-                        let mut wr = RECT::default();
-                        if GetWindowRect(fg, &mut wr).is_ok()
-                            && is_small_rustdesk_cm_rect(wr.right - wr.left, wr.bottom - wr.top)
-                        {
-                            return false;
-                        }
-                    }
-                    log_hotkey_yield(&exe_lower, "excluded_app");
-                    return true;
-                }
+        if let Some((token, _)) = is_excluded_remote_hwnd(fg) {
+            log_hotkey_yield(&token, "excluded_app");
+            return Some((token, "excluded_app"));
+        }
 
         if !SUSPEND_FULLSCREEN.load(Ordering::Relaxed) {
-            return false;
+            return None;
         }
-        // Desktop / shell host (`explorer.exe`) must never be treated as a fullscreen game.
+        let exe_lower = query_process_basename_lower(fg_pid).unwrap_or_default();
         if exe_lower == "explorer.exe" || exe_lower == "shellexperiencehost.exe" {
-            return false;
+            return None;
         }
-
+        let token = norm_exe_token(&exe_lower);
         if let Ok(state) = SHQueryUserNotificationState()
-            && is_fullscreen_quns_state(state) {
-                log_hotkey_yield(&exe_lower, "fullscreen_quns");
-                return true;
-            }
-
-        // Borderless fullscreen game / media player check: covers entire monitor AND has no caption bar
-        let style = GetWindowLongW(fg, GWL_STYLE) as u32;
-        if (style & WS_CAPTION.0) == 0 {
-            let mut wr = RECT::default();
-            if GetWindowRect(fg, &mut wr).is_ok() {
-                let hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
-                let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-                if GetMonitorInfoW(hmon, &mut mi).as_bool() {
-                    let mr = mi.rcMonitor;
-                    if wr.left <= mr.left && wr.top <= mr.top && wr.right >= mr.right && wr.bottom >= mr.bottom {
-                        log_hotkey_yield(&exe_lower, "borderless_fullscreen");
-                        return true;
-                    }
-                }
-            }
+            && is_fullscreen_quns_state(state)
+        {
+            log_hotkey_yield(&exe_lower, "fullscreen_quns");
+            return Some((if token.is_empty() { "fullscreen".into() } else { token }, "fullscreen_quns"));
+        }
+        if is_window_fullscreen_rect(fg) {
+            log_hotkey_yield(&exe_lower, "borderless_fullscreen");
+            return Some((if token.is_empty() { "fullscreen".into() } else { token }, "borderless_fullscreen"));
         }
     }
-    false
+    None
+}
+
+/// Returns `true` when Tomoyo should yield a global hotkey to the current foreground window.
+pub(crate) fn should_avoid_hotkey(self_hwnd: HWND) -> bool {
+    if LOCAL_OVERRIDE_ACTIVE.load(Ordering::Acquire) {
+        return false;
+    }
+    query_yield_target(self_hwnd).is_some()
 }
 
 pub(crate) fn query_process_basename_lower(pid: u32) -> Option<String> {

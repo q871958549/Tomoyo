@@ -220,6 +220,7 @@ impl AppShell {
             hotkey_conflict,
             hotkeys_paused: false,
             hotkeys_auto_yielded: false,
+            hotkey_ctx: tomoyo_core::HotkeyContextState::new(),
             plugin_hotkeys,
             tray_plugin_actions: Vec::new(),
             flow_hotkeys,
@@ -244,6 +245,9 @@ impl AppShell {
         }
         crate::actions::set_clipboard_owner_hwnd(hwnd.0 as isize);
         app.sync_super_panel_hook();
+        if app.tray.is_some() {
+            app.sync_auto_yield_hotkeys();
+        }
         if has_clip_subs && let Some(txt) = read_clipboard_text() {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

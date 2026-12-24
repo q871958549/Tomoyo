@@ -5,6 +5,7 @@ use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
 pub(super) const HOTKEY_ID: i32 = 1;
 pub(super) const HOTKEY_SUPER_PANEL_ID: i32 = 2;
+pub(super) const HOTKEY_LOCAL_TOGGLE_ID: i32 = 3;
 pub(super) const EDIT_CTRL_ID: usize = 101;
 pub(super) const EDIT_SUBCLASS_ID: usize = 1;
 pub(super) const WM_APP_RESULTS_READY: u32 = WM_APP + 1;
@@ -20,6 +21,7 @@ pub(super) const WM_APP_SHOW_CONTEXT_MENU: u32 = WM_APP + 26;
 pub(super) const WM_APP_PLUGIN_EVENT_DONE: u32 = WM_APP + 27;
 pub(super) const WM_APP_PLUGIN_EXEC_DONE: u32 = WM_APP + 28;
 pub(super) const WM_APP_FG_CHANGED: u32 = WM_APP + 29;
+pub(super) const WM_APP_POINTER_CLICK: u32 = WM_APP + 30;
 pub(super) const TIMER_HIBERNATE: usize = 1001;
 pub(super) const TIMER_CLEAR_TOAST: usize = 1002;
 pub(super) const TIMER_FOCUS_GUARD: usize = 1003;

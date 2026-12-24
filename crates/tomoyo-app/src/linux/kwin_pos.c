@@ -31,9 +31,39 @@ static const char *INTROSPECT_XML =
     "</node>";
 
 static pthread_mutex_t g_fg_mu = PTHREAD_MUTEX_INITIALIZER;
-static int g_fg_known = 0;
-static int g_fg_fullscreen = 0;
-static char g_fg_app[128] = {0};
+static int g_fg_known = 0, g_fg_fullscreen = 0, g_fg_w = 0, g_fg_h = 0, g_pointer_zone = 0;
+static char g_fg_app[128] = {0}, g_fg_title[160] = {0};
+
+typedef void (*tomoyo_zone_timer_cb)(void *ctx, int zone);
+static guint g_zone_timer_id = 0;
+static tomoyo_zone_timer_cb g_zone_timer_cb = NULL;
+static void *g_zone_timer_ctx = NULL;
+static int g_zone_timer_val = 0;
+
+static gboolean on_zone_timer_fire(gpointer ud) {
+    (void)ud;
+    g_zone_timer_id = 0;
+    tomoyo_zone_timer_cb cb = g_zone_timer_cb;
+    void *ctx = g_zone_timer_ctx;
+    int val = g_zone_timer_val;
+    if (cb) cb(ctx, val);
+    return G_SOURCE_REMOVE;
+}
+
+void tomoyo_kwin_zone_timer_cancel(void) {
+    if (g_zone_timer_id) {
+        g_source_remove(g_zone_timer_id);
+        g_zone_timer_id = 0;
+    }
+}
+
+void tomoyo_kwin_zone_timer_arm(unsigned int delay_ms, int zone, tomoyo_zone_timer_cb cb, void *ctx) {
+    tomoyo_kwin_zone_timer_cancel();
+    g_zone_timer_cb = cb;
+    g_zone_timer_ctx = ctx;
+    g_zone_timer_val = zone;
+    g_zone_timer_id = g_timeout_add(delay_ms, on_zone_timer_fire, NULL);
+}
 
 static void on_dbus_call(
     GDBusConnection *c, const gchar *sender, const gchar *path, const gchar *iface,
@@ -45,14 +75,33 @@ static void on_dbus_call(
         const gchar *payload = NULL;
         g_variant_get(params, "(&s)", &payload);
         if (payload && strncmp(payload, "fg:", 3) == 0) {
-            int fg_fs = (payload[3] == '1') ? 1 : 0;
+            int fg_fs = 0, fg_w = 0, fg_h = 0, consumed = 0;
+            const char *rest = payload + 3;
+            if (sscanf(rest, "%d:%d:%d:%n", &fg_fs, &fg_w, &fg_h, &consumed) == 3 && consumed > 0) {
+                rest += consumed;
+            } else {
+                fg_fs = (payload[3] == '1') ? 1 : 0;
+                rest = (payload[4] == ':') ? payload + 5 : "";
+            }
+            const char *tab = strchr(rest, '\t');
             pthread_mutex_lock(&g_fg_mu);
-            g_fg_known = 1;
-            g_fg_fullscreen = fg_fs;
-            const char *app = (payload[4] == ':') ? payload + 5 : "";
-            snprintf(g_fg_app, sizeof(g_fg_app), "%s", app);
+            g_fg_known = 1; g_fg_fullscreen = fg_fs ? 1 : 0;
+            g_fg_w = fg_w; g_fg_h = fg_h; g_pointer_zone = 0;
+            if (tab) {
+                size_t al = (size_t)(tab - rest);
+                if (al >= sizeof(g_fg_app)) al = sizeof(g_fg_app) - 1;
+                memcpy(g_fg_app, rest, al); g_fg_app[al] = '\0';
+                snprintf(g_fg_title, sizeof(g_fg_title), "%s", tab + 1);
+            } else {
+                snprintf(g_fg_app, sizeof(g_fg_app), "%s", rest);
+                g_fg_title[0] = '\0';
+            }
             pthread_mutex_unlock(&g_fg_mu);
             if (kp->cb) kp->cb(kp->ctx, (-2147483647 - 1), fg_fs, 0, 0);
+        } else if (payload && strncmp(payload, "zone:", 5) == 0) {
+            int z = atoi(payload + 5);
+            pthread_mutex_lock(&g_fg_mu); g_pointer_zone = z; pthread_mutex_unlock(&g_fg_mu);
+            if (kp->cb) kp->cb(kp->ctx, (-2147483647 - 1) + 1, z, 0, 0);
         } else if (payload && kp->cb) {
             int x = 0, y = 0, w = 0, h = 0;
             if (sscanf(payload, "%d,%d,%d,%d", &x, &y, &w, &h) == 4) {
@@ -213,25 +262,54 @@ static int load_and_run_kwin_script(kwin_pos_t *kp, int has_pos, int init_x, int
         "    callDBus(BUS, OBJ_PATH, IFACE, \"Report\", \"\" + targetX + \",\" + targetY + \",\" + Math.round(g.width) + \",\" + Math.round(g.height));\n"
         "  });\n"
         "}\n"
-        "function reportFg(w) {\n"
-        "  if (!w || w.desktopWindow || w.dock || isTomoyoApp(w)) {\n"
-        "    callDBus(BUS, OBJ_PATH, IFACE, \"Report\", \"fg:0:\");\n"
-        "    return;\n"
+        "var fgWin = null, docks = [], lastZone = -1;\n"
+        "function refreshDocks() {\n"
+        "  docks = [];\n"
+        "  workspace.windowList().forEach(function(dw) {\n"
+        "    if (dw && dw.dock && !dw.desktopWindow && !dw.minimized && dw.frameGeometry) {\n"
+        "      var g = dw.frameGeometry;\n"
+        "      if (g.width > 0 && g.height > 0) docks.push({ x: g.x, y: g.y, r: g.x + g.width, b: g.y + g.height });\n"
+        "    }\n"
+        "  });\n"
+        "}\n"
+        "function checkCursorZone() {\n"
+        "  if (!fgWin) return;\n"
+        "  var p = workspace.cursorPos; if (!p) return;\n"
+        "  var z = 2;\n"
+        "  for (var i = 0; i < docks.length; i++) {\n"
+        "    var d = docks[i];\n"
+        "    if (p.x >= d.x && p.x < d.r && p.y >= d.y && p.y < d.b) { z = 1; break; }\n"
         "  }\n"
+        "  if (z !== 1 && fgWin.frameGeometry) {\n"
+        "    var fg = fgWin.frameGeometry, pad = fgWin.fullScreen ? 0 : 32;\n"
+        "    if (p.x >= fg.x && p.x < fg.x + fg.width && p.y >= fg.y + pad && p.y < fg.y + fg.height) z = 0;\n"
+        "  }\n"
+        "  if (z !== lastZone) { lastZone = z; callDBus(BUS, OBJ_PATH, IFACE, \"Report\", \"zone:\" + z); }\n"
+        "}\n"
+        "function reportFg(w) {\n"
+        "  refreshDocks(); lastZone = -1;\n"
+        "  if (!w || w.desktopWindow || w.dock || isTomoyoApp(w)) {\n"
+        "    fgWin = null; callDBus(BUS, OBJ_PATH, IFACE, \"Report\", \"fg:0:0:0:\\t\"); return;\n"
+        "  }\n"
+        "  fgWin = w;\n"
         "  var app = String(w.resourceClass || w.resourceName || w.desktopFileName || \"\").toLowerCase();\n"
-        "  var g = w.frameGeometry;\n"
-        "  if (app.indexOf(\"rustdesk\") !== -1 && g && (g.width < 540 || g.height < 340)) app = \"_tomoyo_rd_cm\";\n"
+        "  var g = w.frameGeometry, gw = g ? Math.round(g.width) : 0, gh = g ? Math.round(g.height) : 0;\n"
+        "  var cap = String(w.caption || \"\").replace(/[\\t\\r\\n]+/g, \" \").slice(0, 140);\n"
         "  var fs = w.fullScreen ? \"1\" : \"0\";\n"
-        "  callDBus(BUS, OBJ_PATH, IFACE, \"Report\", \"fg:\" + fs + \":\" + app);\n"
+        "  callDBus(BUS, OBJ_PATH, IFACE, \"Report\", \"fg:\" + fs + \":\" + gw + \":\" + gh + \":\" + app + \"\\t\" + cap);\n"
         "}\n"
         "function watchFg(w) {\n"
         "  if (!w || w._tomoyoFgHooked) return;\n"
         "  w._tomoyoFgHooked = true;\n"
         "  if (w.fullScreenChanged) w.fullScreenChanged.connect(function() { if (workspace.activeWindow === w) reportFg(w); });\n"
+        "  if (w.captionChanged) w.captionChanged.connect(function() { if (workspace.activeWindow === w) reportFg(w); });\n"
         "}\n"
         "workspace.windowActivated.connect(function(w) { watchFg(w); reportFg(w); });\n"
+        "if (workspace.cursorPosChanged) workspace.cursorPosChanged.connect(checkCursorZone);\n"
+        "workspace.windowAdded.connect(function(w) { refreshDocks(); track(w); });\n"
+        "if (workspace.windowRemoved) workspace.windowRemoved.connect(refreshDocks);\n"
+        "refreshDocks();\n"
         "if (workspace.activeWindow) { watchFg(workspace.activeWindow); reportFg(workspace.activeWindow); }\n"
-        "workspace.windowAdded.connect(track);\n"
         "workspace.windowList().forEach(track);\n",
         uname, KWIN_OBJ_PATH, KWIN_IFACE, epoch, xs, ys);
     fclose(f);
@@ -296,6 +374,7 @@ void tomoyo_kwin_pos_update_target(void *handle, int has_pos, int x, int y) {
 }
 
 void tomoyo_kwin_pos_stop(void *handle) {
+    tomoyo_kwin_zone_timer_cancel();
     kwin_pos_t *kp = (kwin_pos_t *)handle;
     if (!kp) return;
     if (kp->bus) {
@@ -307,11 +386,22 @@ void tomoyo_kwin_pos_stop(void *handle) {
     free(kp);
 }
 
-int tomoyo_kwin_get_fg_state(int *out_fs, char *app_out, size_t app_len) {
+int tomoyo_kwin_get_fg_info(
+    int *out_fs, char *app_out, size_t app_len, char *title_out, size_t title_len,
+    int *out_w, int *out_h, int *out_zone
+) {
     pthread_mutex_lock(&g_fg_mu);
     int known = g_fg_known;
     if (out_fs) *out_fs = g_fg_fullscreen;
+    if (out_w) *out_w = g_fg_w;
+    if (out_h) *out_h = g_fg_h;
+    if (out_zone) *out_zone = g_pointer_zone;
     if (app_out && app_len > 0) snprintf(app_out, app_len, "%s", g_fg_app);
+    if (title_out && title_len > 0) snprintf(title_out, title_len, "%s", g_fg_title);
     pthread_mutex_unlock(&g_fg_mu);
     return known;
+}
+
+int tomoyo_kwin_get_fg_state(int *out_fs, char *app_out, size_t app_len) {
+    return tomoyo_kwin_get_fg_info(out_fs, app_out, app_len, NULL, 0, NULL, NULL, NULL);
 }

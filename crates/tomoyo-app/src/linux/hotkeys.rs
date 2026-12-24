@@ -18,10 +18,13 @@ unsafe extern "C" {
     fn tomoyo_kga_unblock_global(hk: *mut c_void);
 }
 
+pub(super) const HOST_TOGGLE_SLOT_ID: &str = "host_toggle";
+
 #[derive(Clone)]
 pub enum HotkeyAction {
     ToggleMain,
     SuperPanel,
+    ToggleLocalContext,
     Plugin(ActivePluginHotkey),
     Flow(String),
 }
@@ -148,15 +151,27 @@ impl HotkeyManager {
         self.auto_yielded = want_yield;
         if want_yield {
             if !self.kga.is_null() && self.owns_kga_slots {
+                let mut kept = Vec::new();
                 for id in self.registered_ids.drain(..) {
-                    if let Ok(cs) = CString::new(id) {
+                    if id == HOST_TOGGLE_SLOT_ID {
+                        kept.push(id);
+                    } else if let Ok(cs) = CString::new(id) {
                         unsafe { tomoyo_kga_unregister(self.kga, cs.as_ptr()); }
                     }
                 }
-                self.owns_kga_slots = false;
+                self.registered_ids = kept;
+                self.owns_kga_slots = !self.registered_ids.is_empty();
             }
-            if let Ok(mut s) = self.slots.lock() { s.clear(); }
-            tracing::info!("Auto-yielded Linux global hotkeys to excluded/fullscreen window");
+            if let Ok(mut s) = self.slots.lock() {
+                s.retain(|(id, _)| id == HOST_TOGGLE_SLOT_ID);
+            }
+            if !self.kga.is_null()
+                && !cfg.hotkey_local_toggle.trim().is_empty()
+                && !self.registered_ids.iter().any(|id| id == HOST_TOGGLE_SLOT_ID)
+            {
+                self.register_host_toggle_only(cfg);
+            }
+            tracing::info!("Auto-yielded Linux global hotkeys (kept Host Key active)");
         } else {
             self.register_all(cfg, plugin_host);
             tracing::info!("Restored Linux global hotkeys after leaving excluded/fullscreen window");
@@ -227,6 +242,8 @@ impl HotkeyManager {
             if self.paused {
                 self.active_label = cfg.lang().pick("快捷键已停用", "Hotkeys Paused").into();
                 self.conflict_msg = None;
+            } else if !self.kga.is_null() && !cfg.hotkey_local_toggle.trim().is_empty() {
+                self.register_host_toggle_only(cfg);
             }
             return;
         }

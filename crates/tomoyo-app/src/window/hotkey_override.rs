@@ -226,10 +226,12 @@ unsafe extern "system" fn override_ll_proc(code: i32, wparam: WPARAM, lparam: LP
             if cur_mods == slot_mods {
                 let raw_hwnd = TARGET_HWND.load(Ordering::Relaxed);
                 let self_hwnd = HWND(raw_hwnd as *mut c_void);
-                if super::hotkey_avoid::should_avoid_hotkey(self_hwnd) {
+                let hotkey_id = ((packed >> 32) & 0xFFFF) as usize;
+                if hotkey_id != super::HOTKEY_LOCAL_TOGGLE_ID as usize
+                    && super::hotkey_avoid::should_avoid_hotkey(self_hwnd)
+                {
                     return unsafe { CallNextHookEx(Some(HHOOK::default()), code, wparam, lparam) };
                 }
-                let hotkey_id = ((packed >> 32) & 0xFFFF) as usize;
                 let now_ms = kb.time;
                 let prev_vk = SWALLOW_UP_VK.load(Ordering::Relaxed);
                 let prev_ms = SWALLOW_AT_MS.load(Ordering::Relaxed);

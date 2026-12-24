@@ -1,6 +1,7 @@
 //! Native Linux GTK3 + Cairo + Pango + KGlobalAccel shell backend for `tomoyo-app`.
 
 mod compositor;
+mod context_ctrl;
 mod hotkey_avoid;
 mod hotkeys;
 mod hotkeys_sync;

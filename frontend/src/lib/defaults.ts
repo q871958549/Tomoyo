@@ -40,6 +40,8 @@ export function makeDefaultConfig(): TomoyoConfig {
     override_conflict_hotkeys: true,
     suspend_hotkeys_in_fullscreen: true,
     hotkey_excluded_apps: ['rustdesk.exe', 'raylink.exe', 'mstsc.exe', 'parsec.exe', 'moonlight.exe', 'todesk.exe', 'sunloginclient.exe', 'anydesk.exe'],
+    hotkey_local_toggle: 'Ctrl+Alt+Space',
+    hotkey_yield_taskbar_restore: true,
     theme: 'light',
     hibernate_delay_secs: 15,
     auto_preview: true,
@@ -163,11 +165,21 @@ export function hydrateSettingsInit(): SettingsInitPayload {
       disabled_plugins: Array.isArray(rc.disabled_plugins) ? rc.disabled_plugins : [],
       suspend_hotkeys_in_fullscreen: rc.suspend_hotkeys_in_fullscreen ?? true,
       hotkey_excluded_apps: Array.isArray(rc.hotkey_excluded_apps) ? rc.hotkey_excluded_apps : def.hotkey_excluded_apps,
+      hotkey_local_toggle: typeof rc.hotkey_local_toggle === 'string' ? rc.hotkey_local_toggle : def.hotkey_local_toggle,
+      hotkey_yield_taskbar_restore: rc.hotkey_yield_taskbar_restore ?? true,
       plugin_hotkeys: rc.plugin_hotkeys && typeof rc.plugin_hotkeys === 'object' ? rc.plugin_hotkeys : {},
       plugin_settings: rc.plugin_settings && typeof rc.plugin_settings === 'object' ? rc.plugin_settings : {},
       web_searches: Array.isArray(rc.web_searches) ? rc.web_searches : def.web_searches,
     },
   };
+}
+
+export function normalizeExcludedAppToken(raw: string, isLinux: boolean): string | null {
+  let s = raw.trim().toLowerCase();
+  if (!s || /[\\/]|\.\./.test(s) || s.length > 64) return null;
+  if (!isLinux && !s.endsWith('.exe')) s += '.exe';
+  const stem = s.endsWith('.exe') ? s.slice(0, -4) : s;
+  return stem && /^[a-z0-9._ -]+$/.test(stem) ? s : null;
 }
 
 export function localizeRuntime(kind: string, isEn: boolean): string {

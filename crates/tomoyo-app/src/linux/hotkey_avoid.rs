@@ -7,7 +7,16 @@ use std::sync::{OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 unsafe extern "C" {
-    fn tomoyo_kwin_get_fg_state(out_fs: *mut c_int, app_out: *mut c_char, app_len: usize) -> c_int;
+    fn tomoyo_kwin_get_fg_info(
+        out_fs: *mut c_int,
+        app_out: *mut c_char,
+        app_len: usize,
+        title_out: *mut c_char,
+        title_len: usize,
+        out_w: *mut c_int,
+        out_h: *mut c_int,
+        out_zone: *mut c_int,
+    ) -> c_int;
     fn tomoyo_linux_x11_fg_fullscreen() -> c_int;
     fn tomoyo_linux_active_app_name() -> *mut c_char;
     fn tomoyo_linux_free_ptr(p: *mut std::ffi::c_void);
@@ -81,27 +90,44 @@ fn sway_focused_state(v: &serde_json::Value) -> Option<(bool, String)> {
     None
 }
 
-fn query_foreground_state() -> (bool, String) {
+fn query_foreground_state() -> (bool, String, String, i32, i32) {
     let mut fs: c_int = 0;
+    let mut w: c_int = 0;
+    let mut h: c_int = 0;
+    let mut zone: c_int = 0;
     let mut app_buf = [0 as c_char; 128];
-    if unsafe { tomoyo_kwin_get_fg_state(&mut fs, app_buf.as_mut_ptr(), app_buf.len()) } == 1 {
+    let mut title_buf = [0 as c_char; 160];
+    if unsafe {
+        tomoyo_kwin_get_fg_info(
+            &mut fs,
+            app_buf.as_mut_ptr(),
+            app_buf.len(),
+            title_buf.as_mut_ptr(),
+            title_buf.len(),
+            &mut w,
+            &mut h,
+            &mut zone,
+        )
+    } == 1
+    {
         let app = unsafe { CStr::from_ptr(app_buf.as_ptr()) }.to_string_lossy();
-        return (fs != 0, norm_app_token(&app));
+        let title = unsafe { CStr::from_ptr(title_buf.as_ptr()) }.to_string_lossy().into_owned();
+        return (fs != 0, norm_app_token(&app), title, w, h);
     }
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|v| !v.is_empty())
         && let Ok(out) = Command::new("hyprctl").args(["-j", "activewindow"]).output()
         && out.status.success()
-        && let Some(hit) = parse_hypr_active_window(&String::from_utf8_lossy(&out.stdout))
+        && let Some((fs, app)) = parse_hypr_active_window(&String::from_utf8_lossy(&out.stdout))
     {
-        return hit;
+        return (fs, app, String::new(), 0, 0);
     }
     if std::env::var_os("SWAYSOCK").is_some_and(|v| !v.is_empty())
         && let Ok(out) = Command::new("swaymsg").args(["-t", "get_tree"]).output()
         && out.status.success()
         && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout)
-        && let Some(hit) = sway_focused_state(&v)
+        && let Some((fs, app)) = sway_focused_state(&v)
     {
-        return hit;
+        return (fs, app, String::new(), 0, 0);
     }
     let x11_fs = unsafe { tomoyo_linux_x11_fg_fullscreen() != 0 };
     let ptr = unsafe { tomoyo_linux_active_app_name() };
@@ -112,16 +138,20 @@ fn query_foreground_state() -> (bool, String) {
         unsafe { tomoyo_linux_free_ptr(ptr.cast()); }
         norm_app_token(&s)
     };
-    (x11_fs, app)
+    (x11_fs, app, String::new(), 0, 0)
 }
 
 fn is_shell_app(app: &str) -> bool {
     matches!(app, "" | "plasmashell" | "kwin" | "kwin_wayland" | "kwin_x11" | "tomoyo" | "_tomoyo_rd_cm")
 }
 
-pub(super) fn should_yield_for_state(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn should_yield_for_window(
     is_fullscreen: bool,
     app: &str,
+    title: &str,
+    width: i32,
+    height: i32,
     suspend_fullscreen: bool,
     excluded: &[String],
     sp_excluded: &[String],
@@ -130,27 +160,45 @@ pub(super) fn should_yield_for_state(
     if is_shell_app(app) && !is_fullscreen {
         return None;
     }
-    if !app.is_empty() && (excluded.iter().any(|e| app == e || app.contains(e))
-        || (for_super_panel && sp_excluded.iter().any(|e| app == e || app.contains(e))))
+    if !app.is_empty()
+        && (excluded.iter().any(|e| app == e || app.contains(e))
+            || (for_super_panel && sp_excluded.iter().any(|e| app == e || app.contains(e))))
+        && tomoyo_core::classify_excluded_window(app, title, width, height)
     {
         return Some("excluded_app");
     }
     (suspend_fullscreen && is_fullscreen && !is_shell_app(app)).then_some("fullscreen")
 }
 
-pub(super) fn should_avoid_hotkey(for_super_panel: bool) -> bool {
-    let (is_fs, app) = query_foreground_state();
+#[cfg(test)]
+pub(super) fn should_yield_for_state(
+    is_fullscreen: bool,
+    app: &str,
+    suspend_fullscreen: bool,
+    excluded: &[String],
+    sp_excluded: &[String],
+    for_super_panel: bool,
+) -> Option<&'static str> {
+    should_yield_for_window(is_fullscreen, app, "", 0, 0, suspend_fullscreen, excluded, sp_excluded, for_super_panel)
+}
+
+pub(super) fn query_yield_target(for_super_panel: bool) -> Option<(String, &'static str)> {
+    let (is_fs, app, title, w, h) = query_foreground_state();
     let suspend_fs = SUSPEND_FULLSCREEN.load(Ordering::Relaxed);
     let reason = excluded_store().try_read().ok().and_then(|ex| {
         let sp = sp_excluded_store().try_read().ok();
         let sp_slice = sp.as_deref().map(Vec::as_slice).unwrap_or(&[]);
-        should_yield_for_state(is_fs, &app, suspend_fs, &ex, sp_slice, for_super_panel)
+        should_yield_for_window(is_fs, &app, &title, w, h, suspend_fs, &ex, sp_slice, for_super_panel)
     });
     if let Some(r) = reason {
         log_hotkey_yield(&app, r);
-        return true;
+        return Some((app, r));
     }
-    false
+    None
+}
+
+pub(super) fn should_avoid_hotkey(for_super_panel: bool) -> bool {
+    query_yield_target(for_super_panel).is_some()
 }
 
 #[cfg(test)]
@@ -170,6 +218,9 @@ mod tests {
         assert_eq!(should_yield_for_state(true, "mpv", true, &ex, &sp, false), Some("fullscreen"));
         assert_eq!(should_yield_for_state(true, "mpv", false, &ex, &sp, false), None);
         assert_eq!(should_yield_for_state(true, "plasmashell", true, &ex, &sp, false), None);
+        assert_eq!(should_yield_for_window(false, "rustdesk", "RustDesk", 800, 600, true, &ex, &sp, false), None);
+        assert_eq!(should_yield_for_window(false, "rustdesk", "WorkPC - RustDesk", 1920, 1080, true, &ex, &sp, false), Some("excluded_app"));
+        assert_eq!(should_yield_for_window(false, "rustdesk", "WorkPC - RustDesk", 360, 450, true, &ex, &sp, false), None);
     }
 
     #[test]

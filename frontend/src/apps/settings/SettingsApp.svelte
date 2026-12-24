@@ -86,7 +86,13 @@
     if (layout) cfg.filter_bar_layout = layout;
     scheduleSave(0);
   }
-  function onUpdateAvoidance(fullscreen: boolean, excluded: string[]) { cfg.suspend_hotkeys_in_fullscreen = fullscreen; cfg.hotkey_excluded_apps = excluded; scheduleSave(0); }
+  function onUpdateAvoidance(fullscreen: boolean, excluded: string[], localToggle?: string, taskbarRestore?: boolean) {
+    cfg.suspend_hotkeys_in_fullscreen = fullscreen;
+    cfg.hotkey_excluded_apps = excluded;
+    if (localToggle !== undefined) cfg.hotkey_local_toggle = localToggle;
+    if (taskbarRestore !== undefined) cfg.hotkey_yield_taskbar_restore = taskbarRestore;
+    scheduleSave(0);
+  }
   function onUpdatePluginConfig(hotkeys: Record<string, string>, settings: Record<string, Record<string, string | number | boolean>>, displayModes?: Record<string, string>) {
     cfg.plugin_hotkeys = hotkeys; cfg.plugin_settings = settings;
     if (displayModes !== undefined) { cfg.plugin_display_modes = displayModes; scheduleSave(0); }

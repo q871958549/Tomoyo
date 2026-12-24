@@ -111,6 +111,8 @@ export interface TomoyoConfig {
   override_conflict_hotkeys?: boolean;
   suspend_hotkeys_in_fullscreen?: boolean;
   hotkey_excluded_apps?: string[];
+  hotkey_local_toggle?: string;
+  hotkey_yield_taskbar_restore?: boolean;
   theme: string;
   hibernate_delay_secs: number;
   auto_preview: boolean;

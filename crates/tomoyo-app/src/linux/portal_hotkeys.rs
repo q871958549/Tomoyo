@@ -138,6 +138,19 @@ pub(super) fn build_portal_slots(
         portal_slots.push(PortalSlot { id: "super_panel".into(), desc: "Tomoyo 超级面板".into(), trigger: trig });
         action_pairs.push(("super_panel".into(), HotkeyAction::SuperPanel));
     }
+    if !cfg.hotkey_local_toggle.trim().is_empty()
+        && let Some(trig) = spec_to_portal_trigger(&cfg.hotkey_local_toggle)
+    {
+        portal_slots.push(PortalSlot {
+            id: crate::linux::hotkeys::HOST_TOGGLE_SLOT_ID.into(),
+            desc: "切换本机/远控热键".into(),
+            trigger: trig,
+        });
+        action_pairs.push((
+            crate::linux::hotkeys::HOST_TOGGLE_SLOT_ID.into(),
+            HotkeyAction::ToggleLocalContext,
+        ));
+    }
     for (i, hk) in plugin_host.active_plugin_hotkeys(cfg).into_iter().take(16).enumerate() {
         let id = format!("plugin_{i}");
         let desc = format!("{} ({})", hk.plugin_id, hk.hotkey_id);
@@ -205,6 +218,8 @@ pub(super) fn spec_to_qt_key(spec: &str) -> Option<i32> {
         0x2D => 0x0100_0006,
         0x2E => 0x0100_0007,
         0x2C => 0x0100_0009,
+        0x13 => 0x0100_0008,
+        0x91 => 0x0100_0026,
         0x24 => 0x0100_0010,
         0x23 => 0x0100_0011,
         0x25 => 0x0100_0012,
@@ -245,6 +260,8 @@ pub(super) fn spec_to_portal_trigger(spec: &str) -> Option<String> {
         0x2D => "Insert".into(),
         0x2E => "Delete".into(),
         0x2C => "Print".into(),
+        0x13 => "Pause".into(),
+        0x91 => "Scroll_Lock".into(),
         0x24 => "Home".into(),
         0x23 => "End".into(),
         0x25 => "Left".into(),
@@ -281,6 +298,11 @@ mod tests {
         assert_eq!(spec_to_portal_trigger("Alt+Space").as_deref(), Some("ALT+space"));
         assert_eq!(spec_to_portal_trigger("Ctrl+Shift+V").as_deref(), Some("CTRL+SHIFT+v"));
         assert_eq!(spec_to_portal_trigger("Super+Left").as_deref(), Some("LOGO+Left"));
+        assert_eq!(spec_to_portal_trigger("Pause").as_deref(), Some("Pause"));
+        assert_eq!(spec_to_portal_trigger("ScrollLock").as_deref(), Some("Scroll_Lock"));
+        assert_eq!(spec_to_portal_trigger("Ctrl+Alt+Space").as_deref(), Some("CTRL+ALT+space"));
+        assert_eq!(spec_to_qt_key("Pause"), Some(0x0100_0008));
+        assert_eq!(spec_to_qt_key("ScrollLock"), Some(0x0100_0026));
         assert!(spec_to_qt_key("Alt+Space").is_some());
 
         let pairs = parse_portal_trigger_pairs("main=Super+Space\nsuper_panel=Alt+Q\n");
@@ -315,6 +337,7 @@ mod tests {
         let (slots, actions) = build_portal_slots(&cfg, &host);
         assert!(slots.iter().any(|s| s.id == "main" && s.trigger == "LOGO+space"));
         assert!(slots.iter().any(|s| s.id == "super_panel" && s.trigger == "ALT+q"));
+        assert!(slots.iter().any(|s| s.id == crate::linux::hotkeys::HOST_TOGGLE_SLOT_ID));
         assert_eq!(slots.len(), actions.len());
     }
 }

@@ -158,7 +158,14 @@ pub(super) unsafe extern "system" fn main_wndproc(
             LRESULT(0)
         }
         WM_HOTKEY => {
-            if app.hotkeys_paused || app.hotkeys_auto_yielded || super::hotkey_avoid::should_avoid_hotkey(hwnd) {
+            if app.hotkeys_paused { return LRESULT(0); }
+            if wparam.0 as i32 == HOTKEY_LOCAL_TOGGLE_ID {
+                app.toggle_local_context_override();
+                return LRESULT(0);
+            }
+            if !app.hotkey_ctx.is_local_override()
+                && (app.hotkeys_auto_yielded || super::hotkey_avoid::should_avoid_hotkey(hwnd))
+            {
                 return LRESULT(0);
             }
             match wparam.0 as i32 {
@@ -230,7 +237,8 @@ pub(super) unsafe extern "system" fn main_wndproc(
         WM_APP_SHOW_CONTEXT_MENU => { app.show_launcher_context_menu(wparam.0 != 0); LRESULT(0) }
         WM_APP_PLUGIN_EVENT_DONE => { super::plugin_hotkeys::on_async_plugin_event_done(app); LRESULT(0) }
         WM_APP_PLUGIN_EXEC_DONE => { app.on_async_plugin_exec_done(); LRESULT(0) }
-        WM_APP_FG_CHANGED => { app.sync_auto_yield_hotkeys(); LRESULT(0) }
+        WM_APP_FG_CHANGED => { app.on_fg_changed_event(); LRESULT(0) }
+        WM_APP_POINTER_CLICK => { app.on_pointer_click_event(wparam.0 as u32 as i32, lparam.0 as i32); LRESULT(0) }
         WM_WTSSESSION_CHANGE => {
             if matches!(wparam.0 as u32, WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT | WTS_SESSION_UNLOCK) {
                 tracing::info!(event = wparam.0, "WTS session restored; syncing hotkeys & mouse hook");

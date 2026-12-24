@@ -77,7 +77,7 @@ pub fn load_hotkey_health() -> HotkeyHealthReport {
 
 /// Keys that Win32 `RegisterHotKey` may safely bind without Ctrl/Alt/Shift/Win modifiers.
 pub fn is_standalone_allowed_vk(vk: u32) -> bool {
-    (0x70..=0x7B).contains(&vk) || vk == 0x2C
+    (0x70..=0x7B).contains(&vk) || matches!(vk, 0x2C | 0x13 | 0x91)
 }
 
 /// Converts a Win32 virtual-key code into Tomoyo's canonical hotkey token name.
@@ -93,6 +93,8 @@ pub fn vk_to_key_name(vk: u32) -> Option<String> {
         0x21 => "PageUp",
         0x22 => "PageDown",
         0x2C => "PrintScreen",
+        0x13 => "Pause",
+        0x91 => "ScrollLock",
         0x26 => "Up",
         0x28 => "Down",
         0x25 => "Left",
@@ -152,6 +154,8 @@ pub fn parse_hotkey(spec: &str) -> Option<ParsedHotkey> {
             "pageup" | "pgup" => vk = Some(0x21),
             "pagedown" | "pgdn" => vk = Some(0x22),
             "printscreen" | "prtsc" => vk = Some(0x2C),
+            "pause" | "break" => vk = Some(0x13),
+            "scrolllock" | "scrlk" | "scroll" => vk = Some(0x91),
             "up" => vk = Some(0x26),
             "down" => vk = Some(0x28),
             "left" => vk = Some(0x25),
@@ -225,6 +229,14 @@ mod tests {
         assert_eq!(format_hotkey(0, 0x70).as_deref(), Some("F1"));
         assert_eq!(format_hotkey(0x0003, b'C' as u32).as_deref(), Some("Ctrl+Alt+C"));
         assert!(format_hotkey(0, b'A' as u32).is_none());
+
+        assert_eq!(parse_hotkey("Pause").unwrap().vk, 0x13);
+        assert_eq!(parse_hotkey("ScrollLock").unwrap().vk, 0x91);
+        assert_eq!(format_hotkey(0, 0x13).as_deref(), Some("Pause"));
+        assert_eq!(format_hotkey(0, 0x91).as_deref(), Some("ScrollLock"));
+        let ca = parse_hotkey("Ctrl+Alt+Space").unwrap();
+        assert_eq!(ca.modifiers, 0x4003);
+        assert_eq!(ca.vk, 0x20);
 
         assert!(parse_hotkey("Space").is_none());
         assert!(parse_hotkey("A").is_none());

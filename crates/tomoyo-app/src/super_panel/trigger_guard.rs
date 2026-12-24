@@ -104,6 +104,9 @@ pub fn should_bypass_on_down(pt: POINT, launcher_hwnd: HWND) -> bool {
             if is_excluded_pid(pid, excl_slice) {
                 return true;
             }
+            if crate::window::hotkey_avoid::is_point_in_remote_canvas(pt) == Some(true) {
+                return true;
+            }
             return crate::window::hotkey_avoid::should_avoid_hotkey(launcher_hwnd);
         }
     }

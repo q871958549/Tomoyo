@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from '../../lib/ui/Icon.svelte';
   import { postHost } from '../../lib/ipc';
+  import { normalizeExcludedAppToken } from '../../lib/defaults';
   import { tr, type Lang } from '../../lib/i18n';
   import type {
     HotkeyAuditReport,
@@ -30,7 +31,7 @@
     onProbe: (spec: string) => void;
     onApplyFreeKey: (slot: 'main' | 'clipboard' | 'translate' | 'capture' | 'pin' | 'ocr' | 'record', key: string) => void;
     onToggleOverride: (v: boolean) => void;
-    onUpdateAvoidance: (fullscreen: boolean, excluded: string[]) => void;
+    onUpdateAvoidance: (fullscreen: boolean, excluded: string[], localToggle?: string, taskbarRestore?: boolean) => void;
   }
 
   let {
@@ -38,12 +39,11 @@
     onRunAudit, onProbe, onApplyFreeKey, onToggleOverride, onUpdateAvoidance,
   }: Props = $props();
 
-  function normalizeExe(raw: string): string | null {
-    let s = raw.trim().toLowerCase();
-    if (!s || /[\\/]|\.\./.test(s) || s.length > 64) return null;
-    if (!s.endsWith('.exe')) s += '.exe';
-    const stem = s.slice(0, -4);
-    return stem && /^[a-z0-9._ -]+$/.test(stem) ? s : null;
+  const isLinux = typeof navigator !== 'undefined' && /linux/i.test(navigator.platform || navigator.userAgent);
+  const hostTogglePresets = ['Ctrl+Alt+Space', 'Pause', 'ScrollLock', 'Alt+Shift+Space', 'F12', ''];
+
+  function normalizeApp(raw: string): string | null {
+    return normalizeExcludedAppToken(raw, isLinux);
   }
 
   let filter = $state('all');
@@ -167,22 +167,63 @@
       onchange={(v) => onUpdateAvoidance(v, cfg.hotkey_excluded_apps || [])}
     />
   </div>
+  <div class="avoid-row" style="margin-top:10px">
+    <div>
+      <div class="t-label">{isEn ? 'Auto-Restore Host Hotkeys on Taskbar / Outside Click' : '点任务栏 / 移出远控画布自动切回本机热键'}</div>
+      <div class="t-desc">
+        {isEn
+          ? 'Keep remote hotkeys active inside the remote session canvas; clicking taskbar/desktop or dwelling on the dock temporarily restores local hotkeys.'
+          : '在远控画面内操作时透传远端；点任务栏/桌面或停靠底栏时自动切回本机（如 F1 直接截远控画面）。'}
+      </div>
+    </div>
+    <Switch
+      checked={cfg.hotkey_yield_taskbar_restore !== false}
+      onchange={(v) => onUpdateAvoidance(cfg.suspend_hotkeys_in_fullscreen !== false, cfg.hotkey_excluded_apps || [], undefined, v)}
+    />
+  </div>
+  <div class="avoid-row" style="margin-top:10px">
+    <div>
+      <div class="t-label">{isEn ? 'Host Toggle Key (Non-Yieldable)' : '远控时一键切换本机/远端热键'}</div>
+      <div class="t-desc">
+        {isEn
+          ? 'Always stays active on the host so you can flip back to local hotkeys even inside fullscreen remote desktop.'
+          : '永不让权，全屏远控挡住任务栏时也可一键切回本机热键（再按一次或切窗后自动还原）。'}
+      </div>
+    </div>
+    <select
+      aria-label={isEn ? 'Host toggle hotkey' : '远控本机切换键'}
+      value={cfg.hotkey_local_toggle ?? 'Ctrl+Alt+Space'}
+      style="padding:5px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card-bg, transparent);color:var(--fg);font-size:12.5px"
+      onchange={(e) => onUpdateAvoidance(cfg.suspend_hotkeys_in_fullscreen !== false, cfg.hotkey_excluded_apps || [], (e.currentTarget as HTMLSelectElement).value, undefined)}
+    >
+      {#each hostTogglePresets as preset}
+        <option value={preset}>{preset || (isEn ? 'Disabled' : '禁用')}</option>
+      {/each}
+      {#if cfg.hotkey_local_toggle && !hostTogglePresets.includes(cfg.hotkey_local_toggle)}
+        <option value={cfg.hotkey_local_toggle}>{cfg.hotkey_local_toggle}</option>
+      {/if}
+    </select>
+  </div>
   <div class="avoid-col">
     <div>
       <div class="t-label">{isEn ? 'Remote Desktop & App Hotkey Yield List' : '远程桌面与指定前台应用避让名单'}</div>
       <div class="t-desc">
         {isEn
           ? 'When any process below is active, Tomoyo yields all shortcuts & override hooks directly to it.'
-          : '当前台窗口命中以下进程（如 RayLink / 远程桌面）时，热键与接管钩子全部直接透传给对方。'}
+          : '当前台窗口命中以下进程（如 RustDesk 会话 / 远程桌面）时，热键与接管钩子全部直接透传给对方。'}
       </div>
     </div>
     <Combobox
       selected={cfg.hotkey_excluded_apps || []}
       suggestions={runningApps}
-      placeholder={isEn ? 'Search running apps or type .exe (e.g. raylink.exe)…' : '搜索运行中程序或输入进程名（如 raylink.exe）…'}
+      placeholder={isLinux
+        ? (isEn ? 'Search running apps or type process name (e.g. rustdesk)…' : '搜索运行中程序或输入进程名（如 rustdesk）…')
+        : (isEn ? 'Search running apps or type .exe (e.g. raylink.exe)…' : '搜索运行中程序或输入进程名（如 raylink.exe）…')}
       emptyText={isEn ? 'No apps excluded' : '尚未配置热键避让应用'}
-      normalize={normalizeExe}
-      invalidMessage={isEn ? 'Enter a valid .exe filename' : '请输入合法的 .exe 进程名'}
+      normalize={normalizeApp}
+      invalidMessage={isLinux
+        ? (isEn ? 'Enter a valid process name' : '请输入合法的进程名')
+        : (isEn ? 'Enter a valid .exe filename' : '请输入合法的 .exe 进程名')}
       onchange={(next) => onUpdateAvoidance(cfg.suspend_hotkeys_in_fullscreen !== false, next)}
     />
   </div>

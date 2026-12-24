@@ -285,6 +285,7 @@ pub(super) fn restore_launcher_opacity(hwnd: HWND) {
 
 fn hotkeys_config_changed(old: &TomoyoConfig, fresh: &TomoyoConfig) -> bool {
     old.hotkey != fresh.hotkey
+        || old.hotkey_local_toggle != fresh.hotkey_local_toggle
         || old.override_conflict_hotkeys != fresh.override_conflict_hotkeys
         || old.disabled_plugins != fresh.disabled_plugins
         || old.plugin_hotkeys != fresh.plugin_hotkeys
@@ -293,6 +294,7 @@ fn hotkeys_config_changed(old: &TomoyoConfig, fresh: &TomoyoConfig) -> bool {
 fn avoidance_config_changed(old: &TomoyoConfig, fresh: &TomoyoConfig) -> bool {
     old.suspend_hotkeys_in_fullscreen != fresh.suspend_hotkeys_in_fullscreen
         || old.hotkey_excluded_apps != fresh.hotkey_excluded_apps
+        || old.hotkey_yield_taskbar_restore != fresh.hotkey_yield_taskbar_restore
 }
 
 #[cfg(test)]

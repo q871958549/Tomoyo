@@ -138,6 +138,11 @@ pub fn sanitize_config(cfg: &mut TomoyoConfig) -> Vec<String> {
         cfg.hotkey = "Alt+Space".into();
         notes.push("快捷键格式无效，已恢复 Alt+Space".into());
     }
+    cfg.hotkey_local_toggle = cfg.hotkey_local_toggle.trim().to_string();
+    if !cfg.hotkey_local_toggle.is_empty() && parse_hotkey(&cfg.hotkey_local_toggle).is_none() {
+        cfg.hotkey_local_toggle = super::default_hotkey_local_toggle();
+        notes.push("远控本机切换键格式无效，已恢复 Ctrl+Alt+Space".into());
+    }
 
     let hib = cfg.hibernate_delay_secs.clamp(5, 120);
     if hib != cfg.hibernate_delay_secs {
