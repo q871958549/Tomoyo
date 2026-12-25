@@ -31,15 +31,20 @@ pub struct PluginHotkeyDecl {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginEventKind {
+    /// Newly copied plain-text clipboard content.
     ClipboardText,
+    /// Newly copied image clipboard content.
     ClipboardImage,
+    /// One of the plugin's declared global hotkeys was triggered.
     HotkeyTriggered,
 }
 
 /// Payload delivered over JSON-RPC `tomoyo/event` to subscribed plugins.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginEventPayload {
+    /// Event kind being delivered.
     pub event: PluginEventKind,
+    /// Event-specific JSON payload (e.g. `selected_text` for selection hotkeys).
     #[serde(default)]
     pub data: Value,
     /// Protocol v3: merged plugin settings injected by `PluginHost`.
@@ -48,6 +53,7 @@ pub struct PluginEventPayload {
 }
 
 impl PluginEventPayload {
+    /// Constructs a [`PluginEventPayload`] with an empty settings map.
     pub fn new(event: PluginEventKind, data: Value) -> Self {
         Self {
             event,
@@ -60,7 +66,9 @@ impl PluginEventPayload {
 /// Select dropdown option inside a declarative `PluginSettingField`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettingOption {
+    /// Value persisted into `config.toml` and passed in `plugin_settings`.
     pub value: String,
+    /// Human-readable option label shown in Settings Center.
     pub label: String,
 }
 
@@ -68,42 +76,56 @@ pub struct SettingOption {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SettingFieldKind {
+    /// Single-line text input widget.
     Text {
+        /// Optional placeholder hint shown when empty.
         #[serde(default)]
         placeholder: String,
     },
+    /// Boolean toggle switch widget.
     Bool,
+    /// Bounded integer numeric input/stepper widget.
     Number {
+        /// Minimum allowed value.
         #[serde(default)]
         min: i64,
+        /// Maximum allowed value.
         #[serde(default = "default_num_max")]
         max: i64,
+        /// Step increment used by UI controls.
         #[serde(default = "default_num_step")]
         step: i64,
     },
+    /// Single-choice dropdown select widget.
     Select {
+        /// Available dropdown options.
         #[serde(default)]
         options: Vec<SettingOption>,
     },
     /// Protocol v3: encrypted OS credential store (Win32 DPAPI / Linux Secret Service; never plaintext).
     Secret {
+        /// Optional placeholder hint shown when unset.
         #[serde(default)]
         placeholder: String,
     },
     /// Protocol v3: interactive hotkey recorder widget stored in plugin settings.
     Hotkey {
+        /// Optional quick-pick hotkey presets.
         #[serde(default)]
         presets: Vec<String>,
     },
     /// Protocol v3: directory path input with native OS folder picker.
     Dir {
+        /// Optional placeholder path hint.
         #[serde(default)]
         placeholder: String,
     },
     /// Protocol v3: file path input with native OS file picker.
     File {
+        /// Optional placeholder path hint.
         #[serde(default)]
         placeholder: String,
+        /// Allowed file extensions without leading dots (empty accepts any file).
         #[serde(default)]
         extensions: Vec<String>,
     },
@@ -119,8 +141,11 @@ fn default_num_step() -> i64 {
 /// Single declarative setting entry defined via `[[settings]]` in `tomoyo-plugin.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PluginSettingField {
+    /// Setting key stored in `config.toml` and injected via `plugin_settings`.
     pub key: String,
+    /// Human-readable label shown in Settings Center.
     pub label: String,
+    /// Optional helper description rendered beneath the control.
     #[serde(default)]
     pub description: String,
     /// Optional grouping header rendered inside Settings Center's plugin drawer.
@@ -129,8 +154,10 @@ pub struct PluginSettingField {
     /// Optional conditional visibility predicate referencing another field's value.
     #[serde(default)]
     pub visible_if: Option<SettingVisibleIf>,
+    /// Widget kind and widget-specific constraints.
     #[serde(flatten)]
     pub kind: SettingFieldKind,
+    /// Default value used before the user overrides this setting.
     #[serde(default)]
     pub default: Value,
 }

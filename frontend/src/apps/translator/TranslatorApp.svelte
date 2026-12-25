@@ -322,6 +322,7 @@
 
   <div class="tr-body">
     <section class="tr-main">
+      <!-- Passive right-click context-menu wrapper around focusable textarea and toolbar buttons. -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="t-card src-card"

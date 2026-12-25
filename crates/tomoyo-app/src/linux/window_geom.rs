@@ -14,6 +14,10 @@ use std::ffi::{c_int, c_void};
 use std::time::Instant;
 use tomoyo_core::TomoyoConfig;
 
+unsafe extern "C" {
+    fn tomoyo_linux_ui_display_scale(a: *mut c_void) -> f64;
+}
+
 impl AppCore {
     pub(super) fn init_kwin_pos_bridge(&mut self, core_ptr: *mut c_void) {
         let (hp, kx, ky) = match self.custom_pos {
@@ -39,7 +43,19 @@ impl AppCore {
         }
     }
 
+    pub(super) fn refresh_dpi_scale(&mut self) -> bool {
+        if self.ui.is_null() {
+            return false;
+        }
+        let raw = unsafe { tomoyo_linux_ui_display_scale(self.ui) };
+        let next = if raw.is_finite() { raw.clamp(1.0, 4.0) as f32 } else { 1.0 };
+        let changed = (next - self.dpi_scale).abs() > 0.005;
+        self.dpi_scale = next;
+        changed
+    }
+
     pub(super) fn compute_show_geometry(&mut self) -> (i32, i32, i32, i32) {
+        self.refresh_dpi_scale();
         let (mut sx, mut sy, mut sw, mut sh, mut _sc) = (0, 0, 1920, 1080, 1);
         if !self.ui.is_null() {
             unsafe {
@@ -126,8 +142,11 @@ impl AppCore {
 
     pub(super) fn handle_window_configure(&mut self, x: i32, y: i32, w: i32, h: i32, flags: i32) {
         self.last_geom_change_at = Some(Instant::now());
+        let scale_changed = self.refresh_dpi_scale();
         if (flags & 1) != 0 {
             self.apply_resized_dims(w, h);
+        } else if scale_changed {
+            self.invalidate();
         }
         if (flags & 2) != 0 {
             self.custom_pos = Some((x, y));
@@ -195,6 +214,7 @@ impl AppCore {
         let h = self.desired_height_dip();
         self.last_applied_height_dip = h;
         if !self.ui.is_null() && self.is_visible() {
+            self.refresh_dpi_scale();
             if unsafe { tomoyo_linux_ui_is_wayland() } == 0 {
                 let (mut sx, mut sy, mut sw, mut sh, mut _sc) = (0, 0, 1920, 1080, 1);
                 unsafe {

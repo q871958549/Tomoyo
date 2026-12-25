@@ -11,6 +11,7 @@ on:
       - "README_ZH.md"
       - "assets/tomoyo-wordmark.png"
       - "assets/tomoyo-icon.*"
+      - "assets/screenshots/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -35,10 +36,11 @@ jobs:
 
       - name: Assemble static site artifact
         run: |
-          mkdir -p _site/assets
+          mkdir -p _site/assets/screenshots
           cp -r site/* _site/
           cp llms.txt llms-full.txt README.md README_ZH.md _site/
           cp assets/tomoyo-wordmark.png assets/tomoyo-icon.png assets/tomoyo-icon.svg _site/assets/
+          cp assets/screenshots/*.png _site/assets/screenshots/
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

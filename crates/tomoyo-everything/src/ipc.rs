@@ -133,10 +133,12 @@ mod win {
         }
     }
 
+    /// Probes for a running Everything 1.5a or 1.4 IPC notification window.
     pub fn detect_running() -> Option<EverythingVersion> {
         find_everything_window().map(|(_, v)| v)
     }
 
+    /// Sends a `QUERY2W` `WM_COPYDATA` request and waits up to `opts.timeout_ms` for the reply.
     pub fn query(
         search: &str,
         opts: &EverythingQueryOptions,
@@ -238,10 +240,12 @@ mod win {
 mod win {
     use super::*;
 
+    /// Always returns `None` on non-Windows platforms.
     pub fn detect_running() -> Option<EverythingVersion> {
         None
     }
 
+    /// Always returns [`EverythingError::UnsupportedPlatform`] on non-Windows platforms.
     pub fn query(
         _search: &str,
         _opts: &EverythingQueryOptions,

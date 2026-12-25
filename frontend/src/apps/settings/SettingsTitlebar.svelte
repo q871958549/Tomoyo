@@ -17,6 +17,7 @@
   }
 </script>
 
+<!-- Frameless native window drag bar; inner minimize/maximize/close buttons are keyboard focusable. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <header class="titlebar" onmousedown={onBarMouseDown} ondblclick={onBarDblClick}>
   <div class="brand-area">

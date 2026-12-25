@@ -1,8 +1,9 @@
 //! Generates the injected `window.tomoyo` and optional `window.utools` compatibility JS bridge.
 
 /// Builds the initialization JavaScript injected before document scripts run.
-/// Provides synchronous `utools.db` / `utools.dbStorage`, `utools.setSubInput`,
-/// `utools.hideMainWindowPasteText`, and `Ctrl+Shift+T` window pin toggle.
+/// Provides synchronous JSON-backed `utools.db` / `utools.dbStorage`, `utools.setSubInput`,
+/// `utools.hideMainWindowPasteText`, once-guarded `onPluginOut` / `__firePluginOut`,
+/// and `Ctrl+Shift+T` window pin toggle.
 pub fn build_init_script(
     plugin_id: &str,
     initial_query: &str,
@@ -57,9 +58,17 @@ pub fn build_init_script(
   const _enterHandlers = [];
   const _readyHandlers = [];
   const _outHandlers = [];
+  let _outFired = false;
   const _rpcPending = new Map();
   let _rpcSeq = 1;
   let _subInputBar = null;
+
+  function firePluginOut(isKill) {{
+    if (_outFired) return;
+    _outFired = true;
+    const flag = isKill !== false;
+    _outHandlers.slice().forEach(fn => {{ try {{ fn(flag); }} catch (e) {{ console.error(e); }} }});
+  }}
 
   function applyFontUi() {{
     if (FONT_UI && document.documentElement) {{
@@ -183,7 +192,7 @@ pub fn build_init_script(
     openExternal: (url) => post({{ cmd: 'open_external', url: String(url ?? '') }}),
     openPath: (path) => post({{ cmd: 'open_path', path: String(path ?? '') }}),
     togglePinTopmost: () => post({{ cmd: 'toggle_pin_topmost' }}),
-    close: () => post({{ cmd: 'close' }}),
+    close: () => {{ firePluginOut(true); post({{ cmd: 'close' }}); }},
     onEnter: (cb) => {{ if (typeof cb === 'function') _enterHandlers.push(cb); }},
     callPlugin: (method, params) => new Promise((resolve, reject) => {{
       const m = String(method || '').trim();
@@ -200,6 +209,7 @@ pub fn build_init_script(
       post({{ cmd: 'plugin_rpc', req_id, method: m, params: params === undefined ? null : params }});
     }}),
     __onPluginRpc: handlePluginRpc,
+    __firePluginOut: firePluginOut,
     db,
     dbStorage
   }};
@@ -218,7 +228,7 @@ pub fn build_init_script(
       }},
       copyText: (text) => window.tomoyo.copyText(text),
       hideMainWindow: () => window.tomoyo.close(),
-      hideMainWindowPasteText: (text) => {{ post({{ cmd: 'copy_and_paste', text: String(text ?? '') }}); return true; }},
+      hideMainWindowPasteText: (text) => {{ firePluginOut(true); post({{ cmd: 'copy_and_paste', text: String(text ?? '') }}); return true; }},
       outPlugin: () => window.tomoyo.close(),
       shellOpenExternal: (url) => window.tomoyo.openExternal(url),
       shellOpenPath: (path) => window.tomoyo.openPath(path),
@@ -239,7 +249,14 @@ pub fn build_init_script(
     _enterHandlers.forEach(fn => {{ try {{ fn(payload); }} catch (e) {{ console.error(e); }} }});
   }});
 
+  window.addEventListener('pagehide', () => firePluginOut(true));
+  document.addEventListener('visibilitychange', () => {{
+    if (document.visibilityState === 'hidden') firePluginOut(false);
+    else if (document.visibilityState === 'visible') _outFired = false;
+  }});
+
   window.tomoyo.__reactivate = (nextQuery) => {{
+    _outFired = false;
     if (typeof nextQuery === 'string') {{
       window.tomoyo.initialQuery = nextQuery;
       const payload = {{ code: PLUGIN_ID, type: 'text', payload: nextQuery }};
@@ -259,4 +276,20 @@ pub fn build_init_script(
   }});
 }})();"#
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_init_script;
+
+    #[test]
+    fn exposes_fire_plugin_out_and_lifecycle_hooks() {
+        let js = build_init_script("dev.test.out", "hello", "dark", true, "{}");
+        assert!(js.contains("__firePluginOut"));
+        assert!(js.contains("pagehide"));
+        assert!(js.contains("visibilitychange"));
+        assert!(js.contains("document.visibilityState === 'hidden'"));
+        assert!(js.contains("_outHandlers.slice().forEach"));
+        assert!(js.contains("_outFired = false"));
+    }
 }

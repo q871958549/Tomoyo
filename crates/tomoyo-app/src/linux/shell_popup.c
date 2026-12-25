@@ -141,8 +141,18 @@ static void cb_preedit_changed(GtkEntry *e, const gchar *preedit, gpointer ud) {
     }
 }
 
+static void set_atk_label(GtkWidget *w, const char *name, const char *desc) {
+    if (!w) return;
+    AtkObject *obj = gtk_widget_get_accessible(w);
+    if (!obj) return;
+    atk_object_set_name(obj, name);
+    atk_object_set_description(obj, desc);
+}
+
 void tomoyo_linux_entry_init_guards(tomoyo_app_t *a) {
     if (!a || !a->entry) return;
+    set_atk_label(a->window, "Tomoyo Launcher", "Tomoyo quick launcher popup window");
+    set_atk_label(a->entry, "Tomoyo Search", "Search apps, files, calculations, web shortcuts, and workflows");
     gtk_entry_set_overwrite_mode(GTK_ENTRY(a->entry), FALSE);
     g_signal_connect(a->entry, "toggle-overwrite", G_CALLBACK(cb_toggle_overwrite), a);
     g_signal_connect(a->entry, "preedit-changed", G_CALLBACK(cb_preedit_changed), a);

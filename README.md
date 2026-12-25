@@ -3,96 +3,156 @@
 </p>
 
 <p align="center">
-  <strong>开源、轻量、原生的桌面效率启动器与工具箱（Linux &amp; Windows）</strong>
+  <strong>Open-source, ultra-low-memory native Rust desktop launcher &amp; productivity microkernel (Windows &amp; Linux)</strong>
 </p>
 
 <p align="center">
+  <a href="README_ZH.md">简体中文</a> ·
+  <a href="https://q871958549.github.io/Tomoyo/">Website</a> ·
   <a href="https://github.com/q871958549/Tomoyo/actions/workflows/ci.yml"><img src="https://github.com/q871958549/Tomoyo/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue.svg" alt="License" /></a>
-  <img src="https://img.shields.io/badge/platform-Linux%20(KDE%20Wayland%2FX11)%20%7C%20Windows%2010%2F11-1793D1.svg" alt="Linux & Windows" />
+  <img src="https://img.shields.io/badge/version-v4.0.1-7c6af7.svg" alt="Version v4.0.1" />
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20(Wayland%2FX11)-1793D1.svg" alt="Windows & Linux" />
 </p>
+
+> **Entity Disambiguation:** **Tomoyo Launcher** (`github.com/q871958549/Tomoyo`) is an open-source user-space Rust desktop launcher and plugin host for Windows and Linux. It is unrelated to the *TOMOYO Linux* kernel Mandatory Access Control (LSM) security module (`tomoyo-tools`), the `siglus_rs` visual novel engine, or the `AsterCass/Tomoyo` Kotlin Multiplatform app.
 
 ---
 
-## 界面实拍
+## What You Feel in the First 30 Seconds
+
+No account, no login wall, no Electron resident bloat. Four daily workflows ready out of the box:
+
+1. **Instant Everything Search &amp; Sidebar Filters** — Fuzzy, Pinyin, and heteronym app launching paired with native Voidtools **Everything 1.4/1.5a** `WM_COPYDATA` IPC on Windows and `fd` + `plocate` on Linux. Category sidebar filters expand when results grow, with bounded live previews beside the list.
+2. **Screenshot, Annotate, Pin, Scroll Capture, Record &amp; Image Merge** — Multi-DPI region capture with smooth vector curves, `F3` floating desktop pins (with boss-key toggle), vertical/horizontal scroll stitching, MP4/GIF region recording, and image merge — all in an on-demand native helper that exits to **0 MB** idle.
+3. **Offline PP-OCRv4 &amp; Multi-Engine Parallel Translation** — Offline WinRT / Tesseract 5 and optional **PP-OCRv4 Mobile ONNX** text recognition with interactive box overlays and TSV table copy, wired straight into parallel translation (Google, MyMemory + Youdao, DeepL, OpenAI-compatible, local Ollama) with DPAPI/`libsecret` encrypted keys.
+4. **Local Clipboard, Open Notes &amp; AI Knowledge Base** — SQLite clipboard history with Paste Stack and privacy exclusions, open `.md` + YAML frontmatter notes (`[[wikilinks]]`, `@todo`, `#tags`), and a local-first AI assistant (Ollama / OpenAI-compatible + optional STDIO MCP).
+
+---
+
+## Interface Showcase
 
 <p align="center">
-  <img src="assets/screenshots/hero-search-preview.png" alt="Tomoyo 极速搜索、左侧分类栏与右侧实时预览" width="840" /><br/>
-  <sub><strong>Everything 全盘直连 + 分类标签栏 + 实时上下文预览</strong> · 纯原生 Rust D2D 绘制，闲置常驻仅约 1.2 MB</sub>
+  <img src="assets/screenshots/hero-search-preview.png" alt="Tomoyo Launcher instant search, category sidebar, and live preview" width="840" /><br/>
+  <sub><strong>Everything / fd+plocate search + category sidebar + live preview</strong> · Pure-Rust 2x2 SDF + Win32 ClearType GDI / Cairo+Pango (no Electron, no Direct2D/WARP)</sub>
 </p>
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="assets/screenshots/feature-ocr-overlay.png" alt="离线 PP-OCRv4 识图取字与表格 TSV 一键复制" width="100%" /><br/>
-      <strong>离线 PP-OCRv4 识字 + 彩色框选 + 表格 TSV</strong><br/>
-      <sub>交互式 SVG 原图定位、点击校对与 Excel 一键分列复制</sub>
+      <img src="assets/screenshots/feature-ocr-overlay.png" alt="Offline PP-OCRv4 text recognition and table TSV copy" width="100%" /><br/>
+      <strong>Offline PP-OCRv4 + Interactive Box Overlay + TSV</strong><br/>
+      <sub>Click-to-proofread regions, clean mixed CJK/ASCII text, and copy tables straight to spreadsheets</sub>
     </td>
     <td align="center" width="50%">
-      <img src="assets/screenshots/feature-scroll-capture.png" alt="原生截图与滚动长截图 2.1 无黑框自适应预览" width="100%" /><br/>
-      <strong>滚动长截图 2.1 · 无黑框自适应预览</strong><br/>
-      <sub>纵/横向全重叠智能拼接、5 步 <code>Ctrl+Z</code> 撤销与防抢鼠暂停</sub>
+      <img src="assets/screenshots/feature-scroll-capture.png" alt="Native screenshot and scroll capture with adaptive preview" width="100%" /><br/>
+      <strong>Scroll Capture · Adaptive Live Preview</strong><br/>
+      <sub>Vertical/horizontal overlap stitching, 5-step <code>Ctrl+Z</code> undo, and anti-cursor-fight pause</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="assets/screenshots/feature-toolbox-workbench.png" alt="按需唤醒多引擎并行翻译与高效工具箱" width="100%" /><br/>
-      <strong>按需效率工作台 · 用完即焚 0 MB 闲置</strong><br/>
-      <sub>多源并行翻译、SQLite 剪贴板粘贴栈、本地 AI 与 16 款官方插件</sub>
+      <img src="assets/screenshots/feature-toolbox-workbench.png" alt="On-demand multi-engine parallel translation workbench" width="100%" /><br/>
+      <strong>Multi-Engine Parallel Translation Workbench</strong><br/>
+      <sub>On-demand Svelte 5 WebView (Google, MyMemory/Youdao, DeepL, OpenAI, Ollama) · exits to 0 MB on close</sub>
     </td>
     <td align="center" width="50%">
-      <img src="assets/screenshots/feature-settings-hotkeys.png" alt="现代设置中心与全局热键冲突治理" width="100%" /><br/>
-      <strong>设置中心与全局热键治理</strong><br/>
-      <sub>热键占坑抓现行、高优接管、全屏游戏与远程桌面自动避让</sub>
+      <img src="assets/screenshots/feature-settings-hotkeys.png" alt="Settings Center and global hotkey conflict doctor" width="100%" /><br/>
+      <strong>Settings Center &amp; Global Hotkey Doctor</strong><br/>
+      <sub>Conflict attribution, priority override, and automatic fullscreen game / remote-desktop yield</sub>
     </td>
   </tr>
 </table>
 
----
-
-## 核心特性
-
-- **极速本地搜索与实时预览**：拼音 / 首字母 / 模糊匹配本地应用，直连 Windows Everything 1.4/1.5a 与 Linux `fd` + `plocate` 全盘检索；结果过多时自动展开左侧分类标签栏并支持右侧实时预览。
-- **按需唤醒的一体化工具箱**：内置区域截图 / 滚动长截图 / 屏幕贴图与录屏、离线 OCR 识字、SQLite 剪贴板历史、多引擎对照翻译与本地 Markdown 备忘录。
-- **极低常驻内存，闲置自动休眠**：核心启动器基于纯 Rust 原生绘制（零 Electron / 零浏览器常驻后台），窗口隐藏后自动释放缓冲并整理内存；重量面板与插件用完即焚。
-- **超级面板与全局热键治理**：右键长按即可无痕划词翻译 / 处理选中文本与文件；内置热键占用扫描，一键定位冲突进程，自动避让全屏游戏与远程桌面。
-- **开放的多运行时插件生态**：支持搜索框直接检索插件并快捷直达设置（如 `备忘录 设置`）；支持 Rust STDIO、Python、`wasmi` WASM 沙箱与 WebView（兼容基础 `uTools` API）。
+<sub>*Note: UI screenshots above are illustrative previews rendered from Tomoyo Launcher workflows; exact measured budgets are listed below.*</sub>
 
 ---
 
-## 常用按键与指令
+## Verified Architecture &amp; Resource Budgets
 
-| 快捷键 / 输入 | 说明 |
-|---|---|
-| `Alt+Space` / `Esc` | 呼出主窗口 · 两段式静音清屏与隐藏 |
-| `Ctrl+Tab` / `Ctrl+1..9` | 切换文件分类筛选 · `@tag` 行内过滤 |
-| `备忘录 设置` / `Ctrl+Enter` | 搜索已安装插件并直达对应插件设置 |
-| `f <关键词>` | Everything / `fd` 全盘文件搜索 |
-| `F1` / `Alt+S` / `F3` | 区域与滚动截图 · 一键桌面贴图（再按开关隐藏） |
-| `Alt+T` / `fy <文本>` | 划词与多引擎对照翻译 |
-| `Alt+C` / `cb` | 剪贴板历史与顺序粘贴栈 |
-| `note` / `bw` | 打开本地备忘录工作台 |
-| `Ctrl+,` / `:stats` | 打开设置中心 · 查看内存与插件状态 |
+- **Pure-Rust 2x2 SDF Native Rendering**: Draws the launcher shell with pure-Rust 2x2 signed-distance-field anti-aliasing plus **Win32 ClearType GDI** on Windows and **Cairo + Pango** on Linux (zero Electron, `tokio`, `reqwest`, `tauri`, `wry`, or `d3d10warp`).
+- **Low Resident Microkernel**: Hibernates on hide via buffer release, SQLite `shrink_memory`, and `mimalloc` collection — **Windows Working Set ~1.5 MB / Hibernated Private Commit ~22 MB** (historical `v2.2.6` baseline: 1.50–1.52 MB WS, 22.03 MB Private Commit; enforced `--strict-budget` ceilings: WS &le; 2.0 MB, Private &le; 28.0 MB Win / &le; 45.0 MB Linux).
+- **0 MB Idle Child Processes**: Heavy panels (`tomoyo-webview-host` on WebView2 / WebKitGTK 4.1) and utilities (`tomoyo-capture`, all `tomoyo-plugin-*` STDIO workers) run in short-lived isolated processes and exit completely to **0 MB** resident RAM when idle.
+- **8 Automated Hygiene Gates (`scripts/check_hygiene.mjs --check-binaries`)**: Enforces all source files &le; 450 lines (soft ratchet &le; 35 files &gt; 380 lines), zero forbidden Rust/npm dependencies, zero Direct2D/WARP or literal pixel bounds, frontend bundle caps, 1:1 IPC parity (52 commands / 56 `HostMessage` variants, 30/30 `HostEvent`s), LF/cross-OS worker parity, 6/6 `happy-dom` Svelte 5 boot checks, and 13 release binary size ceilings.
+- **Protocol v3 &amp; 4 Public Crates**: Backward-compatible JSON-RPC 2.0 + Hybrid WebView RPC (`PROTOCOL_VERSION = 3`, `WASM_ABI_VERSION = 2`) with 4 crates (`tomoyo-protocol`, `tomoyo-everything`, `tomoyo-sdk`, `tomoyo-wasm-sdk`).
 
----
-
-## 安装与源码构建
-
-前往 [GitHub Releases](https://github.com/q871958549/Tomoyo/releases) 选择对应平台（每个版本仅保留核心包 + 统一 `SHA256SUMS.txt`）：
-
-| 平台与架构 | 推荐下载文件 | 说明 |
+| Release Binary (`v4.0.1`) | Measured Windows x64 | Enforced Ceiling (Win / Linux) |
 |---|---|---|
-| **Windows 10 / 11 (x64)** | `Tomoyo-v*-windows-x64-setup.exe` | **推荐首选**：标准安装向导，支持完整套件或 Minimal Core 勾选 |
-| **Windows 10 / 11 (x64 便携版)** | `Tomoyo-v*-windows-x64-portable.zip` | 免安装解压即用（U 盘 / 无管理员权限适用） |
-| **Windows 11 (ARM64)** | `Tomoyo-v*-windows-arm64-portable.zip` | Snapdragon X / ARM64 原生便携包 |
-| **Linux (x86_64)** | `Tomoyo-v*-linux-x86_64.tar.gz` | 解压后运行 `./scripts/install-local.sh` 即可部署 |
-| **Linux (ARM64)** | `Tomoyo-v*-linux-arm64.tar.gz` | Linux ARM64 桌面发行版压缩包 |
+| `tomoyo` (microkernel) | 5.30 MB | &le; 5.80 MB / &le; 6.20 MB |
+| `tomoyo-webview-host` (6 Svelte 5 UIs) | 3.61 MB (0 MB idle) | &le; 4.20 MB |
+| `tomoyo-capture` (screenshot, pin, scroll, record) | 1.47 MB (0 MB idle) | &le; 1.60 MB |
+| `tomoyo-plugin-clipboard` (embedded SQLite) | 2.08 MB (0 MB idle) | &le; 2.50 MB |
+| Other 9 official STDIO plugins (each) | 0.38–0.72 MB (0 MB idle) | &le; 0.80 MB |
 
-- **源码构建**：
+See [Benchmarks &amp; 8-Gate Hygiene](site/docs/benchmarks.md) for the full breakdown, including historical Linux `v2.3.0` measurements.
+
+---
+
+## 12 Official Plugins (+ 4 Reference Examples)
+
+All plugins are listed in the sharded open registry (`registry/index.json`: 12 official + 4 example = 16 plugins) and can be toggled individually without bloating the core:
+
+| Plugin | ID | Runtime | Purpose |
+|---|---|---|---|
+| **Offline OCR** | `dev.tomoyo.ocr` | STDIO | WinRT / Tesseract 5 + optional PP-OCRv4 ONNX text &amp; TSV table extraction |
+| **Local AI Assistant** | `dev.tomoyo.ai` | STDIO | Local Ollama / OpenAI-compatible Q&amp;A, summarize, debug, regex/command gen, MCP |
+| **Capture, Pin &amp; Record** | `dev.tomoyo.capture` | STDIO | Region capture, vector annotate, scroll stitch, `F3` pin, MP4/GIF record, merge |
+| **Clipboard Center** | `dev.tomoyo.clipboard` | STDIO | SQLite clipboard history, Paste Stack, image/file capture, tags &amp; privacy rules |
+| **DevTools Swiss Knife** | `dev.tomoyo.devtools` | WASM | Zero-permission timestamps, Base64/URL, JWT, UUID &amp; Cron helper (16 MB sandbox) |
+| **Quiet.md Editor** | `dev.tomoyo.markdown-editor` | STDIO | Dedicated WYSIWYG Markdown editor powered by open-source `s1dashu/quiet-md` |
+| **Quick Notes** | `dev.tomoyo.notes` | STDIO | Local-first `.md` + YAML frontmatter notes, `@todo`/`#tag`, `[[wikilinks]]` |
+| **Git Projects** | `dev.tomoyo.projects` | STDIO | Zero-subprocess `.git/HEAD` scanner to jump into repos, editors, or terminals |
+| **Regex Lab** | `dev.tomoyo.regex` | WASM | Zero-permission regex tester with capture groups &amp; ReDoS-bounded backtracking |
+| **SSH Quick Connect** | `dev.tomoyo.ssh` | STDIO | Read-only `~/.ssh/config` parser (`Include` aware, never reads private keys) |
+| **Parallel Translator** | `dev.tomoyo.translate` | STDIO | Google, MyMemory + Youdao, DeepL, OpenAI-compatible &amp; Ollama with wordbook |
+| **Window Layout** | `dev.tomoyo.winlayout` | STDIO | Cross-platform split/grid/focus presets (Win32 / KWin 6 Wayland / Hyprland / Sway) |
+
+Reference examples cover every runtime: Rust (`example-hello`), Python (`example-python`), WASM (`example-wasm`), and WebView with baseline `window.utools` compat (`example-webview-json`).
+
+---
+
+## Common Shortcuts &amp; Commands
+
+| Shortcut / Input | Action |
+|---|---|
+| `Alt+Space` / `Esc` | Summon launcher · two-stage silent clear &amp; hide |
+| `Ctrl+Tab` / `Ctrl+1..9` | Cycle category sidebar filters · `@tag` inline filter |
+| `f <query>` | Everything (Windows) / `fd` + `plocate` (Linux) full-disk search |
+| `F1` / `Alt+S` / `F3` | Region &amp; scroll capture · toggle floating desktop pin |
+| `Alt+T` / `fy <text>` | Selection &amp; multi-engine parallel translation |
+| `Alt+V` / `cb` | Clipboard history, Paste Stack &amp; workbench |
+| `note` / `bw` | Local Markdown quick notes workbench |
+| `ai` / `ask` / `kb` | Local AI assistant &amp; knowledge base |
+| `Ctrl+,` / `:stats` | Settings Center · inspect memory, handles &amp; active plugins |
+
+---
+
+## Install &amp; Build from Source
+
+Download signed/attested releases from [GitHub Releases](https://github.com/q871958549/Tomoyo/releases) (each release includes `SHA256SUMS.txt` and SLSA Build Provenance):
+
+| Platform | Recommended Artifact | Notes |
+|---|---|---|
+| **Windows 10 / 11 (x64)** | `Tomoyo-v*-windows-x64-setup.exe` | Zero-UAC installer (Full Suite or Minimal Core profile) |
+| **Windows 10 / 11 (x64 portable)** | `Tomoyo-v*-windows-x64-portable.zip` | Unzip and run anywhere |
+| **Windows 11 (ARM64)** | `Tomoyo-v*-windows-arm64-portable.zip` | Native ARM64 portable archive |
+| **Linux (x86_64)** | `Tomoyo-v*-linux-x86_64.tar.gz` | Extract and run `./scripts/install-local.sh` |
+| **Linux (ARM64)** | `Tomoyo-v*-linux-arm64.tar.gz` | Native Linux ARM64 desktop archive |
+
+Package managers: Winget (`TomoyoContributors.Tomoyo`), Scoop (`packaging/scoop/tomoyo.json`), and Arch/AUR (`packaging/linux/aur-tomoyo-launcher/`).
 
 ```bash
 cd frontend && npm ci && npm run build && cd ..
 cargo build --release --workspace
+node scripts/check_hygiene.mjs --check-binaries
 ```
 
-> 更多开发与架构细节见 [`docs/`](docs/)（[架构说明](docs/ARCHITECTURE.md)、[插件协议](docs/PLUGIN_PROTOCOL.md)、[编码规范](docs/CODING_STANDARDS.md)）。双协议开源：**MIT / Apache-2.0**（[LICENSE-MIT](LICENSE-MIT) | [LICENSE-APACHE](LICENSE-APACHE)）。
+---
+
+## Documentation
+
+- [Architecture Overview](docs/ARCHITECTURE.md) · [Plugin Protocol v3](docs/PLUGIN_PROTOCOL.md) · [Plugin Dev Guide](docs/PLUGIN_DEV_GUIDE.md) · [uTools Compatibility](docs/UTOOLS_COMPAT.md)
+- [Launcher Comparison](site/docs/comparison.md) · [Benchmarks &amp; 8-Gate Hygiene](site/docs/benchmarks.md) · [Coding Standards](docs/CODING_STANDARDS.md)
+- [Distribution &amp; SLSA Trust](docs/DISTRIBUTION.md) · [Release Signing &amp; Profiles](docs/RELEASE_SIGNING.md) · [llms.txt](llms.txt)
+
+Dual-licensed under **MIT OR Apache-2.0** ([LICENSE-MIT](LICENSE-MIT) | [LICENSE-APACHE](LICENSE-APACHE)).

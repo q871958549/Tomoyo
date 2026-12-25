@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Benchmarks &amp; 7-Gate Hygiene — Tomoyo Launcher</title>
-  <meta name="description" content="Reproducible memory, binary size, and 100-cycle handle leak benchmarks for Tomoyo Launcher on Linux and Windows." />
+  <title>Benchmarks &amp; 8-Gate Hygiene — Tomoyo Launcher v4.0.1</title>
+  <meta name="description" content="Reproducible memory, release binary size, and 100-cycle handle leak benchmarks plus 8 automated hygiene gates for Tomoyo Launcher v4.0.1." />
   <link rel="canonical" href="https://q871958549.github.io/Tomoyo/docs/benchmarks.html" />
   <link rel="describedby" href="../llms.txt" />
   <link rel="alternate" type="text/markdown" href="benchmarks.md" title="Benchmarks (Markdown)" />
@@ -17,10 +17,12 @@
     code { padding:0.1rem 0.35rem; font-size:0.9em; } pre { padding:0.9rem 1rem; overflow-x:auto; font-size:0.88rem; }
     .wrap { max-width:1040px; margin:0 auto; padding:2rem 1.25rem 4rem; }
     nav { display:flex; flex-wrap:wrap; gap:1rem; padding-bottom:1rem; border-bottom:1px solid var(--border); margin-bottom:2rem; font-size:0.95rem; }
-    table { width:100%; border-collapse:collapse; background:var(--surface); font-size:0.92rem; margin:1.25rem 0; }
+    .table-wrap { overflow-x:auto; margin:1.25rem 0; }
+    table { width:100%; border-collapse:collapse; background:var(--surface); font-size:0.92rem; }
     th, td { padding:0.65rem 0.75rem; border:1px solid var(--border); text-align:left; vertical-align:top; }
     th { background:var(--surface-2); color:#fff; }
     .ok { color:var(--ok); font-weight:600; }
+    .note { color:var(--muted); font-size:0.9rem; }
   </style>
 </head>
 <body>
@@ -28,27 +30,44 @@
     <nav>
       <a href="../index.html">Home</a>
       <a href="comparison.html">Comparison</a>
-      <a href="plugins.html">Plugin SDKs &amp; Protocol v2</a>
-      <strong>Benchmarks &amp; Hygiene</strong>
+      <a href="plugins.html">Plugin SDKs &amp; Protocol v3</a>
+      <strong>Benchmarks &amp; 8-Gate Hygiene</strong>
       <a href="benchmarks.md">Markdown View</a>
     </nav>
-    <h1>Verified Benchmarks &amp; 7-Gate Anti-Bloat Contract</h1>
+    <h1>Verified Benchmarks &amp; 8-Gate Anti-Bloat Contract (<code>v4.0.1</code>)</h1>
+    <p class="note"><strong>Honesty note:</strong> Windows <code>v4.0.1</code> binary sizes below were measured directly from <code>target/release/</code>. Hibernated memory soak baselines (<code>v2.2.6</code> Windows, <code>v2.3.0</code> Linux) are labeled explicitly as historical baselines — no unmeasured Linux <code>v4.0.1</code> numbers are fabricated.</p>
     <pre><code>node scripts/check_hygiene.mjs --check-binaries
 ./target/release/tomoyo --self-test --strict-budget
 ./target/release/tomoyo-webview-host --self-test
 ./target/release/tomoyo-capture --self-test
 ./target/release/tomoyo-plugin-ocr --self-test</code></pre>
-    <table>
-      <thead><tr><th>Metric</th><th>Linux Release (<code>--self-test</code>)</th><th>Windows Release (<code>v2.2.6</code>)</th><th>Hard Ceiling</th></tr></thead>
-      <tbody>
-        <tr><td><code>tomoyo</code> microkernel binary</td><td class="ok">6.85 MB</td><td class="ok">5.80 MB</td><td>&le; 7.50 MB (Linux) / &le; 6.50 MB (Win)</td></tr>
-        <tr><td><code>tomoyo-webview-host</code></td><td class="ok">4.96 MB (0 MB idle)</td><td class="ok">4.41 MB (0 MB idle)</td><td>&le; 5.50 MB / 0 MB idle</td></tr>
-        <tr><td><code>tomoyo-capture</code></td><td class="ok">1.46 MB (0 MB idle)</td><td class="ok">1.15 MB (0 MB idle)</td><td>&le; 1.50 MB / 0 MB idle</td></tr>
-        <tr><td><code>tomoyo-plugin-ocr</code> / <code>tomoyo-plugin-notes</code></td><td class="ok">0.57 MB / 0.51 MB</td><td class="ok">0.38 MB / 0.33 MB</td><td>&le; 0.80 MB / 0 MB idle</td></tr>
-        <tr><td>Hibernated Private Commit</td><td class="ok">22.35 MB (70 apps)</td><td class="ok">22.03 MB (343 entries; 1.50–1.52 MB WS)</td><td>&le; 45.0 MB (Linux) / &le; 28.0 MB (Win)</td></tr>
-        <tr><td>100-cycle soak test delta</td><td class="ok">Handles +0 &middot; Private +0.09 MB</td><td class="ok">GDI +0 &middot; USER +0 &middot; Handles +0 &middot; Private +0.08 MB</td><td>Handles &le; +2 / Private &le; +0.50 MB</td></tr>
-      </tbody>
-    </table>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Artifact / Metric</th><th>Windows <code>v4.0.1</code> Measured</th><th>Linux Historical (<code>v2.3.0</code>)</th><th>CI Hard Ceiling</th></tr></thead>
+        <tbody>
+          <tr><td><code>tomoyo</code> microkernel</td><td class="ok">5.30 MB</td><td>6.85 MB (v2.3.0)</td><td>&le; 5.80 MB (Win) / &le; 6.20 MB (Linux)</td></tr>
+          <tr><td><code>tomoyo-webview-host</code> (6 Svelte 5 UIs)</td><td class="ok">3.61 MB (0 MB idle)</td><td>4.96 MB (v2.3.0)</td><td>&le; 4.20 MB / 0 MB idle</td></tr>
+          <tr><td><code>tomoyo-capture</code></td><td class="ok">1.47 MB (0 MB idle)</td><td>1.46 MB (v2.3.0)</td><td>&le; 1.60 MB / 0 MB idle</td></tr>
+          <tr><td><code>tomoyo-plugin-clipboard</code> (embedded SQLite)</td><td class="ok">2.08 MB (0 MB idle)</td><td>&mdash;</td><td>&le; 2.50 MB / 0 MB idle</td></tr>
+          <tr><td><code>tomoyo-plugin-ai</code> / <code>ocr</code> / <code>translate</code></td><td class="ok">0.72 / 0.64 / 0.58 MB</td><td>0.57 MB (ocr, v2.3.0)</td><td>&le; 0.80 MB each / 0 MB idle</td></tr>
+          <tr><td><code>tomoyo-plugin-capture</code> / <code>md-editor</code> / <code>ssh</code></td><td class="ok">0.54 / 0.50 / 0.49 MB</td><td>&mdash;</td><td>&le; 0.80 MB each / 0 MB idle</td></tr>
+          <tr><td><code>tomoyo-plugin-projects</code> / <code>notes</code> / <code>winlayout</code></td><td class="ok">0.48 / 0.46 / 0.38 MB</td><td>0.51 MB (notes, v2.3.0)</td><td>&le; 0.80 MB each / 0 MB idle</td></tr>
+          <tr><td>Hibernated Private Commit (<code>--self-test</code>)</td><td>22.03 MB (v2.2.6; 1.50–1.52 MB WS)</td><td>22.35 MB (70 apps, v2.3.0)</td><td>&le; 28.0 MB (Win) / &le; 45.0 MB (Linux)</td></tr>
+          <tr><td>100-cycle soak test delta</td><td>GDI +0 &middot; USER +0 &middot; Handles +0 &middot; +0.08 MB (v2.2.6)</td><td>Handles +0 &middot; +0.09 MB (v2.3.0)</td><td>Handles &le; +2 / Private &le; +0.50 MB</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h2>Enforced 8-Gate Anti-Bloat Rules (<code>scripts/check_hygiene.mjs --check-binaries</code>)</h2>
+    <ol>
+      <li>Source file length ceiling: all source files &le; 450 lines (soft warning ratchet: &le; 35 files &gt; 380 lines).</li>
+      <li>Zero forbidden heavy Rust crates (<code>tokio</code>, <code>reqwest</code>, <code>hyper</code>, <code>tauri</code>, <code>wry</code>, <code>async-std</code>).</li>
+      <li>Zero Direct2D / WARP APIs (<code>ID2D1DCRenderTarget</code>, <code>D2D1CreateFactory</code>) and zero literal resize bounds (master-pixel contract).</li>
+      <li>Zero forbidden heavy npm packages and strict Svelte 5 bundle caps (<code>settings.html</code> &le; 300 KB, currently 295.0 KB; 5 plugin UIs &le; 150 KB each).</li>
+      <li>Symmetric 1:1 Rust &harr; TypeScript WebView IPC parity (52 commands matching 56 <code>HostMessage</code> variants, 30/30 <code>HostEvent</code>s).</li>
+      <li>Cross-OS determinism: zero CR bytes, LF-pinned EOL verification, and 13 async workers &amp; 7 reload modes symmetric across Windows &amp; Linux.</li>
+      <li>Real <code>happy-dom</code> JavaScript boot and interactive smoke gate across all 6 compiled Svelte 5 WebView bundles.</li>
+      <li>Release binary size ceiling enforcement across all 13 desktop/plugin executables (<code>--check-binaries</code>).</li>
+    </ol>
   </main>
 </body>
 </html>

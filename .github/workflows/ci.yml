@@ -128,7 +128,8 @@ jobs:
           ./target/release/tomoyo-cli verify plugins/official-projects
           ./target/release/tomoyo-cli verify plugins/official-ssh
           ./target/release/tomoyo-cli mcp list
-          cargo package --list --allow-dirty -p tomoyo-protocol -p tomoyo-sdk -p tomoyo-wasm-sdk
+          RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p tomoyo-protocol -p tomoyo-everything -p tomoyo-sdk -p tomoyo-wasm-sdk
+          cargo package --list --allow-dirty -p tomoyo-protocol -p tomoyo-everything -p tomoyo-sdk -p tomoyo-wasm-sdk
 
       - name: Verify Linux release tarball unpack & install-local.sh
         run: |

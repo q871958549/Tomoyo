@@ -13,10 +13,13 @@ use std::collections::BTreeMap;
 pub struct PluginUiConfig {
     /// Relative HTML entrypoint inside the plugin directory (e.g. `"ui/index.html"`).
     pub entry: String,
+    /// Whether to inject the `window.utools` compatibility shim into the WebView page.
     #[serde(default)]
     pub utools_compat: bool,
+    /// Default WebView window width in logical pixels.
     #[serde(default = "default_ui_width")]
     pub width: u32,
+    /// Default WebView window height in logical pixels.
     #[serde(default = "default_ui_height")]
     pub height: u32,
 }
@@ -56,6 +59,7 @@ pub struct PluginFileActionDecl {
     /// File extensions matched case-insensitively without leading dot (e.g. `["md", "markdown"]` or `["*"]`).
     #[serde(default)]
     pub extensions: Vec<String>,
+    /// Optional keyboard shortcut hint displayed in the action menu.
     #[serde(default)]
     pub shortcut: Option<String>,
     /// Optional launcher query template supporting `{path}` placeholder; when empty, dispatches `PluginExecute`.
@@ -77,6 +81,7 @@ fn default_min_files() -> usize {
 }
 
 impl PluginFileActionDecl {
+    /// Returns `true` when this action expects multiple selected or attached files (`payload.paths`).
     pub fn is_multi_file(&self) -> bool {
         self.multi || self.min_files >= 2
     }
@@ -85,20 +90,29 @@ impl PluginFileActionDecl {
 /// Declarative quick sub-command indexed directly in Tomoyo's main search (zero idle RAM).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PluginQuickEntryDecl {
+    /// Stable entry identifier unique within the plugin.
     pub id: String,
+    /// Primary title indexed in main launcher search.
     pub title: String,
+    /// Secondary subtitle line shown beneath `title`.
     #[serde(default)]
     pub subtitle: String,
+    /// Extra trigger keywords matched against user input.
     #[serde(default)]
     pub keywords: Vec<String>,
+    /// Optional short pill badge rendered on the result row.
     #[serde(default)]
     pub badge: String,
+    /// Optional backend action ID invoked via `tomoyo/execute`.
     #[serde(default)]
     pub action_id: String,
+    /// Arbitrary JSON payload forwarded to `tomoyo/execute`.
     #[serde(default)]
     pub payload: Value,
+    /// Optional launcher query filled when selected.
     #[serde(default)]
     pub trigger_query: String,
+    /// If `true`, opens the plugin's WebView / Hybrid UI directly on selection.
     #[serde(default)]
     pub open_ui: bool,
 }
@@ -114,6 +128,7 @@ pub struct PluginTextActionDecl {
     /// Empty defaults to `["any"]`.
     #[serde(default)]
     pub match_kinds: Vec<String>,
+    /// Optional shortcut hint displayed alongside the action label.
     #[serde(default)]
     pub shortcut: Option<String>,
     /// Optional launcher query template supporting `{text}` placeholder; when empty, dispatches `PluginExecute`.
@@ -124,7 +139,9 @@ pub struct PluginTextActionDecl {
 /// Conditional display rule for a `[[settings]]` field in Settings Center.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SettingVisibleIf {
+    /// Key of another `[[settings]]` field in the same manifest.
     pub key: String,
+    /// Expected JSON value that makes the dependent setting visible.
     pub equals: Value,
 }
 
@@ -141,8 +158,10 @@ pub struct OpenWebViewRequest {
     /// Initial query/context passed to `window.tomoyo.initialQuery` & `onEnter`.
     #[serde(default)]
     pub initial_query: String,
+    /// Optional window width override in logical pixels.
     #[serde(default)]
     pub width: Option<u32>,
+    /// Optional window height override in logical pixels.
     #[serde(default)]
     pub height: Option<u32>,
 }
@@ -151,11 +170,15 @@ pub struct OpenWebViewRequest {
 /// (`window.tomoyo.callPlugin(method, params)`) to its isolated STDIO/WASM backend.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PluginCallRequest {
+    /// Backend RPC method name dispatched to the plugin.
     pub method: String,
+    /// Arbitrary JSON parameters sent from the WebView frontend.
     #[serde(default)]
     pub params: Value,
+    /// Merged plugin settings injected by `PluginHost`.
     #[serde(default)]
     pub plugin_settings: BTreeMap<String, Value>,
+    /// Decrypted plugin secrets injected by `PluginHost` (OS Keychain / DPAPI).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub plugin_secrets: BTreeMap<String, String>,
 }

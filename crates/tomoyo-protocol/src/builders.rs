@@ -74,41 +74,49 @@ impl ResultItem {
         }
     }
 
+    /// Sets the relevance score (higher ranks first; typical range `0..=10_000`).
     pub fn with_score(mut self, score: i64) -> Self {
         self.score = score;
         self
     }
 
+    /// Replaces the result icon specification.
     pub fn with_icon(mut self, icon: IconSpec) -> Self {
         self.icon = icon;
         self
     }
 
+    /// Sets the result icon to a short [`IconSpec::Monogram`] pill.
     pub fn with_monogram(mut self, monogram: impl Into<String>) -> Self {
         self.icon = IconSpec::Monogram(monogram.into());
         self
     }
 
+    /// Sets the optional right-side metadata pill badge.
     pub fn with_badge(mut self, badge: impl Into<String>) -> Self {
         self.badge = Some(badge.into());
         self
     }
 
+    /// Sets the text copied when the user presses `Ctrl+C` on this result.
     pub fn with_copy(mut self, text: impl Into<String>) -> Self {
         self.copy_text = Some(text.into());
         self
     }
 
+    /// Appends an executable action (the first action runs on Enter; others appear in the Tab menu).
     pub fn with_action(mut self, action: ActionSpec) -> Self {
         self.actions.push(action);
         self
     }
 
+    /// Attaches a declarative [`PreviewSpec`] card rendered natively without a WebView.
     pub fn with_preview(mut self, preview: PreviewSpec) -> Self {
         self.preview = Some(preview);
         self
     }
 
+    /// Attaches a plain [`PreviewSpec::Text`] preview card.
     pub fn with_text_preview(mut self, title: impl Into<String>, body: impl Into<String>) -> Self {
         self.preview = Some(PreviewSpec::Text {
             title: title.into(),
@@ -117,6 +125,7 @@ impl ResultItem {
         self
     }
 
+    /// Attaches a structured [`PreviewSpec::KeyValue`] preview card.
     pub fn with_kv_preview(
         mut self,
         title: impl Into<String>,
@@ -129,6 +138,7 @@ impl ResultItem {
         self
     }
 
+    /// Attaches a native [`PreviewSpec::RichCard`] preview with badges, rows, and body text.
     pub fn with_rich_card(
         mut self,
         title: impl Into<String>,
@@ -149,6 +159,7 @@ impl ResultItem {
 }
 
 impl ActionSpec {
+    /// Creates an Enter-bound action that copies `text` to the clipboard.
     pub fn copy(text: impl Into<String>) -> Self {
         Self {
             id: "copy".into(),
@@ -161,6 +172,7 @@ impl ActionSpec {
         }
     }
 
+    /// Creates a `Shift+Enter` action that copies `text` and pastes it into the active window.
     pub fn copy_and_paste(text: impl Into<String>) -> Self {
         Self {
             id: "paste".into(),
@@ -173,6 +185,7 @@ impl ActionSpec {
         }
     }
 
+    /// Creates an Enter-bound action that opens `url` in the default browser.
     pub fn open_url(label: impl Into<String>, url: impl Into<String>) -> Self {
         Self {
             id: "open_url".into(),
@@ -182,6 +195,7 @@ impl ActionSpec {
         }
     }
 
+    /// Creates an action that fills `query` into the launcher search bar.
     pub fn fill_query(label: impl Into<String>, query: impl Into<String>) -> Self {
         Self {
             id: "fill_query".into(),
@@ -193,6 +207,7 @@ impl ActionSpec {
         }
     }
 
+    /// Creates an action that dispatches `tomoyo/execute` to `plugin_id` with `action_id` and `payload`.
     pub fn plugin_exec(
         plugin_id: impl Into<String>,
         action_id: impl Into<String>,
@@ -214,6 +229,7 @@ impl ActionSpec {
 }
 
 impl ExecuteResponse {
+    /// Returns a response that keeps the launcher open and shows a footer toast message.
     pub fn toast(msg: impl Into<String>) -> Self {
         Self {
             hide_window: false,
@@ -222,6 +238,7 @@ impl ExecuteResponse {
         }
     }
 
+    /// Returns a response that copies `text`, hides the launcher, and displays a toast.
     pub fn copy(text: impl Into<String>, toast: impl Into<String>) -> Self {
         Self {
             hide_window: true,
@@ -231,6 +248,7 @@ impl ExecuteResponse {
         }
     }
 
+    /// Returns a response that keeps the launcher open and replaces the search input with `query`.
     pub fn fill(query: impl Into<String>) -> Self {
         Self {
             hide_window: false,

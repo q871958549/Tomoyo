@@ -154,15 +154,19 @@ pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_CLOSE => {
-            crate::plugin_rpc::shutdown_rpc_host();
             if !ptr.is_null() {
                 let st = unsafe { &mut *ptr };
+                if !st.settings_mode && let Some(wv) = &st.webview {
+                    let jw = HSTRING::from("window.tomoyo && window.tomoyo.__firePluginOut && window.tomoyo.__firePluginOut();");
+                    let _ = unsafe { wv.ExecuteScript(PCWSTR(jw.as_ptr()), None) };
+                }
                 st.hk_capture.stop();
                 st.webview = None;
                 if let Some(ctrl) = st.controller.take() {
                     let _ = unsafe { ctrl.Close() };
                 }
             }
+            crate::plugin_rpc::shutdown_rpc_host();
             let _ = unsafe { DestroyWindow(hwnd) };
             LRESULT(0)
         }

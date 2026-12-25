@@ -4,9 +4,9 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="google-site-verification" content="5WTOfP89ImIMyzgTaAbDNnYlSnVpKI5wdVy13kSgV3E" />
-  <title>Tomoyo Launcher — Open-Source, Ultra-Low-Memory Native Rust Desktop Launcher (Linux &amp; Windows)</title>
-  <meta name="description" content="Tomoyo Launcher is an open-source (MIT/Apache-2.0) native Rust desktop launcher for Linux (KDE Plasma Wayland/X11) &amp; Windows 10/11 with ~22 MB idle RAM, Everything IPC, clipboard manager, offline OCR, screenshot pin, and WASM/STDIO/WebView plugins." />
-  <meta name="keywords" content="Tomoyo Launcher, Rust desktop launcher, Linux Wayland launcher, KDE Plasma launcher, Windows Everything launcher, Raycast alternative, uTools alternative, Flow Launcher alternative, low memory launcher, WASM plugins" />
+  <title>Tomoyo Launcher — Open-Source, Ultra-Low-Memory Native Rust Desktop Launcher (Windows &amp; Linux)</title>
+  <meta name="description" content="Tomoyo Launcher v4.0.1 is an open-source (MIT/Apache-2.0) native Rust desktop launcher for Windows 10/11 &amp; Linux (Wayland/X11) with ~1.5 MB Working Set / ~22 MB hibernated Private Commit, Everything IPC, offline PP-OCRv4, screenshot pin &amp; scroll capture, parallel translation, and Protocol v3 STDIO/WASM/WebView plugins." />
+  <meta name="keywords" content="Tomoyo Launcher, Rust desktop launcher, Windows Everything launcher, Linux Wayland launcher, KDE Plasma launcher, Raycast alternative, uTools alternative, Flow Launcher alternative, low memory launcher, WASM plugins" />
   <link rel="canonical" href="https://q871958549.github.io/Tomoyo/" />
   <link rel="icon" type="image/svg+xml" href="assets/tomoyo-icon.svg" />
   <link rel="icon" type="image/png" href="assets/tomoyo-icon.png" />
@@ -14,14 +14,14 @@
   <link rel="alternate" type="text/markdown" href="llms-full.txt" title="Tomoyo Launcher Full LLM Reference" />
 
   <meta property="og:type" content="website" />
-  <meta property="og:title" content="Tomoyo Launcher — Ultra-Low-Memory Rust Desktop Launcher" />
-  <meta property="og:description" content="Open-source Rust launcher for Linux (Wayland/X11) &amp; Windows with Everything IPC, clipboard history, screenshot pin, offline OCR, and sandboxed WASM/STDIO/WebView plugins." />
+  <meta property="og:title" content="Tomoyo Launcher v4.0.1 — Native Rust Desktop Launcher" />
+  <meta property="og:description" content="No login. Zero Electron bloat. Everything search, screenshot/scroll/record/merge, offline PP-OCRv4, multi-engine translation, local clipboard/notes/AI &amp; 12 official Protocol v3 plugins." />
   <meta property="og:url" content="https://q871958549.github.io/Tomoyo/" />
-  <meta property="og:image" content="https://q871958549.github.io/Tomoyo/assets/tomoyo-wordmark.png" />
+  <meta property="og:image" content="https://q871958549.github.io/Tomoyo/assets/screenshots/hero-search-preview.png" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Tomoyo Launcher — Ultra-Low-Memory Rust Desktop Launcher" />
-  <meta name="twitter:description" content="Zero Electron. ~22 MB private commit. Native Linux (Wayland/X11) &amp; Windows 10/11 launcher with Everything IPC &amp; WASM/STDIO/WebView plugins." />
-  <meta name="twitter:image" content="https://q871958549.github.io/Tomoyo/assets/tomoyo-wordmark.png" />
+  <meta name="twitter:title" content="Tomoyo Launcher v4.0.1 — Native Rust Desktop Launcher" />
+  <meta name="twitter:description" content="Pure-Rust 2x2 SDF + Win32 ClearType GDI / Cairo+Pango. ~22 MB hibernated Private Commit, 0 MB idle child tools, 8 hygiene gates &amp; Protocol v3 plugins." />
+  <meta name="twitter:image" content="https://q871958549.github.io/Tomoyo/assets/screenshots/hero-search-preview.png" />
 
   <script type="application/ld+json">
   {
@@ -29,10 +29,10 @@
     "@type": "SoftwareApplication",
     "name": "Tomoyo Launcher",
     "alternateName": ["Tomoyo", "Tomoyo Desktop Launcher"],
-    "description": "Open-source, ultra-low-memory native Rust desktop application launcher and plugin host for Linux (KDE Plasma Wayland/X11, GTK3) and Windows 10/11 (x64 & ARM64), featuring Everything IPC, fd/plocate search, SQLite clipboard manager, offline OCR, screenshot pin, and STDIO/WASM/WebView plugins.",
+    "description": "Open-source, ultra-low-memory native Rust desktop launcher and Protocol v3 plugin microkernel for Windows 10/11 (x64 & ARM64) and Linux (Wayland/X11, GTK3), featuring Everything IPC, fd/plocate search, screenshot/pin/scroll/record/merge, offline PP-OCRv4, parallel translation, SQLite clipboard, open Markdown notes, local AI, and 12 official STDIO/WASM/WebView plugins.",
     "applicationCategory": "UtilitiesApplication",
-    "operatingSystem": "Linux, Windows 10, Windows 11",
-    "softwareVersion": "3.0.0",
+    "operatingSystem": "Windows 10, Windows 11, Linux",
+    "softwareVersion": "4.0.1",
     "license": "https://github.com/q871958549/Tomoyo/blob/main/LICENSE-MIT",
     "url": "https://q871958549.github.io/Tomoyo/",
     "downloadUrl": "https://github.com/q871958549/Tomoyo/releases",
@@ -84,34 +84,57 @@
     }
     code { padding: 0.12rem 0.38rem; font-size: 0.9em; }
     pre { padding: 0.9rem 1rem; overflow-x: auto; font-size: 0.88rem; }
-    .wrap { max-width: 1040px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
     header { text-align: center; padding: 1.5rem 0 2.25rem; border-bottom: 1px solid var(--border); }
-    header img.wordmark { max-width: 520px; width: 100%; height: auto; }
-    .subtitle { color: var(--muted); max-width: 780px; margin: 0.75rem auto 1.25rem; font-size: 1.08rem; }
-    .cta-row { display: flex; flex-wrap: wrap; gap: 0.75rem; justify-content: center; margin-top: 1.25rem; }
+    header img.wordmark { max-width: 500px; width: 100%; height: auto; }
+    .subtitle { color: var(--muted); max-width: 780px; margin: 0.75rem auto 1rem; font-size: 1.08rem; }
+    .metrics-strip {
+      display: flex; flex-wrap: wrap; gap: 0.65rem; justify-content: center;
+      margin: 0.9rem auto 1.25rem; font-size: 0.88rem; color: var(--muted);
+    }
+    .pill {
+      padding: 0.3rem 0.7rem; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--border); color: var(--text);
+    }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 0.75rem; justify-content: center; margin-top: 1.15rem; }
     .btn {
       display: inline-block; padding: 0.6rem 1.15rem; border-radius: 8px;
       font-weight: 600; border: 1px solid var(--border); background: var(--surface); color: var(--text);
     }
     .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .hero-shot {
+      margin: 1.75rem auto 0; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 0.6rem; max-width: 960px;
+    }
+    .hero-shot img { display: block; width: 100%; height: auto; border-radius: 10px; }
+    .hero-shot figcaption { color: var(--muted); font-size: 0.86rem; margin-top: 0.55rem; }
     .notice {
       margin: 1.5rem 0 0; padding: 0.85rem 1.1rem; border-radius: 8px;
       background: var(--surface); border-left: 3px solid var(--accent-2); color: var(--muted);
-      font-size: 0.94rem; text-align: left;
+      font-size: 0.93rem; text-align: left;
     }
     h2 { margin-top: 2.75rem; font-size: 1.45rem; border-bottom: 1px solid var(--border); padding-bottom: 0.45rem; }
     h3 { margin-top: 1.35rem; font-size: 1.1rem; color: var(--text); }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; margin-top: 1rem; }
+    .shot-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; margin-top: 1.25rem; }
     .card {
       background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
       padding: 1rem 1.1rem;
     }
     .card strong { color: #fff; display: block; margin-bottom: 0.35rem; }
+    figure.shot {
+      margin: 0; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; padding: 0.6rem;
+    }
+    figure.shot img { display: block; width: 100%; height: auto; border-radius: 7px; }
+    figure.shot figcaption { color: var(--muted); font-size: 0.86rem; margin-top: 0.55rem; }
+    figure.shot figcaption strong { color: var(--text); display: block; margin-bottom: 0.15rem; }
     .table-wrap { overflow-x: auto; margin-top: 1rem; }
     table { width: 100%; border-collapse: collapse; font-size: 0.93rem; background: var(--surface); }
     th, td { padding: 0.65rem 0.75rem; border: 1px solid var(--border); text-align: left; vertical-align: top; }
     th { background: var(--surface-2); color: #fff; }
     .ok { color: var(--ok); font-weight: 600; }
+    .note-muted { color: var(--muted); font-size: 0.86rem; margin-top: 0.5rem; }
     footer { margin-top: 3.5rem; padding-top: 1.5rem; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.9rem; }
   </style>
 </head>
@@ -121,97 +144,137 @@
       <img class="wordmark" src="assets/tomoyo-wordmark.png" alt="Tomoyo Launcher Wordmark" />
       <h1>Tomoyo Launcher</h1>
       <p class="subtitle">
-        Open-source (<code>MIT OR Apache-2.0</code>), ultra-low-memory native <strong>Rust</strong> desktop launcher for
-        <strong>Linux (Arch/CachyOS · KDE Plasma 6 Wayland &amp; X11)</strong> and <strong>Windows 10/11 (x64 &amp; ARM64)</strong>.
+        No login. Zero idle bloat. Open-source (<code>MIT OR Apache-2.0</code>) native <strong>Rust</strong> desktop launcher &amp; productivity microkernel for
+        <strong>Windows 10/11 (x64 &amp; ARM64)</strong> and <strong>Linux (Wayland &amp; X11)</strong>.
       </p>
+      <div class="metrics-strip">
+        <span class="pill">v4.0.1</span>
+        <span class="pill">Protocol v3 &middot; WASM ABI v2</span>
+        <span class="pill">8 Hygiene Gates</span>
+        <span class="pill">4 Public Crates</span>
+        <span class="pill">12 Official Plugins</span>
+        <span class="pill">0 MB Idle Child Tools</span>
+      </div>
       <div class="cta-row">
         <a class="btn primary" href="https://github.com/q871958549/Tomoyo">GitHub Repository</a>
-        <a class="btn" href="https://github.com/q871958549/Tomoyo/releases">Download Releases (v3.0.0)</a>
+        <a class="btn" href="https://github.com/q871958549/Tomoyo/releases">Download Releases (v4.0.1)</a>
         <a class="btn" href="docs/comparison.html">Comparison</a>
         <a class="btn" href="docs/plugins.html">Plugin SDKs</a>
         <a class="btn" href="docs/benchmarks.html">Benchmarks</a>
         <a class="btn" href="llms.txt">llms.txt</a>
         <a class="btn" href="README_ZH.md">简体中文</a>
       </div>
+      <figure class="hero-shot">
+        <img src="assets/screenshots/hero-search-preview.png" alt="Tomoyo Launcher instant search, category sidebar filters, and live preview" />
+        <figcaption>Everything / <code>fd</code>+<code>plocate</code> instant search with expanding category sidebar filters and live preview &middot; Pure-Rust 2x2 SDF + Win32 ClearType GDI / Cairo+Pango (illustrative UI preview).</figcaption>
+      </figure>
       <div class="notice">
-        <strong>Entity Disambiguation:</strong> <em>Tomoyo Launcher</em> (<code>github.com/q871958549/Tomoyo</code>) is a cross-platform desktop application launcher and plugin microkernel. It is unrelated to the <em>TOMOYO Linux</em> kernel Mandatory Access Control (LSM) security module (<code>tomoyo-tools</code>), the <code>siglus_rs</code> visual novel engine, or the <code>AsterCass/Tomoyo</code> Kotlin Multiplatform app.
+        <strong>Entity Disambiguation:</strong> <em>Tomoyo Launcher</em> (<code>github.com/q871958549/Tomoyo</code>) is a cross-platform user-space desktop launcher and plugin microkernel. It is unrelated to the <em>TOMOYO Linux</em> kernel Mandatory Access Control (LSM) security module (<code>tomoyo-tools</code>), the <code>siglus_rs</code> visual novel engine, or the <code>AsterCass/Tomoyo</code> Kotlin Multiplatform app.
       </div>
     </header>
 
     <section>
-      <h2>When to Choose Tomoyo Launcher</h2>
+      <h2>Four Workflows You Feel in 30 Seconds</h2>
       <div class="grid">
         <div class="card">
-          <strong>Linux Wayland/X11 + Windows Parity</strong>
-          One native Rust launcher spanning Arch/CachyOS KDE Plasma 6 (GTK3 + Cairo/Pango + KGlobalAccel + WebKitGTK 4.1) and Windows 10/11 (Win32 SDF/GDI + Everything IPC + WebView2).
+          <strong>1. Instant Search &amp; Sidebar Filters</strong>
+          Fuzzy, Pinyin, and heteronym app launching plus native Voidtools Everything 1.4/1.5a <code>WM_COPYDATA</code> IPC on Windows and <code>fd</code> + <code>plocate</code> on Linux, with expanding category filters and live preview.
         </div>
         <div class="card">
-          <strong>Strict Memory &amp; Handle Discipline</strong>
-          Zero Electron, <code>tokio</code>, <code>reqwest</code>, <code>tauri</code>, or <code>d3d10warp</code>. Hibernates on hide to ~22 MB Private Commit; WebView, OCR, Capture, and Notes exit to <strong>0 MB</strong> idle RAM.
+          <strong>2. Capture, Pin, Scroll, Record &amp; Merge</strong>
+          Multi-DPI region capture, smooth vector curves, <code>F3</code> floating desktop pins, vertical/horizontal scroll stitching, MP4/GIF recording, and image merge in an on-demand helper that exits to <strong>0 MB</strong> idle.
         </div>
         <div class="card">
-          <strong>Native Everything &amp; fd/plocate Speed</strong>
-          Built-in pure-Rust Voidtools Everything 1.4/1.5a <code>WM_COPYDATA</code> IPC on Windows and <code>fd</code> + <code>plocate</code> indexing on Linux with bounded async previews.
+          <strong>3. Offline PP-OCRv4 &amp; Parallel Translate</strong>
+          WinRT / Tesseract 5 and optional PP-OCRv4 Mobile ONNX text recognition with TSV table copy, wired straight into Google, MyMemory + Youdao, DeepL, OpenAI-compatible, and local Ollama translation.
         </div>
         <div class="card">
-          <strong>4-Tier Plugins + uTools Bridge</strong>
-          Write extensions in Rust, Python, Go, Node.js (STDIO JSON-RPC 2.0), capability-sandboxed WASM (<code>wasmi</code>), or on-demand WebView with a baseline <code>window.utools</code> compatibility layer.
+          <strong>4. Clipboard, Notes &amp; Local AI</strong>
+          SQLite clipboard history with Paste Stack, open <code>.md</code> + YAML frontmatter notes (<code>[[wikilinks]]</code>, <code>@todo</code>), and a local-first AI assistant (Ollama / OpenAI-compatible + optional STDIO MCP).
         </div>
+      </div>
+
+      <div class="shot-grid">
+        <figure class="shot">
+          <img src="assets/screenshots/feature-ocr-overlay.png" alt="Offline PP-OCRv4 text recognition and table TSV copy" />
+          <figcaption><strong>Offline PP-OCRv4 + TSV Table Copy</strong>Interactive region overlays, click-to-proofread editing, and spreadsheet-ready TSV copy.</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="assets/screenshots/feature-scroll-capture.png" alt="Scroll capture with adaptive live preview" />
+          <figcaption><strong>Scroll Capture &amp; Adaptive Preview</strong>Vertical/horizontal overlap stitching with 5-step undo and anti-cursor-fight pause.</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="assets/screenshots/feature-toolbox-workbench.png" alt="Multi-engine parallel translation workbench" />
+          <figcaption><strong>Multi-Engine Parallel Translation</strong>On-demand Svelte 5 workbench (Google, MyMemory/Youdao, DeepL, OpenAI, Ollama) — 0 MB on close.</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="assets/screenshots/feature-settings-hotkeys.png" alt="Settings Center and global hotkey doctor" />
+          <figcaption><strong>Settings Center &amp; Hotkey Doctor</strong>Conflict attribution, priority override, and fullscreen game / remote-desktop yield.</figcaption>
+        </figure>
       </div>
     </section>
 
     <section>
-      <h2>Verified Benchmarks &amp; Budgets (<code>v2.3.0</code> Linux / <code>v2.2.6</code> Windows)</h2>
+      <h2>Benchmarks &amp; 8-Gate Budgets (<code>v4.0.1</code>)</h2>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Metric</th>
-              <th>Linux Release (<code>--self-test</code>)</th>
-              <th>Windows Release (<code>v2.2.6</code>)</th>
-              <th>CI Hard Ceiling</th>
+              <th>Artifact / Metric</th>
+              <th>Windows <code>v4.0.1</code> Measured</th>
+              <th>Linux Historical Baseline (<code>v2.3.0</code>)</th>
+              <th>Enforced CI Ceiling</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <td><code>tomoyo</code> microkernel binary</td>
-              <td class="ok">6.85 MB</td>
-              <td class="ok">5.80 MB</td>
-              <td>&le; 7.50 MB (Linux) / &le; 6.50 MB (Win)</td>
+              <td class="ok">5.30 MB</td>
+              <td>6.85 MB (historical)</td>
+              <td>&le; 5.80 MB (Win) / &le; 6.20 MB (Linux)</td>
             </tr>
             <tr>
-              <td><code>tomoyo-webview-host</code> (Svelte 5 Settings + 3 Workbenches)</td>
-              <td class="ok">4.96 MB (0 MB idle)</td>
-              <td class="ok">4.41 MB (0 MB idle)</td>
-              <td>&le; 5.50 MB / 0 MB idle</td>
+              <td><code>tomoyo-webview-host</code> (6 Svelte 5 UIs)</td>
+              <td class="ok">3.61 MB (0 MB idle)</td>
+              <td>4.96 MB (historical)</td>
+              <td>&le; 4.20 MB / 0 MB idle</td>
             </tr>
             <tr>
-              <td><code>tomoyo-capture</code> (Screenshot, Vector Annotate, Pin)</td>
-              <td class="ok">1.46 MB (0 MB idle)</td>
-              <td class="ok">1.15 MB (0 MB idle)</td>
-              <td>&le; 1.50 MB / 0 MB idle</td>
+              <td><code>tomoyo-capture</code> (screenshot, pin, scroll, record)</td>
+              <td class="ok">1.47 MB (0 MB idle)</td>
+              <td>1.46 MB (historical)</td>
+              <td>&le; 1.60 MB / 0 MB idle</td>
             </tr>
             <tr>
-              <td><code>tomoyo-plugin-ocr</code> / <code>tomoyo-plugin-notes</code></td>
-              <td class="ok">0.57 MB / 0.51 MB</td>
-              <td class="ok">0.38 MB / 0.33 MB</td>
+              <td><code>tomoyo-plugin-clipboard</code> (embedded SQLite)</td>
+              <td class="ok">2.08 MB (0 MB idle)</td>
+              <td>Not measured in v2.3.0</td>
+              <td>&le; 2.50 MB / 0 MB idle</td>
+            </tr>
+            <tr>
+              <td>Other 9 official STDIO plugins (each)</td>
+              <td class="ok">0.38–0.72 MB (0 MB idle)</td>
+              <td>0.57 / 0.51 MB (ocr/notes, v2.3.0)</td>
               <td>&le; 0.80 MB / 0 MB idle</td>
             </tr>
             <tr>
               <td>Hibernated Private Commit (<code>--self-test</code>)</td>
-              <td class="ok">22.35 MB (70 apps, SQLite, fonts)</td>
-              <td class="ok">22.03 MB (343 entries; 1.50–1.52 MB WS)</td>
-              <td>&le; 45.0 MB (Linux) / &le; 28.0 MB (Win)</td>
+              <td>~22 MB (<code>v2.2.6</code>: 22.03 MB; 1.50–1.52 MB WS)</td>
+              <td>22.35 MB (70 apps, v2.3.0)</td>
+              <td>&le; 28.0 MB (Win) / &le; 45.0 MB (Linux)</td>
             </tr>
             <tr>
               <td>100-cycle soak test delta</td>
-              <td class="ok">Handles +0 &middot; Private +0.09 MB</td>
-              <td class="ok">GDI +0 &middot; USER +0 &middot; Handles +0 &middot; Private +0.08 MB</td>
+              <td>GDI +0 &middot; USER +0 &middot; Handles +0 &middot; +0.08 MB (<code>v2.2.6</code>)</td>
+              <td>Handles +0 &middot; +0.09 MB (v2.3.0)</td>
               <td>Handles &le; +2 / Private &le; +0.50 MB</td>
             </tr>
           </tbody>
         </table>
       </div>
+      <p class="note-muted">
+        Zero Electron, <code>tokio</code>, <code>reqwest</code>, <code>tauri</code>, <code>wry</code>, or <code>d3d10warp</code>. Windows <code>v4.0.1</code> binary sizes measured locally; Linux <code>v2.3.0</code> figures are preserved verbatim as historical baselines (not re-measured locally on Windows).
+      </p>
     </section>
 
     <section>
@@ -231,11 +294,11 @@
           <tbody>
             <tr>
               <td><strong>Tomoyo Launcher</strong></td>
-              <td>Rust + Cairo/Pango (Linux) / Win32 SDF+GDI</td>
-              <td>Linux (Wayland &amp; X11) + Windows 10/11 (x64 &amp; ARM64)</td>
+              <td>Rust + 2x2 SDF + Win32 ClearType GDI / Cairo+Pango</td>
+              <td>Windows 10/11 (x64 &amp; ARM64) + Linux (Wayland &amp; X11)</td>
               <td>MIT OR Apache-2.0</td>
-              <td><code>fd</code>+<code>plocate</code> / Everything 1.4 &amp; 1.5a IPC</td>
-              <td>Builtin, STDIO JSON-RPC, <code>wasmi</code> WASM, ephemeral WebView (<code>utools</code> compat)</td>
+              <td>Everything 1.4 &amp; 1.5a IPC / <code>fd</code>+<code>plocate</code></td>
+              <td>Protocol v3: STDIO JSON-RPC, <code>wasmi</code> WASM, Hybrid WebView (<code>utools</code> compat)</td>
             </tr>
             <tr>
               <td>Vicinae</td>
@@ -308,6 +371,14 @@
 
     <section>
       <h2>Quick Install &amp; Verification</h2>
+      <h3>Windows 10 / 11 (x64 &amp; ARM64)</h3>
+      <pre><code># Download zero-UAC installer or portable archive from GitHub Releases, or build from source:
+cd frontend &amp;&amp; npm ci &amp;&amp; npm run build &amp;&amp; cd ..
+cargo build --release --workspace
+pwsh -File scripts\install-local.ps1
+node scripts/check_hygiene.mjs --check-binaries
+.\target\release\tomoyo.exe --self-test --strict-budget</code></pre>
+
       <h3>Arch Linux / CachyOS (KDE Plasma 6 Wayland &amp; X11)</h3>
       <pre><code>sudo pacman -S --needed base-devel pkgconf rustup nodejs npm \
   gtk3 webkit2gtk-4.1 libayatana-appindicator curl libsecret \
@@ -317,26 +388,20 @@
 git clone https://github.com/q871958549/Tomoyo.git &amp;&amp; cd Tomoyo
 cd frontend &amp;&amp; npm ci &amp;&amp; npm run build &amp;&amp; cd ..
 cargo build --release --workspace
-./scripts/install-local.sh</code></pre>
-
-      <h3>Windows 10 / 11 (x64 &amp; ARM64)</h3>
-      <pre><code># Download zero-UAC installer or portable archive from GitHub Releases, or build from source:
-cd frontend &amp;&amp; npm ci &amp;&amp; npm run build &amp;&amp; cd ..
-cargo build --release --workspace
-pwsh -File scripts\install-local.ps1
-.\target\release\tomoyo.exe --self-test --strict-budget</code></pre>
+./scripts/install-local.sh
+node scripts/check_hygiene.mjs --check-binaries</code></pre>
     </section>
 
     <section>
       <h2>Frequently Asked Questions (FAQ)</h2>
       <h3>Is Tomoyo Launcher related to TOMOYO Linux?</h3>
-      <p>No. TOMOYO Linux is a Linux kernel Mandatory Access Control security module (<code>tomoyo-tools</code>). Tomoyo Launcher (<code>github.com/q871958549/Tomoyo</code>) is a user-space Rust desktop command launcher, clipboard manager, screenshot/OCR suite, and plugin host.</p>
+      <p>No. TOMOYO Linux is a Linux kernel Mandatory Access Control security module (<code>tomoyo-tools</code>). Tomoyo Launcher (<code>github.com/q871958549/Tomoyo</code>) is a user-space Rust desktop launcher, clipboard manager, screenshot/OCR suite, and Protocol v3 plugin host.</p>
 
       <h3>How does Tomoyo Launcher keep WebView, OCR, and Screenshot memory at 0 MB when idle?</h3>
-      <p>Heavy UI and utility tools are isolated into separate short-lived binaries (<code>tomoyo-webview-host</code>, <code>tomoyo-capture</code>, <code>tomoyo-plugin-ocr</code>, <code>tomoyo-plugin-notes</code>). When closed or idle past their configured timeout, those processes terminate completely and return 100% of their memory to the OS.</p>
+      <p>Heavy UI panels and utilities are isolated into short-lived binaries (<code>tomoyo-webview-host</code>, <code>tomoyo-capture</code>, and the <code>tomoyo-plugin-*</code> STDIO plugins). When closed or idle past their timeout, those processes terminate completely and return 100% of their memory to the OS.</p>
 
-      <h3>Can I migrate existing uTools plugins or write plugins without Rust?</h3>
-      <p>Yes. Tomoyo supports newline-delimited JSON-RPC 2.0 STDIO plugins in Python, Go, Node.js, or Rust (<code>tomoyo-sdk</code>), sandboxed WASM plugins (<code>tomoyo-wasm-sdk</code>), and WebView plugins with a baseline <code>window.utools</code> compatibility layer plus <code>tomoyo-cli import-utools</code>.</p>
+      <h3>What are the 4 public Rust crates?</h3>
+      <p><code>tomoyo-protocol</code>, <code>tomoyo-everything</code>, <code>tomoyo-sdk</code>, and <code>tomoyo-wasm-sdk</code> — zero-bloat workspace crates staged for crates.io via <code>.github/workflows/publish-sdk.yml</code>.</p>
     </section>
 
     <footer>
@@ -344,7 +409,8 @@ pwsh -File scripts\install-local.ps1
         MIT OR Apache-2.0 &middot;
         <a href="https://github.com/q871958549/Tomoyo">Source on GitHub</a> &middot;
         <a href="https://github.com/q871958549/Tomoyo/blob/main/docs/ARCHITECTURE.md">Architecture</a> &middot;
-        <a href="https://github.com/q871958549/Tomoyo/blob/main/docs/PLUGIN_PROTOCOL.md">Plugin Protocol v2</a> &middot;
+        <a href="https://github.com/q871958549/Tomoyo/blob/main/docs/PLUGIN_PROTOCOL.md">Plugin Protocol v3</a> &middot;
+        <a href="https://github.com/q871958549/Tomoyo/blob/main/docs/UTOOLS_COMPAT.md">uTools Compat</a> &middot;
         <a href="llms.txt">llms.txt</a>
       </p>
     </footer>

@@ -3,6 +3,7 @@
 
 export interface TomoyoEnterPayload {
   code: string;
+  /** Currently the WebView bridge always emits `'text'`; `'img'` and `'files'` are reserved for future parity. */
   type: 'text' | 'img' | 'files';
   payload: string;
 }
@@ -50,17 +51,30 @@ export interface TomoyoPluginApi {
   onEnter(cb: (action: TomoyoEnterPayload) => void): void;
   /**
    * Protocol v3 Hybrid RPC: invokes `tomoyo/call` on this plugin's own STDIO/WASM backend.
-   * Rejects if the plugin declares no executable backend runtime or times out (15s).
+   * Rejects if the plugin declares no executable backend runtime or times out (45s; 120s for `install_ppocr_models`).
    */
   callPlugin<T = unknown>(method: string, params?: unknown): Promise<T>;
+  /**
+   * @internal Called by the native host on hide/close to dispatch `utools.onPluginOut` callbacks once per active cycle.
+   */
+  __firePluginOut?(isKill?: boolean): void;
+  /** Per-plugin JSON document store persisted at `<data_dir>/plugin-data/<safe_id>.json` (2,000 docs cap, NOT SQLite). */
   readonly db: TomoyoDb;
+  /** Key-value facade over `db` using `_id: '__kv:' + key` (shares the 2,000 docs/plugin cap). */
   readonly dbStorage: TomoyoDbStorage;
 }
 
 export interface TomoyoUtoolsCompatApi {
+  /** Receives `{ code: pluginId, type: 'text', payload }` on load and reactivation (`type` is currently always `'text'`). */
   onPluginEnter(cb: (action: TomoyoEnterPayload) => void): void;
   onPluginReady(cb: () => void): void;
-  onPluginOut(cb: () => void): void;
+  /**
+   * Invoked once per active cycle when closing (`isKill = true`) or hiding (`isKill = false`):
+   * triggered synchronously by `close`/`outPlugin`/`hideMainWindow`/`hideMainWindowPasteText`,
+   * `pagehide`, `document` `visibilitychange` (`hidden`), and best-effort OS close hooks (`WM_CLOSE` / `delete-event`).
+   * Reset when `visibilityState === 'visible'` or on reactivation.
+   */
+  onPluginOut(cb: (isKill?: boolean) => void): void;
   setSubInput(
     onChange: (details: { text: string }) => void,
     placeholder?: string,
@@ -79,7 +93,9 @@ export interface TomoyoUtoolsCompatApi {
   isWindows(): boolean;
   isMacOs(): boolean;
   isLinux(): boolean;
+  /** Per-plugin JSON document store persisted at `<data_dir>/plugin-data/<safe_id>.json` (2,000 docs cap, NOT SQLite). */
   readonly db: TomoyoDb;
+  /** Key-value facade over `db` using `_id: '__kv:' + key` (shares the 2,000 docs/plugin cap). */
   readonly dbStorage: TomoyoDbStorage;
 }
 

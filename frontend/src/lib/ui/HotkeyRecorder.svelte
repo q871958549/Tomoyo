@@ -132,6 +132,7 @@
 
 <div class="t-hk-col">
   <div class="t-hk-row">
+    <!-- Key-capture exemption: live shortcut recorder requires direct keyboard focus. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div
       bind:this={recEl}

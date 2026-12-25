@@ -7,10 +7,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use thiserror::Error;
 
+/// Errors returned when parsing or validating a `tomoyo-plugin.toml` manifest.
 #[derive(Debug, Error)]
 pub enum ManifestError {
+    /// Failed to deserialize TOML syntax into [`PluginManifest`].
     #[error("failed to parse plugin manifest TOML: {0}")]
     Toml(#[from] toml::de::Error),
+    /// Manifest parsed syntactically but violated a semantic invariant.
     #[error("invalid plugin manifest: {0}")]
     Invalid(String),
 }
@@ -19,13 +22,17 @@ pub enum ManifestError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginDisplayMode {
+    /// Let the host decide between inline results and an ephemeral window.
     #[default]
     Auto,
+    /// Prefer rendering results inline inside the launcher list/preview pane.
     Inline,
+    /// Prefer opening a dedicated ephemeral WebView window.
     Window,
 }
 
 impl PluginDisplayMode {
+    /// Returns the canonical lowercase wire string (`"auto"`, `"inline"`, or `"window"`).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Auto => "auto",
@@ -34,6 +41,7 @@ impl PluginDisplayMode {
         }
     }
 
+    /// Parses an optional display mode string, defaulting unknown values to [`Self::Auto`].
     pub fn from_opt_str(raw: Option<&str>) -> Self {
         match raw.map(str::trim).unwrap_or("").to_ascii_lowercase().as_str() {
             "inline" => Self::Inline,
@@ -46,15 +54,22 @@ impl PluginDisplayMode {
 /// Plugin manifest stored as `tomoyo-plugin.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginManifest {
+    /// Reverse-DNS unique plugin identifier (e.g. `"dev.example.my-plugin"`).
     pub id: String,
+    /// Human-readable plugin display name.
     pub name: String,
+    /// Semantic version string (e.g. `"1.0.0"`).
     pub version: String,
+    /// Short summary shown in Plugin Center and search results.
     #[serde(default)]
     pub description: String,
+    /// Plugin author or organization name.
     #[serde(default)]
     pub author: String,
+    /// SPDX license identifier (e.g. `"MIT"`).
     #[serde(default)]
     pub license: String,
+    /// Optional project homepage or repository URL.
     #[serde(default)]
     pub homepage: Option<String>,
     /// Relative asset path (e.g. `"icon.png"`) inside the plugin directory for dedicated logo rendering.
@@ -69,11 +84,15 @@ pub struct PluginManifest {
     /// Searchable tags in the scalable Plugin Center.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Execution runtime configuration (`stdio_jsonrpc`, `wasm`, or `webview`).
     pub runtime: RuntimeConfig,
+    /// Query, regex, clipboard, and file-extension trigger rules.
     #[serde(default)]
     pub triggers: TriggerConfig,
+    /// Capability permissions requested by the plugin.
     #[serde(default)]
     pub permissions: Vec<Permission>,
+    /// Memory and timeout ceilings enforced by the host.
     #[serde(default)]
     pub resources: ResourceLimits,
     /// Protocol v2: declarative global hotkeys managed by Tomoyo's microkernel.
@@ -102,19 +121,24 @@ pub struct PluginManifest {
     pub quick_entries: Vec<PluginQuickEntryDecl>,
 }
 
+/// Execution backend configuration for a plugin.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RuntimeConfig {
     /// Out-of-process isolated child speaking newline-delimited JSON-RPC 2.0 on stdio.
     StdioJsonrpc {
+        /// Executable name or path relative to the plugin directory.
         command: String,
+        /// Command-line arguments passed when launching the child process.
         #[serde(default)]
         args: Vec<String>,
+        /// Extra environment variables injected into the child process.
         #[serde(default)]
         env: BTreeMap<String, String>,
     },
     /// Capability-sandboxed, fuel-metered WebAssembly plugin (`.wasm` or `.wat`).
     Wasm {
+        /// Relative path to the compiled `.wasm` or `.wat` module.
         module: String,
         /// Per-invocation instruction fuel ceiling (prevents infinite loops).
         #[serde(default = "default_wasm_fuel")]
@@ -122,11 +146,15 @@ pub enum RuntimeConfig {
     },
     /// On-demand ephemeral WebView host (spawned on open, terminated on close — 0 idle RAM!).
     Webview {
+        /// Relative path to the HTML entrypoint inside the plugin directory.
         entry: String,
+        /// Whether to inject the `window.utools` compatibility shim.
         #[serde(default = "default_true")]
         utools_compat: bool,
+        /// Default window width in logical pixels.
         #[serde(default = "default_webview_width")]
         width: u32,
+        /// Default window height in logical pixels.
         #[serde(default = "default_webview_height")]
         height: u32,
     },
@@ -146,6 +174,7 @@ fn default_webview_height() -> u32 {
 }
 
 impl RuntimeConfig {
+    /// Returns a compact uppercase runtime badge (`"STDIO"`, `"WASM"`, or `"WEBVIEW"`).
     pub fn kind_badge(&self) -> &'static str {
         match self {
             Self::StdioJsonrpc { .. } => "STDIO",
@@ -155,6 +184,7 @@ impl RuntimeConfig {
     }
 }
 
+/// Rules determining when the launcher routes queries or context to a plugin.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TriggerConfig {
     /// Keyword triggers, e.g. `["hi", "hello"]` matched on `hi <args>` or exact `hi`.
@@ -174,30 +204,45 @@ pub struct TriggerConfig {
     pub match_all: bool,
 }
 
+/// Clipboard payload classes that may trigger a plugin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClipboardKind {
+    /// Plain text content.
     Text,
+    /// HTTP(S) or protocol URL.
     Url,
+    /// Local filesystem path.
     Path,
+    /// Valid JSON document or fragment.
     Json,
+    /// Color literal (hex, RGB, or HSL).
     Color,
+    /// Raster image payload.
     Image,
 }
 
+/// Explicit host capabilities declared by a plugin and governed in Settings Center.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Permission {
+    /// Read files from the local filesystem.
     FilesystemRead,
+    /// Create, modify, or delete files on the local filesystem.
     FilesystemWrite,
+    /// Perform outbound network requests.
     Network,
+    /// Read or write the system clipboard.
     Clipboard,
+    /// Spawn external shell commands or subprocesses.
     ShellExec,
+    /// Query host operating system metadata and runtime diagnostics.
     SystemInfo,
     /// Protocol v3: lossless selection text capture from the active foreground app.
     SelectionRead,
 }
 
+/// Per-plugin memory and execution timeout budgets enforced by the host.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResourceLimits {
     /// Hard memory limit per plugin (MB). Enforced via Windows Job Object or WASM StoreLimits.
@@ -232,12 +277,14 @@ impl Default for ResourceLimits {
 }
 
 impl PluginManifest {
+    /// Parses a TOML manifest string and validates all semantic constraints.
     pub fn from_toml_str(input: &str) -> Result<Self, ManifestError> {
         let manifest: Self = toml::from_str(input)?;
         manifest.validate()?;
         Ok(manifest)
     }
 
+    /// Validates required fields and numeric resource bounds.
     pub fn validate(&self) -> Result<(), ManifestError> {
         if self.id.trim().is_empty() {
             return Err(ManifestError::Invalid("`id` must not be empty".into()));
@@ -258,63 +305,17 @@ impl PluginManifest {
         Ok(())
     }
 
+    /// Returns `true` if the manifest declares `perm` in [`Self::permissions`].
     pub fn has_permission(&self, perm: Permission) -> bool {
         self.permissions.contains(&perm)
     }
 
+    /// Returns `true` if the plugin provides a WebView entrypoint (standalone or Hybrid `[ui]`).
     pub fn has_ui(&self) -> bool {
         self.ui.is_some() || matches!(self.runtime, RuntimeConfig::Webview { .. })
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_valid_manifests_all_runtimes() {
-        let stdio = r#"
-id = "dev.tomoyo.hello"
-name = "Hello Plugin"
-version = "0.1.0"
-[runtime]
-kind = "stdio_jsonrpc"
-command = "python"
-args = ["main.py"]
-[triggers]
-keywords = ["hi"]
-"#;
-        assert_eq!(PluginManifest::from_toml_str(stdio).unwrap().runtime.kind_badge(), "STDIO");
-
-        let wasm = r#"
-id = "dev.tomoyo.wasm"
-name = "Wasm Demo"
-version = "0.1.0"
-permissions = ["clipboard"]
-[runtime]
-kind = "wasm"
-module = "plugin.wasm"
-[triggers]
-keywords = ["jwt"]
-"#;
-        let m = PluginManifest::from_toml_str(wasm).unwrap();
-        assert_eq!(m.runtime.kind_badge(), "WASM");
-        assert!(m.has_permission(Permission::Clipboard));
-        assert!(!m.has_permission(Permission::FilesystemRead));
-
-        let web = r#"
-id = "dev.tomoyo.json"
-name = "JSON Inspector"
-version = "0.1.0"
-[runtime]
-kind = "webview"
-entry = "index.html"
-utools_compat = true
-[triggers]
-keywords = ["json"]
-"#;
-        let m = PluginManifest::from_toml_str(web).unwrap();
-        assert_eq!(m.runtime.kind_badge(), "WEBVIEW");
-        assert!(m.has_ui());
-    }
-}
+#[path = "manifest_tests.rs"]
+mod tests;

@@ -1,5 +1,7 @@
 //! Linux Wayland/X11 backend adapter (XDG `.desktop` parser, `fd`/`locate` search & `xdg-open`).
 
+pub mod scale;
+
 use std::path::Path;
 use tomoyo_ui_shared::{DiscoveredDesktopApp, PlatformBackend};
 

@@ -1,4 +1,4 @@
-//! Ready-to-clone Tomoyo WASM ABI v2 Starter Plugin.
+//! Ready-to-clone Tomoyo Protocol v3 / WASM ABI v2 Starter Plugin (`v4.0.1`).
 //!
 //! Build:  `cargo build --target wasm32-unknown-unknown --release`
 //! Test:   `cargo test`

@@ -1,30 +1,30 @@
 # Tomoyo WASM Plugin Starter Template
 
-10 分钟开发一个 **零权限、跨平台（Windows / Linux / macOS 一次编译通用）、16 MB 内存硬顶** 的 Tomoyo WebAssembly 插件。
+Build a **zero-permission, cross-platform (Windows / Linux / macOS single build), 16 MB memory-capped** Tomoyo Launcher WebAssembly plugin in **3 minutes** (Protocol v3 · WASM ABI v2 · `v4.0.1`).
 
-## Quickstart / 快速上手
+## 3-Minute Quickstart
 
-1. **安装 Rust WASM 目标**（仅首次）：
+1. **Add the WASM target** (first time only):
    ```bash
    rustup target add wasm32-unknown-unknown
    ```
-2. **复制本模板为独立仓库**，将 `Cargo.toml` 中的 `tomoyo-wasm-sdk` 改为 Git 依赖：
+2. **Copy this template into a standalone repo** and switch `tomoyo-wasm-sdk` in `Cargo.toml` to the Git tag:
    ```toml
-   tomoyo-wasm-sdk = { git = "https://github.com/q871958549/Tomoyo", tag = "v4.0.0" }
+   tomoyo-wasm-sdk = { git = "https://github.com/q871958549/Tomoyo", tag = "v4.0.1" }
    ```
-3. **修改插件 ID 与逻辑**：编辑 `tomoyo-plugin.toml` 与 `src/lib.rs`。
-4. **本地测试与编译**：
+3. **Customize identity & logic**: edit `tomoyo-plugin.toml` (Protocol v3 manifest) and `src/lib.rs`.
+4. **Test & compile**:
    ```bash
    cargo test
    cargo build --target wasm32-unknown-unknown --release
    cp target/wasm32-unknown-unknown/release/*.wasm plugin.wasm
    ```
-5. **一键热调试**：
+5. **Run with `tomoyo-cli`**:
    ```bash
    tomoyo-cli dev . --query "hello" --once
    ```
-6. **发布与提交社区市场**：
-   打标签 `git tag v0.1.0 && git push origin v0.1.0` —— 内置的 `.github/workflows/release-plugin.yml` 会自动产出跨平台 ZIP 与 `SHA256SUMS.txt`，直接向 Tomoyo 主仓 `registry/` 提交 PR 即可被所有用户免登录一键安装。
+6. **Release & submit to the open registry**:
+   Push `git tag v0.1.0 && git push origin v0.1.0` — `.github/workflows/release-plugin.yml` builds the cross-platform ZIP and `SHA256SUMS.txt`. Open a PR against `registry/` in Tomoyo Launcher to make it installable with zero login wall.
 
 ## Built-in WASM ABI v2 Host Imports (`tomoyo_wasm_sdk::host`)
 

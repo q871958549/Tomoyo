@@ -56,14 +56,17 @@
       </div>
     {/if}
   </div>
-  <div class="cb-scroll">
+  <div class="cb-scroll" role="listbox" aria-label="剪贴板历史列表">
     {#each items as it}
-      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div
+        role="option"
+        aria-selected={it.key === selectedKey}
+        tabindex="0"
         class="cb-card {it.key === selectedKey ? 'is-sel' : ''}"
         data-clip-key={it.key}
         onclick={() => onSelectKey(it.key)}
         ondblclick={() => onCopyItem(it)}
+        onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectKey(it.key); } }}
         oncontextmenu={(e) => { e.preventDefault(); onContextMenu(e, it); }}
       >
         <div class="cb-card-top">

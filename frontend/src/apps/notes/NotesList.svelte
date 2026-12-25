@@ -14,13 +14,16 @@
 </script>
 
 <section class="na-list">
-  <div class="na-scroll">
+  <div class="na-scroll" role="listbox" aria-label="备忘录列表">
     {#each notes as item}
-      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div
+        role="option"
+        aria-selected={item.file_name === selectedFile}
+        tabindex="0"
         class="na-card {item.file_name === selectedFile ? 'is-sel' : ''}"
         data-note-file={item.file_name}
         onclick={() => onSelectNote(item.file_name)}
+        onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectNote(item.file_name); } }}
         oncontextmenu={(e) => { e.preventDefault(); onContextMenu(e, item); }}
       >
         <div class="na-ctop">

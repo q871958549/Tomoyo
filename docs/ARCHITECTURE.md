@@ -2,7 +2,8 @@
 
 ![Tomoyo Wordmark](../assets/tomoyo-wordmark.png)
 
-> **设计目标**：使用 Rust 与系统原生轻量接口构建跨平台开源桌面启动器（主用 **Linux KDE Plasma Wayland/X11 + GTK3/WebKitGTK 4.1**，同时原生支持 **Windows 10/11 Win32 + WebView2**），支持高效全盘检索与多语言插件隔离运行，同时严控常驻资源占用。
+> **设计目标**：使用 Rust 与系统原生轻量接口构建跨平台开源桌面启动器 **Tomoyo Launcher**（`v4.0.1` · **Protocol v3** · **8 道卫生门禁** · 支持 **Windows 10/11 Win32 + WebView2** 与 **Linux Wayland/X11 + GTK3/WebKitGTK 4.1**），实现高效全盘检索与多语言插件隔离运行，严控常驻资源占用。
+> **同名消歧**：Tomoyo Launcher（`github.com/q871958549/Tomoyo`）与 *TOMOYO Linux* 内核强制访问控制安全模块（`tomoyo-tools`）无关。
 
 ---
 
@@ -117,7 +118,7 @@ sequenceDiagram
         Host->>Job: 创建 Job Object (128MB Cap + KillOnClose)
         Host->>Plugin: 启动子进程 (Stdio JSON-RPC 2.0)
         Host->>Plugin: tomoyo/handshake
-        Plugin-->>Host: capabilities & protocol v1
+        Plugin-->>Host: capabilities & Protocol v3 (backward-compatible v1/v2)
     end
     Host->>Plugin: tomoyo/query { raw, args, clipboard, limit }
     Plugin-->>Host: ResultItem[] (含 SDUI 预览 & Actions)
@@ -134,25 +135,28 @@ sequenceDiagram
 
 ---
 
-## 四、Cargo Workspace 模块划分
+## 四、Cargo Workspace 模块划分（4 个公开 Crate + 12 款官方插件）
+
+- **4 个公开 Rust Crate**（经 `.github/workflows/publish-sdk.yml` 校验发布）：`tomoyo-protocol`、`tomoyo-everything`、`tomoyo-sdk`、`tomoyo-wasm-sdk`。
+- **12 款官方插件**（`registry/shards/official.json`，加 4 个跨运行时参考示例共 16 款）：`ocr`、`ai`、`capture`、`clipboard`、`devtools` (WASM)、`markdown-editor`、`notes`、`projects`、`regex` (WASM)、`ssh`、`translate`、`winlayout`。
 
 | Crate / 目录 | 职责 | 关键依赖与约束 |
 |---|---|---|
-| `crates/tomoyo-protocol` | 插件 Manifest、JSON-RPC 2.0、查询/筛选/Action/SDUI 类型 | 纯 Rust + `serde`，无 OS 依赖 |
-| `crates/tomoyo-everything` | Everything 1.4 / 1.5a `WM_COPYDATA` IPC 客户端 | 无第三方 DLL 依赖，带查询超时保护 |
+| `crates/tomoyo-protocol` | Protocol v3 插件 Manifest、JSON-RPC 2.0、Hybrid WebView RPC、查询/筛选/Action/SDUI 类型（公开 crate） | 纯 Rust + `serde`，无 OS 依赖 |
+| `crates/tomoyo-everything` | Everything 1.4 / 1.5a `WM_COPYDATA` IPC 客户端（公开 crate） | 无第三方 DLL 依赖，带查询超时保护 |
 | `crates/tomoyo-core` | 配置、QueryRouter（两阶段检索与筛选）、Pinyin/Fuzzy、Frecency、Intent、HTTP（`libcurl`/WinHTTP）、加密凭据（`libsecret`/DPAPI）、字体与遥测 | 不引入重型异步运行时，容器有界 |
 | `crates/tomoyo-providers` | 内置 Providers：`fd`+`plocate`/Everything、XDG/Win Apps、Calc、Clipboard、Process、WebSearch、KWin/Win32 Windows、System | Linux D-Bus/`inotify`/XDG + Win32 原生 API |
-| `crates/tomoyo-plugin-host` | 插件发现、按需加载、进程隔离（Linux 进程组+`PDEATHSIG` / Win Job Object）、JSON-RPC、`wasmi`、Idle Reaper | 进程与沙箱隔离 |
-| `crates/tomoyo-sdk` | Rust STDIO 插件开发包 (`TomoyoPlugin` trait) | 依赖 `tomoyo-protocol` |
-| `crates/tomoyo-wasm-sdk` | WebAssembly 插件开发包 | 依赖 `tomoyo-protocol` |
-| `crates/tomoyo-webview-host` | 按需独立 WebView 宿主（Linux WebKitGTK 4.1 / Windows WebView2，承载设置中心、剪贴板工作台、多源翻译、OCR 审校与 `window.utools` 兼容桥） | 独立短生命周期进程（嵌入 `frontend/dist/*.html`） |
-| `frontend/` | 极简现代风格工程化前端（Svelte 5 + Tailwind CSS v4 + TypeScript + `@lucide/svelte`） | Vite 单文件 IIFE 打包（0 后端常驻依赖），经 `svelte-check`/`Vitest`/`happy-dom` 门禁验证 |
-| `crates/tomoyo-cli` | 插件脚手架、检查、SHA-256 计算、uTools 导入、`SIGUSR1` 热重载与安装工具 | 命令行工具 |
-| `crates/tomoyo-app` | 桌面主程序（Linux GTK3/Pango/Cairo/KGlobalAccel/AppIndicator + Windows Win32 SDF/GDI，异步图标/预览、崩溃守护与休眠） | 纯 Rust + 轻量 `-Werror` C shim / `windows` crate + `mimalloc` |
-| `crates/tomoyo-capture` | 按需原生截图、6 种标注、取色放大镜与桌面贴图独立进程（Linux Spectacle/`grim`/X11 + GTK3/Cairo；Windows GDI/DIB） | 0 常驻内存 |
-| `crates/tomoyo-plugin-ocr` | 按需离线 OCR 子进程插件（Linux Tesseract 5 CLI / Windows WinRT `OcrEngine`） | 0 常驻内存 |
+| `crates/tomoyo-plugin-host` | 插件发现、按需加载、进程隔离（Linux 进程组+`PDEATHSIG` / Win Job Object）、JSON-RPC、`wasmi` (ABI v2)、Idle Reaper | 进程与沙箱隔离 |
+| `crates/tomoyo-sdk` | Rust STDIO 插件开发包 (`TomoyoPlugin` trait，公开 crate) | 依赖 `tomoyo-protocol` |
+| `crates/tomoyo-wasm-sdk` | WebAssembly 插件开发包（`WASM_ABI_VERSION = 2`，公开 crate） | 依赖 `tomoyo-protocol` |
+| `crates/tomoyo-webview-host` | 按需独立 WebView 宿主（Linux WebKitGTK 4.1 / Windows WebView2，嵌入 6 个单文件 Svelte 5 工作台与 `window.utools` 兼容桥） | 独立短生命周期进程（≤ 4.2 MB，闲置 0 MB） |
+| `frontend/` | 极简现代风格工程化前端（Svelte 5 + Tailwind CSS v4 + TypeScript + `@lucide/svelte`） | Vite 单文件 IIFE 打包（`settings.html` ≤ 300 KB，其余 5 包 ≤ 150 KB），经 `svelte-check`/`Vitest`/`happy-dom` 门禁验证 |
+| `crates/tomoyo-cli` | 插件脚手架、检查、SHA-256 计算、uTools 导入、MCP、`doctor` 与分片注册表工具 | 命令行工具 |
+| `crates/tomoyo-app` | 桌面主程序（纯 Rust 2x2 SDF + Windows Win32 ClearType GDI / Linux GTK3/Cairo/Pango，异步图标/预览、崩溃守护与休眠） | Windows Working Set ~1.5 MB / 休眠态 Private Commit ~22 MB（硬上限 28 MB Win / 45 MB Linux） |
+| `crates/tomoyo-capture` | 按需原生截图、矢量标注、取色放大镜、纵横向长截图、桌面贴图、MP4/GIF 录屏与拼图（≤ 1.6 MB） | 0 常驻内存 |
+| `crates/tomoyo-plugin-ocr` | 按需离线 OCR 子进程插件（WinRT / Tesseract 5 + 可选 PP-OCRv4 Mobile ONNX，≤ 0.8 MB） | 0 常驻内存 |
 | `crates/tomoyo-ui-shared` / `linux` / `macos` | 跨平台状态模型及 Linux / macOS 应用与文件后端适配层 | 无重依赖平台适配钩子 |
-| `plugins/example-*` & `builtin-ocr` | Rust / Python / WASM / WebView / WinRT OCR 参考示例 | 用于插件接口与回归验证 |
+| `plugins/official-*`、`builtin-ocr`、`example-*` | 12 款官方插件与 4 个跨运行时参考示例（Rust / Python / WASM / WebView） | 按需启停，闲置 0 MB |
 
 ---
 
@@ -213,3 +217,7 @@ sequenceDiagram
   - **可编辑矢量标注架构（`annotate.rs` + `annotate_render.rs` + `overlay_text.rs`）**：全部标注升级为可命中独立矢量对象，支持选中拖动、四角/端点控制点重调、**拖动箭头中点平滑转弯（二次贝塞尔曲线+切线箭头）**、`Delete` 删除、矩形/椭圆三样式（框线/圆角/填充）、箭头三样式（实心/细线/弯曲）、平滑画笔与半透明荧光笔、马赛克/盒式模糊双脱敏、原生中文 IME 内联文字批注、`Shift` 正交约束，以及 **滚轮无级调节大小 + 浮动数值 HUD**。
   - **纯 Rust 纵向/横向滚动长截图（`stitch.rs` + `scroll_capture.rs`）**：点击穿透外置选框 + 悬浮极简控制胶囊，支持纵向/横向切换、手动滚轮与自动滚动推进，通过多尺度粗到精 SAD 模板匹配与 4px 羽化融合实现无痕拼接（严格有界 16,384 px，用完退出 0 MB 常驻）。
   - **12 项截图小工具快捷键可配置（`CaptureToolHotkeys` + `CaptureTab.svelte`）**：支持在设置中心点击单键即改（冲突自动互换、一键恢复默认），截图悬停 Tooltip 实时同步用户自定义键位。
+- **v2.0.0 – v3.5.0 — Protocol v3、万级分片插件中心、Linux 主端齐平、Core/Suite 拆包与本地 AI**
+  - 完成插件协议 v2 → **Protocol v3**（Hybrid WebView↔Backend RPC、声明式托盘与文件动作、`selection_read` 权限）、**WASM ABI v2**、Core/Suite 物理拆包、分片开放注册表（12 款官方插件 + 4 个参考示例）、MP4/GIF 录屏与拼图、可选 PP-OCRv4 Mobile ONNX 识字与 TSV 复制、本地 Ollama/OpenAI 兼容 AI 助手 + 可选 STDIO MCP 以及 Linux Wayland/X11 全套原生体验拉齐。
+- **v4.0.0 – v4.0.1 — 跨平台契约冻结、Linux ARM64 归档、双态热键上下文与 8 道门禁收敛**
+  - 冻结 `PROTOCOL_VERSION = 3` 与 `WASM_ABI_VERSION = 2` 自动化测试；打通 Linux `x86_64` 与 `arm64` tarball 解压安装校验、4 个公开 crate（`tomoyo-protocol`、`tomoyo-everything`、`tomoyo-sdk`、`tomoyo-wasm-sdk`）流水线与 **8 道自动化卫生门禁**（全仓源码文件 ≤ 450 行、52 条 IPC 命令 / 56 个 `HostMessage` 变体、30/30 `HostEvent`、6/6 `happy-dom` Svelte 5 启动与 13 个 Release 二进制体积红线）；新增远程/本地双态热键上下文状态机与零轮询避让优化。

@@ -15,10 +15,15 @@
 //! export_tomoyo_wasm_plugin!(MyWasmPlugin);
 //! ```
 
+#![warn(missing_docs)]
+
 pub use tomoyo_protocol::*;
 
+/// Trait implemented by capability-sandboxed WebAssembly plugins for Tomoyo Launcher.
 pub trait TomoyoWasmPlugin {
+    /// Handles a query invocation and returns ranked launcher result items.
     fn query(ctx: &QueryContext) -> Vec<ResultItem>;
+    /// Handles an action execution request (no-op by default).
     fn execute(_req: &ExecuteRequest) -> ExecuteResponse {
         ExecuteResponse::default()
     }
@@ -97,18 +102,22 @@ pub mod host {
         fn host_kv_set(kptr: i32, klen: i32, vptr: i32, vlen: i32) -> i32;
     }
 
+    /// Returns the host UTC Unix timestamp in seconds.
     pub fn now_unix() -> i64 {
         unsafe { host_now_unix() }
     }
 
+    /// Returns the host UTC Unix timestamp in milliseconds.
     pub fn now_ms() -> i64 {
         unsafe { host_now_ms() }
     }
 
+    /// Emits a structured diagnostic log message to the Tomoyo host log.
     pub fn log(msg: &str) {
         unsafe { host_log(msg.as_ptr() as i32, msg.len() as i32) };
     }
 
+    /// Reads a UTF-8 value (up to 16 KiB) from the plugin's isolated KV store.
     pub fn kv_get(key: &str) -> Option<String> {
         let mut buf = vec![0u8; 16 * 1024];
         let n = unsafe {
@@ -126,6 +135,7 @@ pub mod host {
         String::from_utf8(buf).ok()
     }
 
+    /// Writes a UTF-8 value into the plugin's isolated KV store; returns `true` on success.
     pub fn kv_set(key: &str, val: &str) -> bool {
         unsafe {
             host_kv_set(
@@ -138,18 +148,24 @@ pub mod host {
     }
 }
 
+/// Non-WASM no-op stubs for unit testing WASM plugins natively on the host target.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host {
+    /// Returns `0` on non-WASM targets.
     pub fn now_unix() -> i64 {
         0
     }
+    /// Returns `0` on non-WASM targets.
     pub fn now_ms() -> i64 {
         0
     }
+    /// No-op on non-WASM targets.
     pub fn log(_msg: &str) {}
+    /// Always returns `None` on non-WASM targets.
     pub fn kv_get(_key: &str) -> Option<String> {
         None
     }
+    /// Always returns `false` on non-WASM targets.
     pub fn kv_set(_key: &str, _val: &str) -> bool {
         false
     }

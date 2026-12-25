@@ -9,18 +9,28 @@ pub use crate::actions::{ActionKind, ActionSpec, InternalCommandKind, SystemComm
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResultCategory {
+    /// Installed desktop application.
     App,
+    /// Local filesystem file.
     File,
+    /// Local filesystem directory.
     Folder,
+    /// Built-in calculator or conversion result.
     Calc,
+    /// Clipboard history entry.
     Clipboard,
+    /// Open native window switcher entry.
     Window,
+    /// System command or launcher internal action.
     System,
+    /// Third-party or official plugin result.
     Plugin,
+    /// Web search or URL entry.
     Web,
 }
 
 impl ResultCategory {
+    /// Returns the compact uppercase pill badge text for this category.
     pub fn short_label(self) -> &'static str {
         match self {
             Self::App => "APP",
@@ -40,7 +50,7 @@ impl ResultCategory {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum IconSpec {
-    /// Extract native Windows shell icon for a file, folder, or `.lnk` path.
+    /// Extract native shell icon for a file, folder, or `.lnk` path.
     ShellPath(String),
     /// Render a local PNG/ICO/WebP/JPG plugin or item logo image (`<= 256x256`).
     ImageFile(String),
@@ -59,7 +69,9 @@ impl Default for IconSpec {
 /// Snapshot of the latest clipboard item passed as optional search context.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClipboardSnapshot {
+    /// Captured plain-text clipboard snippet.
     pub text: String,
+    /// Unix timestamp (seconds) when the clipboard entry was captured.
     pub captured_at_unix: i64,
 }
 
@@ -67,12 +79,18 @@ pub struct ClipboardSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AttachedContext {
+    /// An image pasted or captured into the search bar.
     Image {
+        /// Temporary or source image path on disk.
         path: String,
+        /// Image width in pixels.
         width: u32,
+        /// Image height in pixels.
         height: u32,
     },
+    /// One or more files pasted or dragged into the search bar.
     Files {
+        /// Absolute local file or folder paths.
         paths: Vec<String>,
     },
 }
@@ -118,6 +136,7 @@ fn default_limit() -> usize {
 }
 
 impl QueryContext {
+    /// Creates a new [`QueryContext`] with trimmed input and default empty metadata.
     pub fn new(raw: impl Into<String>, generation: u64, limit: usize) -> Self {
         let raw = raw.into();
         let trimmed = raw.trim().to_string();
@@ -136,16 +155,19 @@ impl QueryContext {
         }
     }
 
+    /// Reads a decrypted Protocol v3 secret injected for the given setting `key`.
     pub fn secret(&self, key: &str) -> Option<&str> {
         self.plugin_secrets.get(key).map(String::as_str)
     }
 
+    /// Sets the matched trigger `keyword` and remaining `args` text.
     pub fn with_keyword(mut self, keyword: impl Into<String>, args: impl Into<String>) -> Self {
         self.keyword = Some(keyword.into());
         self.args = args.into();
         self
     }
 
+    /// Sets the active [`SearchFilter`] chip for this query.
     pub fn with_filter(mut self, filter: SearchFilter) -> Self {
         self.filter = filter;
         self
@@ -190,34 +212,49 @@ pub struct ResultItem {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PreviewSpec {
+    /// Simple titled plain-text preview panel.
     Text {
+        /// Card header title.
         title: String,
+        /// Body text displayed below the header.
         body: String,
     },
+    /// Structured two-column key/value preview table.
     KeyValue {
+        /// Card header title.
         title: String,
+        /// Ordered `(label, value)` pairs.
         entries: Vec<(String, String)>,
     },
     /// Declarative native Rich Card (title + subtitle + pill badges + key/value rows + body).
     RichCard {
+        /// Primary card heading.
         title: String,
+        /// Secondary heading beneath `title`.
         #[serde(default)]
         subtitle: String,
+        /// Short pill badges displayed beside or below the header.
         #[serde(default)]
         badges: Vec<String>,
+        /// Ordered `(label, value)` metadata rows.
         #[serde(default)]
         rows: Vec<(String, String)>,
+        /// Optional free-form body paragraph.
         #[serde(default)]
         body: String,
     },
     /// Lazy bounded disk preview (max 8 KB text or binary metadata summary).
     FilePreview {
+        /// Local file path to inspect lazily.
         path: String,
     },
     /// Lazy bounded scaled thumbnail decoded on demand and dropped on hibernate.
     ImagePreview {
+        /// Local image file path.
         path: String,
+        /// Source image width in pixels.
         width: u32,
+        /// Source image height in pixels.
         height: u32,
     },
 }
@@ -259,6 +296,16 @@ fn default_true() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ViewModel {
-    List { items: Vec<ResultItem> },
-    Detail { title: String, body: String },
+    /// Replace the launcher list with a new set of [`ResultItem`] rows.
+    List {
+        /// Items to render in the replacement list view.
+        items: Vec<ResultItem>,
+    },
+    /// Display a simple titled text detail view inside the launcher.
+    Detail {
+        /// Detail view heading.
+        title: String,
+        /// Detail view text body.
+        body: String,
+    },
 }

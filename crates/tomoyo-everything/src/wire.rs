@@ -2,24 +2,40 @@
 
 use crate::{EverythingEntry, EverythingError, EverythingQueryOptions, EverythingResponse};
 
+/// `COPYDATASTRUCT::dwData` selector for `EVERYTHING_IPC_QUERY2W`.
 pub const EVERYTHING_IPC_COPYDATA_QUERY2W: usize = 18;
 
+/// Search flag enabling case-sensitive matching.
 pub const EVERYTHING_IPC_MATCHCASE: u32 = 0x0000_0001;
+/// Search flag enabling whole-word matching.
 pub const EVERYTHING_IPC_MATCHWHOLEWORD: u32 = 0x0000_0002;
+/// Search flag matching against the full path rather than only the filename.
 pub const EVERYTHING_IPC_MATCHPATH: u32 = 0x0000_0004;
+/// Search flag interpreting the query string as a regular expression.
 pub const EVERYTHING_IPC_REGEX: u32 = 0x0000_0008;
 
+/// Request flag asking Everything to include the item filename.
 pub const EVERYTHING_IPC_QUERY2_REQUEST_NAME: u32 = 0x0000_0001;
+/// Request flag asking Everything to include the parent directory path.
 pub const EVERYTHING_IPC_QUERY2_REQUEST_PATH: u32 = 0x0000_0002;
+/// Request flag asking Everything to include the combined full path and name.
 pub const EVERYTHING_IPC_QUERY2_REQUEST_FULL_PATH_AND_NAME: u32 = 0x0000_0004;
+/// Request flag asking Everything to include the file extension.
 pub const EVERYTHING_IPC_QUERY2_REQUEST_EXTENSION: u32 = 0x0000_0008;
+/// Request flag asking Everything to include the file size in bytes.
 pub const EVERYTHING_IPC_QUERY2_REQUEST_SIZE: u32 = 0x0000_0010;
+/// Request flag asking Everything to include the creation `FILETIME`.
 pub const EVERYTHING_IPC_QUERY2_REQUEST_DATE_CREATED: u32 = 0x0000_0020;
+/// Request flag asking Everything to include the last-modified `FILETIME`.
 pub const EVERYTHING_IPC_QUERY2_REQUEST_DATE_MODIFIED: u32 = 0x0000_0040;
+/// Request flag asking Everything to include the last-accessed `FILETIME`.
 pub const EVERYTHING_IPC_QUERY2_REQUEST_DATE_ACCESSED: u32 = 0x0000_0080;
+/// Request flag asking Everything to include Win32 file attributes.
 pub const EVERYTHING_IPC_QUERY2_REQUEST_ATTRIBUTES: u32 = 0x0000_0100;
 
+/// Item flag marking a folder entry in `EVERYTHING_IPC_LIST2`.
 pub const EVERYTHING_IPC_FOLDER: u32 = 0x0000_0001;
+/// Item flag marking a drive root entry in `EVERYTHING_IPC_LIST2`.
 pub const EVERYTHING_IPC_DRIVE: u32 = 0x0000_0002;
 
 /// Packs an `EVERYTHING_IPC_QUERY2` header (28 bytes) + NUL-terminated UTF-16LE query string.

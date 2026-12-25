@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Plugin SDKs &amp; Protocol v2 — Tomoyo Launcher</title>
-  <meta name="description" content="Build zero-idle-RAM plugins for Tomoyo Launcher in Rust (tomoyo-sdk), Python, Go, Node.js (STDIO JSON-RPC 2.0), WebAssembly (tomoyo-wasm-sdk / wasmi), or WebView with uTools compatibility." />
+  <title>Plugin SDKs &amp; Protocol v3 — Tomoyo Launcher</title>
+  <meta name="description" content="Build zero-idle-RAM Protocol v3 plugins for Tomoyo Launcher in 3 minutes using Rust (tomoyo-sdk), Python (STDIO JSON-RPC 2.0), WebAssembly (tomoyo-wasm-sdk / wasmi), or ephemeral WebView with pure-frontend uTools compatibility." />
   <link rel="canonical" href="https://q871958549.github.io/Tomoyo/docs/plugins.html" />
   <link rel="describedby" href="../llms.txt" />
   <link rel="alternate" type="text/markdown" href="plugins.md" title="Plugin SDKs (Markdown)" />
@@ -18,6 +18,7 @@
     .wrap { max-width:1040px; margin:0 auto; padding:2rem 1.25rem 4rem; }
     nav { display:flex; flex-wrap:wrap; gap:1rem; padding-bottom:1rem; border-bottom:1px solid var(--border); margin-bottom:2rem; font-size:0.95rem; }
     h2 { margin-top:2.25rem; border-bottom:1px solid var(--border); padding-bottom:0.35rem; }
+    .note { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:0.85rem 1rem; color:var(--muted); }
   </style>
 </head>
 <body>
@@ -25,44 +26,79 @@
     <nav>
       <a href="../index.html">Home</a>
       <a href="comparison.html">Comparison</a>
-      <strong>Plugin SDKs &amp; Protocol v2</strong>
+      <strong>Plugin SDKs &amp; Protocol v3</strong>
       <a href="benchmarks.html">Benchmarks &amp; Hygiene</a>
       <a href="plugins.md">Markdown View</a>
     </nav>
-    <h1>Plugin SDKs &amp; Open Protocol v2</h1>
-    <p>Tomoyo Launcher executes extensions strictly on demand and reaps idle processes so plugins consume <strong>0 MB</strong> resident memory when inactive.</p>
+    <h1>Plugin SDKs &amp; Open Protocol v3</h1>
+    <p>Tomoyo Launcher executes extensions strictly on demand under <strong>Protocol v3</strong> (<code>protocol_version = 3</code>) and reaps idle processes so plugins consume <strong>0 MB</strong> resident memory when inactive.</p>
 
-    <h2>1. CLI Workflow (<code>tomoyo-cli</code>)</h2>
-    <pre><code>tomoyo-cli new my-plugin --lang rust     # or wasm | python | webview
-tomoyo-cli dev ./my-plugin --query "hi" --once
+    <h2>1. Your First Plugin in 3 Minutes (<code>tomoyo-cli</code>)</h2>
+    <pre><code>tomoyo-cli new my-plugin --lang rust     # or python | wasm | webview
+tomoyo-cli dev ./my-plugin --build --query "hi" --once
 tomoyo-cli verify ./my-plugin
-tomoyo-cli hash ./my-plugin
-tomoyo-cli import-utools ./utools-plugin-dir</code></pre>
+tomoyo-cli pack ./my-plugin              # reproducible .zip + SHA-256 + registry snippet
+tomoyo-cli doctor                        # inspect environment &amp; plugin health
+tomoyo-cli import-utools ./utools-dir    # generate tomoyo-plugin.toml from plugin.json</code></pre>
 
     <h2>2. Rust STDIO Plugin (<code>tomoyo-sdk</code>)</h2>
-    <pre><code>use tomoyo_sdk::{PluginMeta, QueryContext, ResultItem, TomoyoPlugin};
+    <pre><code>use tomoyo_sdk::*;
 
 struct MyPlugin;
 
 impl TomoyoPlugin for MyPlugin {
-    fn meta(&self) -&gt; PluginMeta { PluginMeta::new("My Plugin", "0.1.0") }
-    fn query(&self, _ctx: &amp;QueryContext) -&gt; Vec&lt;ResultItem&gt; { vec![] }
+    fn meta(&amp;self) -&gt; PluginMeta { PluginMeta::new("My Plugin", "0.1.0") }
+    fn query(&amp;self, ctx: &amp;QueryContext) -&gt; Vec&lt;ResultItem&gt; {
+        let q = ctx.input_or("world");
+        vec![ResultItem::plugin("h:1", "dev.community.hello", format!("Hello {q}"), "Copy")
+            .with_copy(q).with_action(ActionSpec::copy(q))]
+    }
 }
 
 fn main() { tomoyo_sdk::run(MyPlugin); }</code></pre>
 
-    <h2>3. Sandboxed WASM Plugin (<code>tomoyo-wasm-sdk</code>)</h2>
+    <h2>3. Zero-Dependency Python Plugin (<code>stdio_jsonrpc</code>)</h2>
+    <p>Speaks newline-delimited JSON-RPC 2.0 on <code>stdin</code>/<code>stdout</code> (<code>tomoyo/handshake</code>, <code>tomoyo/query</code>, <code>tomoyo/execute</code>, <code>tomoyo/event</code>, <code>tomoyo/call</code>, <code>tomoyo/shutdown</code>).</p>
+    <pre><code>import json, sys
+
+for line in sys.stdin:
+    req = json.loads(line)
+    rid, method, params = req.get("id", 0), req.get("method", ""), req.get("params", {})
+    if method == "tomoyo/handshake":
+        res = {"protocol_version": 3, "name": "Py Demo", "version": "0.1.0"}
+    elif method == "tomoyo/query":
+        q = (params.get("args") or "").strip() or "world"
+        res = {"items": [{"id": "py:1", "provider_id": "dev.community.py", "title": f"Hello {q}", "category": "plugin", "score": 9500, "actions": [{"id": "copy", "label": "Copy", "kind": {"type": "copy_text", "text": q}}]}]}
+    elif method == "tomoyo/call":
+        res = {"echo": params.get("params")}
+    elif method == "tomoyo/shutdown":
+        print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"ok": True}}), flush=True); break
+    else:
+        res = {"hide_window": True}
+    print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": res}), flush=True)</code></pre>
+
+    <h2>4. Sandboxed WASM Plugin (<code>tomoyo-wasm-sdk</code>)</h2>
     <p>Compiled to <code>wasm32-unknown-unknown</code> and executed in <code>wasmi</code> with fuel caps, bounded linear memory, and zero ambient host access.</p>
-    <pre><code>use tomoyo_wasm_sdk::{export_tomoyo_wasm_plugin, QueryContext, ResultItem, TomoyoWasmPlugin};
+    <pre><code>use tomoyo_wasm_sdk::*;
 
 struct WasmToolkit;
 impl TomoyoWasmPlugin for WasmToolkit {
-    fn query(_ctx: &amp;QueryContext) -&gt; Vec&lt;ResultItem&gt; { vec![] }
+    fn query(ctx: &amp;QueryContext) -&gt; Vec&lt;ResultItem&gt; {
+        let q = ctx.input_or("WASM");
+        vec![ResultItem::plugin("w:1", "dev.community.wasm", format!("Sandboxed: {q}"), "Copy")
+            .with_copy(q).with_action(ActionSpec::copy(q))]
+    }
 }
 export_tomoyo_wasm_plugin!(WasmToolkit);</code></pre>
 
-    <h2>4. WebView &amp; uTools Compatibility</h2>
-    <p>WebView plugins run inside short-lived <code>tomoyo-webview-host</code> (WebKitGTK 4.1 on Linux, WebView2 on Windows) with <code>window.tomoyo</code> and a baseline <code>window.utools</code> compatibility bridge. Closing the window terminates the WebView process completely.</p>
+    <h2>5. Ephemeral WebView, Storage &amp; uTools Compatibility</h2>
+    <p>WebView plugins run inside short-lived <code>tomoyo-webview-host</code> (WebView2 on Windows, WebKitGTK 4.1 on Linux) with <code>window.tomoyo</code>, Protocol v3 <code>callPlugin()</code> Hybrid RPC, and optional pure-frontend <code>window.utools</code> compatibility. Closing the window terminates the WebView process completely.</p>
+    <div class="note">
+      <strong>Honest storage &amp; uTools limits:</strong> <code>db</code> and <code>dbStorage</code> are backed by per-plugin <strong>JSON files</strong> at <code>&lt;data_dir&gt;/plugin-data/&lt;safe_id&gt;.json</code> (capped at <strong>2,000 docs/plugin</strong>, <em>not</em> SQLite). Pure-frontend APIs work (<code>onPluginReady</code>, <code>onPluginEnter</code> with <code>type: 'text'</code>, once-guarded <code>onPluginOut</code>, DOM <code>setSubInput</code>, <code>copyText</code>, <code>hideMainWindowPasteText</code>, <code>shellOpenExternal</code>/<code>shellOpenPath</code>). Node.js <code>require()</code>, <code>preload.js</code>, Electron <code>ubrowser</code>/<code>createBrowserWindow</code>, <code>db.promises</code>/attachments, <code>getUser</code>, screen capture, and input simulation are unsupported. See the full matrix in <a href="https://github.com/q871958549/Tomoyo/blob/main/docs/UTOOLS_COMPAT.md"><code>docs/UTOOLS_COMPAT.md</code></a>.
+    </div>
+
+    <h2>6. Protocol v3 Manifest Capabilities</h2>
+    <p>Protocol v3 adds Hybrid <code>[ui]</code> + <code>tomoyo/call</code> RPC, <code>[[tray_actions]]</code>, <code>[[file_actions]]</code>, <code>[[text_actions]]</code>, <code>[[hotkeys]]</code> (with UIA-first <code>capture_selection</code> / <code>selection_read</code>), <code>events</code> (<code>clipboard_text</code>, <code>clipboard_image</code>, <code>hotkey_triggered</code>), and <code>[[settings]]</code> (<code>text</code>, <code>bool</code>, <code>number</code>, <code>select</code>, OS-encrypted <code>secret</code>, <code>hotkey</code>, <code>dir</code>, <code>file</code>). Read the full spec in <a href="https://github.com/q871958549/Tomoyo/blob/main/docs/PLUGIN_PROTOCOL.md"><code>docs/PLUGIN_PROTOCOL.md</code></a> and <a href="https://github.com/q871958549/Tomoyo/blob/main/docs/PLUGIN_DEV_GUIDE.md"><code>docs/PLUGIN_DEV_GUIDE.md</code></a>.</p>
   </main>
 </body>
 </html>

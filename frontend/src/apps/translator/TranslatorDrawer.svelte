@@ -62,8 +62,14 @@
   <div class="drawer-list">
     {#if mode === 'wordbook'}
       {#each filteredWords as w}
-        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div class="d-card" onclick={() => onLoadEntry(w.word, 'auto')}>
+        <div
+          role="button"
+          tabindex="0"
+          aria-label={`载入生词 ${w.word}`}
+          class="d-card"
+          onclick={() => onLoadEntry(w.word, 'auto')}
+          onkeydown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onLoadEntry(w.word, 'auto'); } }}
+        >
           <div class="d-src">{w.word} {#if w.phonetic}<span class="phonetic">{w.phonetic}</span>{/if}</div>
           <div class="d-tr">{w.translation}</div>
           <div class="d-foot">
@@ -76,8 +82,14 @@
       {/each}
     {:else}
       {#each filteredHist as h}
-        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div class="d-card" onclick={() => onLoadEntry(h.source, h.target_lang || 'auto')}>
+        <div
+          role="button"
+          tabindex="0"
+          aria-label={`载入历史 ${h.source}`}
+          class="d-card"
+          onclick={() => onLoadEntry(h.source, h.target_lang || 'auto')}
+          onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onLoadEntry(h.source, h.target_lang || 'auto'); } }}
+        >
           <div class="d-src">{h.source}</div>
           <div class="d-tr">{h.translated}</div>
           <div class="d-foot"><span>{h.engine} · → {h.target_lang}</span></div>

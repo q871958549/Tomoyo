@@ -2,6 +2,7 @@
 #ifdef GDK_WINDOWING_WAYLAND
 #include <gdk/gdkwayland.h>
 #endif
+#include <cairo.h>
 #include <stdlib.h>
 
 int tomoyo_linux_ui_is_wayland(void) {
@@ -69,6 +70,55 @@ void tomoyo_linux_ui_screen_info(tomoyo_app_t *a, int *ox, int *oy, int *ow, int
     } else {
         *ox = 0; *oy = 0; *ow = 1920; *oh = 1080; *oscale = 1;
     }
+}
+
+double tomoyo_linux_ui_display_scale(tomoyo_app_t *a) {
+    double scale = 1.0;
+    GdkDisplay *d = gdk_display_get_default();
+    GdkMonitor *m = d ? gdk_display_get_primary_monitor(d) : NULL;
+    if (a && d && a->window && gtk_widget_get_window(a->window)) {
+        GdkMonitor *cur = gdk_display_get_monitor_at_window(d, gtk_widget_get_window(a->window));
+        if (cur) m = cur;
+    }
+    int monitor_int = m ? gdk_monitor_get_scale_factor(m) : 1;
+    if (monitor_int > 1) {
+        scale = (double)monitor_int;
+    } else {
+        GdkScreen *scr = d ? gdk_display_get_default_screen(d) : NULL;
+        double dpi = scr ? gdk_screen_get_resolution(scr) : -1.0;
+        if (!(dpi > 96.0 && dpi < 1000.0) && scr) {
+            GtkSettings *st = gtk_settings_get_for_screen(scr);
+            if (st) {
+                gint xft = 0;
+                g_object_get(st, "gtk-xft-dpi", &xft, NULL);
+                if (xft > 0) dpi = (double)xft / 1024.0;
+            }
+        }
+        if (dpi > 96.0 && dpi < 1000.0) scale = dpi / 96.0;
+    }
+    if (scale < 1.0) return 1.0;
+    if (scale > 4.0) return 4.0;
+    return scale;
+}
+
+void tomoyo_cairo_blit_rgb24_scaled(
+    void *cr_v, const uint8_t *bgra, int pw, int ph, double logical_w, double logical_h
+) {
+    cairo_t *cr = (cairo_t *)cr_v;
+    if (!cr || !bgra || pw <= 0 || ph <= 0 || pw > 16384 || ph > 16384 || logical_w <= 0.0 || logical_h <= 0.0) return;
+    cairo_surface_t *s = cairo_image_surface_create_for_data(
+        (unsigned char *)bgra, CAIRO_FORMAT_RGB24, pw, ph, pw * 4);
+    if (cairo_surface_status(s) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(s);
+        return;
+    }
+    cairo_save(cr);
+    cairo_scale(cr, logical_w / (double)pw, logical_h / (double)ph);
+    cairo_set_source_surface(cr, s, 0.0, 0.0);
+    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+    cairo_paint(cr);
+    cairo_restore(cr);
+    cairo_surface_destroy(s);
 }
 
 void tomoyo_linux_ui_focus_entry(tomoyo_app_t *a) {

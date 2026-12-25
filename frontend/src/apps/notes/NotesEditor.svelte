@@ -244,6 +244,7 @@
         ></textarea>
       {/if}
       {#if viewMode !== 'edit'}
+        <!-- Event delegation for native <button>, <input>, and <a> elements rendered by renderNoteMarkdown. -->
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="ne-prev" onclick={handlePreviewClick}>{@html renderedHtml}</div>
       {/if}

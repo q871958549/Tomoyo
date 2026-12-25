@@ -19,7 +19,7 @@ unsafe extern "C" {
     fn tomoyo_opaque_cairo_end(cr: *mut c_void);
     fn tomoyo_cairo_begin_rounded(cr: *mut c_void, w: f64, h: f64, r: f64);
     fn tomoyo_cairo_end_rounded(cr: *mut c_void, w: f64, h: f64, r: f64, border_rgb: u32);
-    fn tomoyo_cairo_blit_rgb24(cr: *mut c_void, bgra: *const u8, w: c_int, h: c_int, x: f64, y: f64, dw: f64, dh: f64);
+    fn tomoyo_cairo_blit_rgb24_scaled(cr: *mut c_void, bgra: *const u8, pw: c_int, ph: c_int, lw: f64, lh: f64);
     fn tomoyo_cairo_blit_bgra(cr: *mut c_void, bgra: *const u8, w: c_int, h: c_int, x: f64, y: f64, dw: f64, dh: f64);
     fn tomoyo_linux_resolve_icon_path(icon_name: *const c_char, sz: c_int, out: *mut c_char, out_len: usize) -> c_int;
     fn tomoyo_linux_load_icon_bgra(icon_name_or_path: *const c_char, sz: c_int, out: *mut u8, out_len: usize) -> c_int;
@@ -74,26 +74,34 @@ impl LinuxRenderer {
         if cr.is_null() || width <= 0 || height <= 0 {
             return;
         }
-        let needed = (width as usize) * (height as usize) * 4;
+        let dev_scale = unsafe { tomoyo_cairo_target_scale(cr) };
+        let eff_scale = if dev_scale.is_finite() && dev_scale > 1.05 {
+            dev_scale.clamp(1.0, 4.0) as f32
+        } else if state.dpi_scale.is_finite() && state.dpi_scale > 1.0 {
+            state.dpi_scale.clamp(1.0, 4.0)
+        } else {
+            1.0
+        };
+        let pw = (width as f64 * eff_scale as f64).round().clamp(1.0, 16384.0) as i32;
+        let ph = (height as f64 * eff_scale as f64).round().clamp(1.0, 16384.0) as i32;
+        let needed = (pw as usize).saturating_mul(ph as usize).saturating_mul(4);
         if self.pixels.len() != needed {
             self.pixels.resize(needed, 0);
         }
-        let scale = state.dpi_scale.max(1.0);
-        let lay = compute_frame_layout(width, height, scale, state);
-        paint_sdf_pass(&mut self.pixels, width, height, scale, &lay, state);
+        let lay = compute_frame_layout(pw, ph, eff_scale, state);
+        paint_sdf_pass(&mut self.pixels, pw, ph, eff_scale, &lay, state);
 
         // Draw category fallback rect for rows without loaded theme icons before blitting SDF
-        self.draw_fallback_icon_tiles(&lay, width, height, scale, state);
-        let radius = 12.0 * (scale as f64);
-        let dev_scale = unsafe { tomoyo_cairo_target_scale(cr) };
-        if dev_scale <= 1.25 && scale <= 1.25 {
-            let img_cr = unsafe { tomoyo_opaque_cairo_begin(self.pixels.as_mut_ptr(), width, height) };
+        self.draw_fallback_icon_tiles(&lay, pw, ph, eff_scale, state);
+        let radius = 12.0;
+        if dev_scale <= 1.25 && eff_scale <= 1.05 {
+            let img_cr = unsafe { tomoyo_opaque_cairo_begin(self.pixels.as_mut_ptr(), pw, ph) };
             if !img_cr.is_null() {
-                self.paint_pango_pass(img_cr, scale, &lay, state);
+                self.paint_pango_pass(img_cr, eff_scale, eff_scale, &lay, state);
                 unsafe {
                     tomoyo_opaque_cairo_end(img_cr);
                     tomoyo_cairo_begin_rounded(cr, width as f64, height as f64, radius);
-                    tomoyo_cairo_blit_rgb24(cr, self.pixels.as_ptr(), width, height, 0.0, 0.0, width as f64, height as f64);
+                    tomoyo_cairo_blit_rgb24_scaled(cr, self.pixels.as_ptr(), pw, ph, width as f64, height as f64);
                     tomoyo_cairo_end_rounded(cr, width as f64, height as f64, radius, rgb_u32(state.theme.border));
                 }
                 return;
@@ -101,9 +109,9 @@ impl LinuxRenderer {
         }
         unsafe {
             tomoyo_cairo_begin_rounded(cr, width as f64, height as f64, radius);
-            tomoyo_cairo_blit_rgb24(cr, self.pixels.as_ptr(), width, height, 0.0, 0.0, width as f64, height as f64);
+            tomoyo_cairo_blit_rgb24_scaled(cr, self.pixels.as_ptr(), pw, ph, width as f64, height as f64);
         }
-        self.paint_pango_pass(cr, scale, &lay, state);
+        self.paint_pango_pass(cr, 1.0, eff_scale, &lay, state);
         unsafe {
             tomoyo_cairo_end_rounded(cr, width as f64, height as f64, radius, rgb_u32(state.theme.border));
         }
@@ -179,7 +187,7 @@ impl LinuxRenderer {
         self.icon_cache.get(&key).and_then(|v| v.as_deref())
     }
 
-    fn paint_pango_pass(&mut self, cr: *mut c_void, scale: f32, lay: &FrameLayout, state: &RenderState<'_>) {
+    fn paint_pango_pass(&mut self, cr: *mut c_void, scale: f32, icon_scale: f32, lay: &FrameLayout, state: &RenderState<'_>) {
         let pal = state.theme;
         let eff_family: Cow<'_, str> = if state.typography.font_family.is_empty() {
             Cow::Borrowed(self.font_family)
@@ -222,7 +230,8 @@ impl LinuxRenderer {
             super::render_sidebar::paint_sidebar_pango(cr, scale, lay, state, f_chip, f_chip_active, f_sub_num);
         }
 
-        let icon_sz = (30.0 * scale).round() as i32;
+        let icon_sz = (30.0 * icon_scale).round() as i32;
+        let icon_dst = if (scale - icon_scale).abs() < 0.001 { icon_sz as f64 } else { (30.0 * scale) as f64 };
         let compact_row = lay.has_preview && lay.list_w_dip < 520.0;
         for slot in 0..lay.visible_count {
             let idx = state.scroll_offset + slot;
@@ -240,7 +249,7 @@ impl LinuxRenderer {
                 unsafe {
                     tomoyo_cairo_blit_bgra(
                         cr, bgra.as_ptr(), icon_sz, icon_sz,
-                        ((lay.list_x0 + 22.0) * scale).round() as f64, (icon_top * scale).round() as f64, icon_sz as f64, icon_sz as f64,
+                        ((lay.list_x0 + 22.0) * scale).round() as f64, (icon_top * scale).round() as f64, icon_dst, icon_dst,
                     );
                 }
                 drew_icon = true;

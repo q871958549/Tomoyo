@@ -3,7 +3,9 @@
 //!
 //! Plugins run on demand, stay isolated (Linux process groups + `PR_SET_PDEATHSIG` /
 //! Windows Job Objects), and exit after idle timeout for 0 MB idle memory overhead.
-//! Supports Protocol v2 declarative hotkeys, events (`TomoyoPlugin::on_event`), and typed settings.
+//! Supports Protocol v3 (`PROTOCOL_VERSION = 3`), including declarative hotkeys,
+//! events ([`TomoyoPlugin::on_event`]), typed settings, encrypted secrets, and Hybrid
+//! WebView-to-backend RPC ([`TomoyoPlugin::call`]).
 //!
 //! Example:
 //! ```no_run
@@ -17,17 +19,23 @@
 //! fn main() { tomoyo_sdk::run(MyPlugin); }
 //! ```
 
+#![warn(missing_docs)]
+
 pub use tomoyo_protocol::*;
 
 use std::io::{self, BufRead, Write};
 
+/// Plugin identity metadata returned during `tomoyo/handshake`.
 #[derive(Debug, Clone)]
 pub struct PluginMeta {
+    /// Human-readable plugin name displayed by the host.
     pub name: String,
+    /// Semantic version string (e.g. `"0.1.0"`).
     pub version: String,
 }
 
 impl PluginMeta {
+    /// Constructs a [`PluginMeta`] value from `name` and `version`.
     pub fn new(name: impl Into<String>, version: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -36,9 +44,13 @@ impl PluginMeta {
     }
 }
 
+/// Trait implemented by out-of-process STDIO JSON-RPC 2.0 plugins for Tomoyo Launcher.
 pub trait TomoyoPlugin {
+    /// Returns plugin metadata echoed in the `tomoyo/handshake` response.
     fn meta(&self) -> PluginMeta;
+    /// Handles a `tomoyo/query` request and returns ranked launcher result items.
     fn query(&self, ctx: &QueryContext) -> Vec<ResultItem>;
+    /// Handles a `tomoyo/execute` action invocation (no-op by default).
     fn execute(&self, _req: &ExecuteRequest) -> ExecuteResponse {
         ExecuteResponse::default()
     }

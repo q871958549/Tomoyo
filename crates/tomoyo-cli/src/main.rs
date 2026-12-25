@@ -20,6 +20,7 @@ mod registry;
 mod registry_shards;
 mod scaffold;
 mod scaffold_readme;
+mod scaffold_templates;
 mod secrets_vault;
 mod utools;
 mod verify;

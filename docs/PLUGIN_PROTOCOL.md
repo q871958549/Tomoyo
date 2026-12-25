@@ -1,15 +1,28 @@
 # Tomoyo Open Plugin Protocol (v3 · 100% v1/v2 Compatible)
 
-Tomoyo plugins are language-agnostic, zero-resident-bloat extensions discovered from `./plugins/<plugin-dir>/tomoyo-plugin.toml` or `%LOCALAPPDATA%\Tomoyo\plugins/<plugin-dir>/tomoyo-plugin.toml` (`~/.local/share/tomoyo/plugins/` on Linux).
+Tomoyo Launcher plugins are language-agnostic, zero-resident-bloat extensions discovered from `./plugins/<plugin-dir>/tomoyo-plugin.toml` or `%LOCALAPPDATA%\Tomoyo\plugins/<plugin-dir>/tomoyo-plugin.toml` (`~/.local/share/tomoyo/plugins/` on Linux).
 
-Protocol v3 (`PROTOCOL_VERSION = 3`) builds on v1/v2 with **Hybrid WebView ↔ STDIO/WASM RPC**, **OS-encrypted secret settings**, **dynamic system-tray actions**, **extension-aware `[[file_actions]]`**, **Super Panel `[[text_actions]]`**, and **`Permission::SelectionRead`** — enabling first-party and community tools alike to run with zero privilege asymmetry.
+Protocol v3 (`PROTOCOL_VERSION = 3`, host release `v4.0.1`) builds on v1/v2 with **Hybrid WebView ↔ STDIO/WASM RPC**, **OS-encrypted secret settings**, **dynamic system-tray actions**, **extension-aware `[[file_actions]]`**, **Super Panel `[[text_actions]]`**, **quick sub-commands `[[quick_entries]]`**, and **`Permission::SelectionRead`** — enabling first-party and community tools alike to run with zero privilege asymmetry.
+
+## 0. 3-Minute Quickstart
+
+Scaffold and run a Protocol v3 plugin in Rust, Python, WebAssembly, or WebView using `tomoyo-cli`:
+
+```bash
+# Pick one runtime: rust | python | wasm | webview
+tomoyo-cli new hello-demo --lang python --dir ./hello-demo
+tomoyo-cli verify ./hello-demo
+tomoyo-cli dev ./hello-demo --query "world" --once
+```
+
+For a standalone zero-permission WASM repository, clone `templates/plugin-wasm-template` (targets `v4.0.1` and WASM ABI v2).
 
 ## 1. Plugin Manifest (`tomoyo-plugin.toml`)
 
 ```toml
 id = "dev.example.my-plugin"
 name = "My Plugin"
-version = "3.1.0"
+version = "0.1.0"
 description = "Sample Protocol v3 Hybrid plugin"
 author = "You"
 license = "MIT"
@@ -97,7 +110,7 @@ Plugins MUST write protocol responses to `stdout` and diagnostic logs strictly t
 ### Methods
 
 1. **`tomoyo/handshake`**
-   - Request params: `{ "protocol_version": 3, "host_version": "3.1.0" }`
+   - Request params: `{ "protocol_version": 3, "host_version": "4.0.1" }`
    - Result: `{ "protocol_version": 3, "name": "...", "version": "..." }`
 2. **`tomoyo/query`**
    - Request params: `QueryContext` (`raw`, `trimmed`, `keyword`, `args`, `clipboard`, `attached`, `generation`, `limit`, `plugin_settings`, `plugin_secrets`)

@@ -278,24 +278,26 @@
           </Button>
         </div>
       </div>
-      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      <div class="stage {actualZoom ? 'is-actual' : ''}" onclick={() => (actualZoom = !actualZoom)}>
+      <div
+        role="button" tabindex="0" aria-label={actualZoom ? '适应窗口' : '放大至 100% 原图'}
+        class="stage {actualZoom ? 'is-actual' : ''}"
+        onclick={() => (actualZoom = !actualZoom)}
+        onkeydown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); actualZoom = !actualZoom; } }}
+      >
         {#if boot.image_url}
           <div class="img-wrap">
             <img src={boot.image_url} alt="OCR Source" style:display={imgLoaded ? 'block' : 'none'} onload={onImgLoad} onerror={() => { imgLoaded = false; imgError = true; }} />
             {#if imgLoaded && showBoxes && boxes.length > 0 && svgW > 0 && svgH > 0}
               <svg class="ocr-svg" viewBox={`0 0 ${svgW} ${svgH}`} preserveAspectRatio="xMidYMid meet">
                 {#each boxes as b, i}
-                  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
                   <rect
-                    x={b.x0}
-                    y={b.y0}
-                    width={Math.max(1, b.x1 - b.x0)}
-                    height={Math.max(1, b.y1 - b.y0)}
+                    role="button" tabindex="0" aria-label={b.text}
+                    x={b.x0} y={b.y0} width={Math.max(1, b.x1 - b.x0)} height={Math.max(1, b.y1 - b.y0)}
                     class="ocr-box {activeBoxIdx === i ? 'is-active' : ''} {hoveredBoxIdx === i ? 'is-hover' : ''}"
                     vector-effect="non-scaling-stroke"
                     onclick={(e) => { e.stopPropagation(); focusBox(i, e.ctrlKey || e.metaKey); }}
                     ondblclick={(e) => { e.stopPropagation(); copyBox(b); }}
+                    onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); focusBox(i, e.ctrlKey || e.metaKey); } }}
                     onmouseenter={() => (hoveredBoxIdx = i)}
                     onmouseleave={() => (hoveredBoxIdx = null)}
                   ><title>{b.text} ({Math.round(b.conf * 100)}% · 双击复制)</title></rect>

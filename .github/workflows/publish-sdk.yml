@@ -21,21 +21,28 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Run Protocol v3 & WASM ABI v2 freeze tests
+      - name: Run Protocol v3, Everything IPC & WASM ABI v2 freeze tests
         env:
           RUSTFLAGS: "-D warnings"
         run: |
           cargo test -p tomoyo-protocol --test protocol_v3_freeze
+          cargo test -p tomoyo-everything --test ipc_roundtrip
           cargo test -p tomoyo-wasm-sdk --test wasm_abi_v2_freeze
           cargo check -p tomoyo-sdk --all-targets
+
+      - name: Verify Rustdoc builds cleanly (zero warnings)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --no-deps -p tomoyo-protocol -p tomoyo-everything -p tomoyo-sdk -p tomoyo-wasm-sdk
 
       - name: Package & dry-run SDK crates
         run: |
           cargo package --locked -p tomoyo-protocol
+          cargo package --locked -p tomoyo-everything
           cargo package --locked -p tomoyo-sdk
           cargo package --locked -p tomoyo-wasm-sdk
 
-      - name: Publish tomoyo-protocol, tomoyo-sdk & tomoyo-wasm-sdk to crates.io
+      - name: Publish tomoyo-protocol, tomoyo-everything, tomoyo-sdk & tomoyo-wasm-sdk to crates.io
         if: ${{ inputs.dry_run == false }}
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
@@ -45,6 +52,7 @@ jobs:
             exit 1
           fi
           cargo publish --locked -p tomoyo-protocol --token "${CARGO_REGISTRY_TOKEN}"
+          cargo publish --locked -p tomoyo-everything --token "${CARGO_REGISTRY_TOKEN}"
           echo "Waiting 20s for crates.io index propagation..."
           sleep 20
           cargo publish --locked -p tomoyo-sdk --token "${CARGO_REGISTRY_TOKEN}"

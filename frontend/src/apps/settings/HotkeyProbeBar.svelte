@@ -123,6 +123,7 @@
 
 <div class="probe-bar">
   {#if mode === 'capture'}
+    <!-- Key-capture exemption: live shortcut probe requires direct keyboard focus. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div
       bind:this={boxEl}

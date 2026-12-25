@@ -4,16 +4,26 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchFilter {
+    /// Show all matching results across apps, plugins, and files.
     #[default]
     All,
+    /// Show installed applications only.
     App,
+    /// Show plugin results and quick entries only.
     Plugin,
+    /// Show directory entries only.
     Folder,
+    /// Show PDF documents (`.pdf`).
     Pdf,
+    /// Show spreadsheet documents (`.xls`, `.xlsx`, `.xlsm`, `.xlsb`, `.csv`).
     Excel,
+    /// Show word-processing documents (`.doc`, `.docx`, `.rtf`, `.wps`).
     Word,
+    /// Show presentation decks (`.ppt`, `.pptx`, `.ppsx`, `.dps`).
     Ppt,
+    /// Show image files.
     Image,
+    /// Show compressed archive files.
     Archive,
     /// User-defined extensible filter tab (index into `TomoyoConfig::custom_filters`).
     Custom(u8),
@@ -26,14 +36,20 @@ fn default_tab_enabled() -> bool {
 /// User-extensible search filter tab shown in the launcher filter bar & invocable via `@tag`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomFilterTab {
+    /// Stable unique tab identifier (used in ordering keys as `custom:<id>`).
     pub id: String,
+    /// Display label rendered on the filter chip.
     pub label: String,
+    /// Optional inline `@tag` alias that activates this filter inside queries.
     #[serde(default)]
     pub tag: String,
+    /// File extensions matched without leading dots (e.g. `["rs", "ts"]`).
     #[serde(default)]
     pub extensions: Vec<String>,
+    /// Optional raw Everything search expression overriding `extensions`.
     #[serde(default)]
     pub everything_expr: String,
+    /// Whether this custom tab is active and shown in the filter bar.
     #[serde(default = "default_tab_enabled")]
     pub enabled: bool,
 }
@@ -51,10 +67,12 @@ impl CustomFilterTab {
         None
     }
 
+    /// Returns `true` if `ext_lower` matches one of this tab's configured extensions.
     pub fn matches_extension(&self, ext_lower: &str) -> bool {
         self.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext_lower))
     }
 
+    /// Returns `true` if `token_lower` (e.g. `"@code"`) activates this custom tab.
     pub fn matches_inline_tag(&self, token_lower: &str) -> bool {
         let Some(bare) = token_lower.strip_prefix('@') else { return false; };
         let t = self.tag.trim().trim_start_matches('@');
@@ -67,8 +85,11 @@ impl CustomFilterTab {
 /// Resolved visible tab entry rendered in the launcher filter bar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VisibleFilterTab {
+    /// Backing filter variant selected when clicking this tab.
     pub filter: SearchFilter,
+    /// Localized display label rendered on the chip.
     pub label: String,
+    /// File extensions associated with this tab (empty for non-extension filters).
     pub extensions: Vec<String>,
 }
 
@@ -124,6 +145,7 @@ pub fn build_visible_filter_tabs_ordered(
 }
 
 impl SearchFilter {
+    /// Ordered list of all built-in filter tabs.
     pub const ALL: [SearchFilter; 10] = [
         Self::All,
         Self::App,
@@ -137,6 +159,7 @@ impl SearchFilter {
         Self::Archive,
     ];
 
+    /// Stable lowercase configuration key for this filter variant.
     pub fn id_key(self) -> &'static str {
         match self {
             Self::All => "all",
@@ -153,6 +176,7 @@ impl SearchFilter {
         }
     }
 
+    /// Key used when persisting custom tab order (returns `custom:<id>` for custom tabs).
     pub fn order_key(self, custom_tabs: &[CustomFilterTab]) -> String {
         match self {
             Self::Custom(idx) => custom_tabs
@@ -163,6 +187,7 @@ impl SearchFilter {
         }
     }
 
+    /// Localized display label (`zh = true` for Chinese, `false` for English).
     pub fn label(self, zh: bool) -> &'static str {
         match (self, zh) {
             (Self::All, true) => "全部",
@@ -186,6 +211,7 @@ impl SearchFilter {
         }
     }
 
+    /// Default lowercase file extensions matched by this built-in filter.
     pub fn builtin_extensions(self) -> &'static [&'static str] {
         match self {
             Self::Pdf => &["pdf"],
@@ -198,6 +224,7 @@ impl SearchFilter {
         }
     }
 
+    /// Returns `true` when this filter restricts results to filesystem files or folders.
     pub fn is_file_only(self) -> bool {
         matches!(
             self,
@@ -226,6 +253,7 @@ impl SearchFilter {
         }
     }
 
+    /// Steps forward or backward within the provided `visible` filter tab list.
     pub fn cycle_visible(self, visible: &[VisibleFilterTab], forward: bool) -> Self {
         if visible.is_empty() {
             return Self::All;
@@ -236,6 +264,7 @@ impl SearchFilter {
         visible[next].filter
     }
 
+    /// Steps forward or backward across [`SearchFilter::ALL`].
     pub fn cycle(self, forward: bool) -> Self {
         let idx = Self::ALL.iter().position(|&f| f == self).unwrap_or(0);
         let len = Self::ALL.len();
@@ -243,10 +272,12 @@ impl SearchFilter {
         Self::ALL[next]
     }
 
+    /// Returns the built-in filter at `idx` in [`SearchFilter::ALL`], if in bounds.
     pub fn from_index(idx: usize) -> Option<Self> {
         Self::ALL.get(idx).copied()
     }
 
+    /// Parses a built-in inline `@tag` token (English or Chinese alias).
     pub fn parse_inline_tag(token: &str) -> Option<Self> {
         let t = token.trim().to_ascii_lowercase();
         let tag = t.strip_prefix('@')?;
@@ -265,6 +296,7 @@ impl SearchFilter {
         }
     }
 
+    /// Parses an inline `@tag` token against built-in aliases first, then enabled `custom` tabs.
     pub fn parse_inline_tag_with_custom(token: &str, custom: &[CustomFilterTab]) -> Option<Self> {
         if let Some(b) = Self::parse_inline_tag(token) {
             return Some(b);
@@ -294,41 +326,5 @@ pub fn extension_short_tag(ext_lower: &str) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cycles_and_parses_builtin_and_custom_tags() {
-        assert_eq!(SearchFilter::All.cycle(true), SearchFilter::App);
-        assert_eq!(SearchFilter::App.cycle(true), SearchFilter::Plugin);
-        assert_eq!(SearchFilter::All.cycle(false), SearchFilter::Archive);
-        assert_eq!(SearchFilter::parse_inline_tag("@pdf"), Some(SearchFilter::Pdf));
-        assert_eq!(SearchFilter::parse_inline_tag("@plugin"), Some(SearchFilter::Plugin));
-        assert_eq!(SearchFilter::parse_inline_tag("@插件"), Some(SearchFilter::Plugin));
-        let custom = vec![CustomFilterTab {
-            id: "code".into(),
-            label: "代码".into(),
-            tag: "@code".into(),
-            extensions: vec!["rs".into(), "ts".into()],
-            everything_expr: String::new(),
-            enabled: true,
-        }];
-        assert_eq!(
-            SearchFilter::parse_inline_tag_with_custom("@code", &custom),
-            Some(SearchFilter::Custom(0))
-        );
-        let vis = build_visible_filter_tabs(true, &["ppt".into()], &custom);
-        assert!(!vis.iter().any(|t| t.filter == SearchFilter::Ppt));
-        assert!(vis.iter().any(|t| t.filter == SearchFilter::Custom(0) && t.label == "代码"));
-
-        let ordered = build_visible_filter_tabs_ordered(
-            true,
-            &["ppt".into()],
-            &custom,
-            &["custom:code".into(), "all".into(), "pdf".into()],
-        );
-        assert_eq!(ordered[0].filter, SearchFilter::All);
-        assert_eq!(ordered[1].filter, SearchFilter::Custom(0));
-        assert_eq!(ordered[2].filter, SearchFilter::Pdf);
-    }
-}
+#[path = "filter_tests.rs"]
+mod tests;

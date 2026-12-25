@@ -191,6 +191,10 @@ unsafe extern "C" fn on_close_cb(ctx: *mut c_void) {
         return;
     }
     let st = unsafe { &*(ctx as *const LinuxHostCtx) };
+    if !st.settings_mode && !st.wv.is_null() {
+        let js = CString::new("window.tomoyo && window.tomoyo.__firePluginOut && window.tomoyo.__firePluginOut();").unwrap();
+        unsafe { crate::linux_workers::tomoyo_wv_eval_js(st.wv, js.as_ptr()); }
+    }
     if st.capturing_hotkey.swap(false, Ordering::SeqCst) {
         set_global_shortcuts_blocked(false);
         if let Some(p) = st.notify_hwnd {
