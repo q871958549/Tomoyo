@@ -52,7 +52,10 @@ pub fn detect_install_kind() -> InstallKind {
         return InstallKind::Setup;
     }
     let dir_low = dir.to_string_lossy().to_ascii_lowercase();
-    if dir_low.contains("\\programs\\tomoyo") || dir_low.contains("\\target\\") {
+    if dir_low.contains("\\programs\\tomoyo")
+        || dir_low.contains("\\target\\")
+        || dir_low.contains("/target/")
+    {
         InstallKind::Setup
     } else {
         InstallKind::Portable
