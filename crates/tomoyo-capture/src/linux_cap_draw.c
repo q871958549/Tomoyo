@@ -30,7 +30,7 @@ void tomoyo_cap_pango_draw(
     pango_layout_set_font_description(ly, desc);
     pango_layout_set_text(ly, text, -1);
     pango_layout_set_width(ly, (int)(w * PANGO_SCALE));
-    pango_layout_set_alignment(ly, align == 1 ? PANGO_ALIGN_CENTER : PANGO_ALIGN_LEFT);
+    pango_layout_set_alignment(ly, align == 2 ? PANGO_ALIGN_RIGHT : (align == 1 ? PANGO_ALIGN_CENTER : PANGO_ALIGN_LEFT));
     if (!wrap) pango_layout_set_ellipsize(ly, PANGO_ELLIPSIZE_END);
     else { pango_layout_set_wrap(ly, PANGO_WRAP_WORD_CHAR); pango_layout_set_height(ly, (int)(h * PANGO_SCALE)); }
     int pw = 0, ph = 0; pango_layout_get_pixel_size(ly, &pw, &ph);

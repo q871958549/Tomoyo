@@ -72,6 +72,7 @@ mod overlay_text;
 mod overlay_text_editor;
 mod overlay_toolbar;
 mod overlay_toolbar_sub;
+mod toolbar_compact;
 #[cfg(windows)]
 mod pin_card;
 #[cfg(windows)]
@@ -147,13 +148,8 @@ fn run_windows_main() {
         && let Some((ox, oy, saved)) = region_prefs::load_last_region()
         && let Ok(snap) = capture_virtual_desktop()
     {
-        let rel = ScreenRect {
-            x: ox + saved.x - snap.origin_x,
-            y: oy + saved.y - snap.origin_y,
-            w: saved.w,
-            h: saved.h,
-        }
-        .clamp_to(snap.width, snap.height);
+        let rel = ScreenRect { x: ox + saved.x - snap.origin_x, y: oy + saved.y - snap.origin_y, w: saved.w, h: saved.h }
+            .clamp_to(snap.width, snap.height);
         if rel.is_valid()
             && let Some((cw, ch, buf)) = snap.crop_bgra(rel)
         {
@@ -296,13 +292,8 @@ fn run_windows_main() {
         && let Some((ox, oy, saved)) = region_prefs::load_last_region()
         && let Ok(snap) = screen::capture_virtual_desktop()
     {
-        let rel = ScreenRect {
-            x: ox + saved.x - snap.origin_x,
-            y: oy + saved.y - snap.origin_y,
-            w: saved.w,
-            h: saved.h,
-        }
-        .clamp_to(snap.width, snap.height);
+        let rel = ScreenRect { x: ox + saved.x - snap.origin_x, y: oy + saved.y - snap.origin_y, w: saved.w, h: saved.h }
+            .clamp_to(snap.width, snap.height);
         if rel.is_valid()
             && let Some((cw, ch, buf)) = snap.crop_bgra(rel)
         {

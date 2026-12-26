@@ -2,11 +2,10 @@
 
 #![cfg(windows)]
 
-use crate::annotate::ToolKind;
 use crate::export::copy_text_to_clipboard;
 use crate::overlay::{DragMode, OverlayState};
 use crate::overlay_draw::ToolbarCmd;
-use tomoyo_core::CaptureToolHotkeys;
+use crate::toolbar_compact::resolve_tool_hotkey;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -89,29 +88,10 @@ pub fn handle_key_down(st: &mut OverlayState, hwnd: HWND, vk: u16) {
         };
         copy_text_to_clipboard(&txt);
         st.execute_action(hwnd, ToolbarCmd::Cancel);
-    } else if st.sel.is_some() {
-        let b = vk as u8;
-        let hk = &st.tool_hotkeys;
-        let m = |spec: &str| CaptureToolHotkeys::matches_combo(spec, b, ctrl, alt, shift);
-        let plain = !ctrl && !alt && !shift;
-        let cmd = if m(&hk.ocr_copy) { Some(ToolbarCmd::OcrCopy) }
-            else if m(&hk.ocr) { Some(ToolbarCmd::Ocr) }
-            else if m(&hk.translate) { Some(ToolbarCmd::Translate) }
-            else if m(&hk.pin) { Some(ToolbarCmd::Pin) }
-            else if m(&hk.scroll) { Some(ToolbarCmd::ScrollLong) }
-            else if m(&hk.record) { Some(ToolbarCmd::Record) }
-            else if m(&hk.rect) || (plain && b == b'1') { Some(ToolbarCmd::Tool(ToolKind::Rect)) }
-            else if m(&hk.ellipse) || (plain && b == b'2') { Some(ToolbarCmd::Tool(ToolKind::Ellipse)) }
-            else if m(&hk.arrow) || (plain && b == b'3') { Some(ToolbarCmd::Tool(ToolKind::Arrow)) }
-            else if m(&hk.pen) || (plain && b == b'4') { Some(ToolbarCmd::Tool(ToolKind::Pen)) }
-            else if m(&hk.highlighter) { Some(ToolbarCmd::Tool(ToolKind::Highlighter)) }
-            else if m(&hk.mosaic) || (plain && b == b'5') { Some(ToolbarCmd::Tool(ToolKind::Mosaic)) }
-            else if m(&hk.step) || (plain && b == b'6') { Some(ToolbarCmd::Tool(ToolKind::StepNumber)) }
-            else if m(&hk.text) { Some(ToolbarCmd::Tool(ToolKind::Text)) }
-            else { None };
-        if let Some(c) = cmd {
-            st.execute_action(hwnd, c);
-        }
+    } else if st.sel.is_some()
+        && let Some(c) = resolve_tool_hotkey(&st.tool_hotkeys, vk as u8, ctrl, alt, shift)
+    {
+        st.execute_action(hwnd, c);
     }
 }
 

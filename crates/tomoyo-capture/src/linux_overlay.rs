@@ -81,6 +81,7 @@ pub(super) struct OverlayState {
     pub mosaic_blur: bool,
     pub hex_lower: bool,
     pub rgb_mode: bool,
+    pub toolbar_expanded: bool,
     pub record_open: bool,
     pub rec_is_gif: bool,
     pub rec_fps: u8,
@@ -130,6 +131,7 @@ impl OverlayState {
                     shape_filled: self.shape_filled,
                     mosaic_blur: self.mosaic_blur,
                     allow_record: true,
+                    expanded: self.toolbar_expanded,
                     record_open: self.record_open,
                     rec_is_gif: self.rec_is_gif,
                     rec_fps: self.rec_fps,
@@ -205,7 +207,14 @@ impl OverlayState {
     }
 
     pub(super) fn exec_cmd(&mut self, cmd: ToolbarCmd) -> bool {
+        if crate::toolbar_compact::apply_compact_cmd(&mut self.toolbar_expanded, cmd) {
+            self.rebuild_layout();
+            self.hovered_cmd = crate::toolbar_compact::hit_test_toolbar(&self.layout, self.cursor.0, self.cursor.1);
+            unsafe { tomoyo_cap_win_redraw(); }
+            return false;
+        }
         match cmd {
+            ToolbarCmd::More => {}
             ToolbarCmd::Tool(t) => {
                 self.record_open = false;
                 self.tool = if self.tool == t { ToolKind::Select } else { t };
@@ -305,6 +314,7 @@ pub(super) fn new_overlay(
         mosaic_blur: false,
         hex_lower: cap.copy_hex_lowercase,
         rgb_mode: false,
+        toolbar_expanded: mode == CaptureMode::Record,
         record_open: mode == CaptureMode::Record,
         rec_is_gif: cap.record_format.eq_ignore_ascii_case("gif"),
         rec_fps: cap.record_fps,

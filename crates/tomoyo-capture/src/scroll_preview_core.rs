@@ -251,9 +251,72 @@ pub(crate) fn should_exclude_recording_hud(mode: u8, hud_rect: ScreenRect, captu
     mode <= 1 && rects_overlap(hud_rect, capture_rect)
 }
 
+pub(crate) const SCROLL_HINT_MANUAL: &str = "滚轮或 Space 自动 · Enter 完成 · Esc 取消";
+pub(crate) const SCROLL_HINT_AUTO: &str = "自动滚动中 · Space 暂停 · Enter 完成";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) enum ScrollHudAction {
+    Axis, Auto, Preview, Undo, Save, Pin, OcrText, Translate, Copy, Cancel,
+}
+
+pub(crate) fn scroll_axis_label(axis: ScrollAxis) -> &'static str {
+    if axis == ScrollAxis::Vertical { "纵向" } else { "横向" }
+}
+
+pub(crate) fn scroll_auto_label(auto_scroll: bool, offline: bool) -> &'static str {
+    if offline { "重连" } else if auto_scroll { "暂停自动" } else { "自动滚动" }
+}
+
+pub(crate) fn format_scroll_metrics(axis: ScrollAxis, frames: usize, w: u32, h: u32) -> String {
+    format!("{} · {}帧 · {}×{}", scroll_axis_label(axis), frames, w, h)
+}
+
+pub(crate) fn scroll_action_hint(action: ScrollHudAction, axis: ScrollAxis, auto_scroll: bool, offline: bool) -> &'static str {
+    match action {
+        ScrollHudAction::Axis => if axis == ScrollAxis::Vertical { "切换为横向长截图" } else { "切换为纵向长截图" },
+        ScrollHudAction::Auto => if offline { "重新连接屏幕采集源" } else if auto_scroll { "暂停自动滚动 (Space)" } else { "自动滚动拼接 (Space)" },
+        ScrollHudAction::Preview => "显示 / 隐藏实时拼接预览",
+        ScrollHudAction::Undo => "撤销上一帧拼接 (Ctrl+Z)",
+        ScrollHudAction::Save => "保存长图 PNG (Ctrl+S)",
+        ScrollHudAction::Pin => "贴图到桌面浮窗",
+        ScrollHudAction::OcrText => "识字提取长图文字",
+        ScrollHudAction::Translate => "长图全文翻译",
+        ScrollHudAction::Copy => "完成并复制长图 (Enter)",
+        ScrollHudAction::Cancel => "取消长截图 (Esc)",
+    }
+}
+
+pub(crate) fn resolve_scroll_status_text<'a>(hovered_hint: Option<&'a str>, transient_note: Option<&'a str>, auto_scroll: bool) -> &'a str {
+    hovered_hint
+        .or_else(|| transient_note.filter(|s| !s.is_empty()))
+        .unwrap_or(if auto_scroll { SCROLL_HINT_AUTO } else { SCROLL_HINT_MANUAL })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_scroll_hud_copy_and_keyboard_hints_match_across_platforms() {
+        assert_eq!(format_scroll_metrics(ScrollAxis::Vertical, 3, 800, 1840), "纵向 · 3帧 · 800×1840");
+        assert_eq!(format_scroll_metrics(ScrollAxis::Horizontal, 2, 1600, 500), "横向 · 2帧 · 1600×500");
+        assert_eq!(scroll_auto_label(false, false), "自动滚动");
+        assert_eq!(scroll_auto_label(true, false), "暂停自动");
+        assert_eq!(scroll_auto_label(false, true), "重连");
+
+        let manual = resolve_scroll_status_text(None, None, false);
+        assert!(manual.contains("Space") && manual.contains("Enter") && manual.contains("Esc"));
+        let auto = resolve_scroll_status_text(None, None, true);
+        assert!(auto.contains("Space") && auto.contains("Enter"));
+
+        assert_eq!(resolve_scroll_status_text(None, Some("已滚到底部 · 可复制"), false), "已滚到底部 · 可复制");
+        let copy_tip = scroll_action_hint(ScrollHudAction::Copy, ScrollAxis::Vertical, false, false);
+        assert!(copy_tip.contains("Enter"));
+        assert_eq!(resolve_scroll_status_text(Some(copy_tip), Some("已滚到底部 · 可复制"), false), copy_tip);
+        assert!(scroll_action_hint(ScrollHudAction::Cancel, ScrollAxis::Vertical, false, false).contains("Esc"));
+        assert!(scroll_action_hint(ScrollHudAction::Auto, ScrollAxis::Vertical, false, false).contains("Space"));
+    }
 
     #[test]
     fn preview_layout_supports_vertical_strip_horizontal_filmstrip_and_scroll_review() {

@@ -3,12 +3,14 @@
 use crate::annotate::{AnnotColor, ToolKind};
 use crate::overlay_toolbar_sub::{build_annot_sub_bar, build_record_sub_bar};
 use crate::screen::ScreenRect;
+use crate::toolbar_compact::{build_main_toolbar_slots, CompactSlot};
 use tomoyo_core::CaptureToolHotkeys;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(windows), allow(dead_code))]
 pub enum ToolbarCmd {
     Tool(ToolKind),
+    More,
     Color(usize),
     Thickness(i32),
     ShapeFilled(bool),
@@ -61,6 +63,7 @@ pub struct ToolbarStyleState {
     pub shape_filled: bool,
     pub mosaic_blur: bool,
     pub allow_record: bool,
+    pub expanded: bool,
     pub record_open: bool,
     pub rec_is_gif: bool,
     pub rec_fps: u8,
@@ -79,6 +82,7 @@ impl Default for ToolbarStyleState {
             shape_filled: false,
             mosaic_blur: false,
             allow_record: true,
+            expanded: false,
             record_open: false,
             rec_is_gif: false,
             rec_fps: 30,
@@ -88,8 +92,15 @@ impl Default for ToolbarStyleState {
     }
 }
 
-fn tip_with_key(label: &str, key: &str) -> String {
-    if key.is_empty() { label.to_string() } else { format!("{label} ({key})") }
+fn slot_step(s: &CompactSlot) -> i32 {
+    match s {
+        CompactSlot::Btn { width, .. } => width + 2,
+        CompactSlot::Sep => 9,
+    }
+}
+
+fn row_width(slice: &[CompactSlot]) -> i32 {
+    12 + slice.iter().map(slot_step).sum::<i32>()
 }
 
 pub fn build_toolbar_layout(
@@ -99,70 +110,34 @@ pub fn build_toolbar_layout(
     st: &ToolbarStyleState,
     hk: &CaptureToolHotkeys,
 ) -> ToolbarLayout {
-    enum Slot {
-        Btn(ToolbarCmd, String, i32, bool, bool, bool),
-        Sep,
-    }
-    let mut slots = vec![
-        Slot::Btn(ToolbarCmd::Tool(ToolKind::Rect), tip_with_key("矩形", &hk.rect), 30, st.active_tool == ToolKind::Rect, false, false),
-        Slot::Btn(ToolbarCmd::Tool(ToolKind::Ellipse), tip_with_key("椭圆", &hk.ellipse), 30, st.active_tool == ToolKind::Ellipse, false, false),
-        Slot::Btn(ToolbarCmd::Tool(ToolKind::Arrow), tip_with_key("箭头 · 拖中点自由弯折", &hk.arrow), 30, st.active_tool == ToolKind::Arrow, false, false),
-        Slot::Btn(ToolbarCmd::Tool(ToolKind::Pen), tip_with_key("画笔", &hk.pen), 30, st.active_tool == ToolKind::Pen, false, false),
-        Slot::Btn(ToolbarCmd::Tool(ToolKind::Highlighter), tip_with_key("荧光笔", &hk.highlighter), 30, st.active_tool == ToolKind::Highlighter, false, false),
-        Slot::Btn(ToolbarCmd::Tool(ToolKind::Mosaic), tip_with_key("马赛克/模糊", &hk.mosaic), 30, st.active_tool == ToolKind::Mosaic, false, false),
-        Slot::Btn(ToolbarCmd::Tool(ToolKind::StepNumber), tip_with_key("序号", &hk.step), 30, st.active_tool == ToolKind::StepNumber, false, false),
-        Slot::Btn(ToolbarCmd::Tool(ToolKind::Text), tip_with_key("文字", &hk.text), 30, st.active_tool == ToolKind::Text, false, false),
-        Slot::Sep,
-        Slot::Btn(ToolbarCmd::Undo, "撤销 (Ctrl+Z)".into(), 30, false, false, false),
-        Slot::Sep,
-        Slot::Btn(ToolbarCmd::ScrollLong, tip_with_key("长截图 (纵/横)", &hk.scroll), 30, false, false, false),
-    ];
-    if st.allow_record {
-        slots.push(Slot::Btn(ToolbarCmd::Record, tip_with_key("屏幕录制 MP4/GIF", &hk.record), 30, st.record_open, false, false));
-    }
-    slots.extend([
-        Slot::Btn(ToolbarCmd::Pin, tip_with_key("贴图", &hk.pin), 30, false, false, false),
-        Slot::Btn(
-            ToolbarCmd::Ocr,
-            format!("识字 OCR ({}) · 直接复制 ({})", hk.ocr, hk.ocr_copy),
-            30,
-            false,
-            false,
-            false,
-        ),
-        Slot::Btn(ToolbarCmd::Translate, tip_with_key("截图翻译", &hk.translate), 30, false, false, false),
-        Slot::Btn(ToolbarCmd::Save, "保存 PNG (Ctrl+S)".into(), 30, false, false, false),
-        Slot::Sep,
-        Slot::Btn(ToolbarCmd::Cancel, "取消 (Esc)".into(), 30, false, false, true),
-        Slot::Btn(ToolbarCmd::Copy, "复制完成 (Enter)".into(), 38, false, true, false),
-    ]);
-
-    let row_width = |slice: &[Slot]| -> i32 {
-        12 + slice.iter().map(|s| match s { Slot::Btn(_, _, w, _, _, _) => w + 2, Slot::Sep => 9 }).sum::<i32>()
-    };
+    let mut slots = build_main_toolbar_slots(st, hk);
     let max_bar_w = (screen_w - 16).max(200);
     let total_w = row_width(&slots);
-    let rows: Vec<&[Slot]> = if total_w <= max_bar_w {
-        vec![&slots[..]]
+    let split = if total_w <= max_bar_w {
+        None
     } else {
         let best_sep = slots.iter().enumerate()
-            .filter(|(i, s)| matches!(s, Slot::Sep) && *i > 0 && *i + 1 < slots.len())
+            .filter(|(i, s)| matches!(s, CompactSlot::Sep) && *i > 0 && *i + 1 < slots.len())
             .min_by_key(|&(i, _)| row_width(&slots[..i]).max(row_width(&slots[i + 1..])))
             .map(|(i, _)| i);
         if let Some(si) = best_sep.filter(|&i| row_width(&slots[..i]).max(row_width(&slots[i + 1..])) <= max_bar_w) {
-            vec![&slots[..si], &slots[si + 1..]]
+            Some((si, si + 1))
         } else {
             let mid_target = total_w / 2;
             let (mut acc, mut split_at) = (12, slots.len() / 2);
             for (i, s) in slots.iter().enumerate() {
-                acc += match s { Slot::Btn(_, _, w, _, _, _) => w + 2, Slot::Sep => 9 };
+                acc += slot_step(s);
                 if acc >= mid_target && i > 0 { split_at = i; break; }
             }
-            vec![&slots[..split_at], &slots[split_at..]]
+            Some((split_at, split_at))
         }
     };
-    let bar_w = rows.iter().map(|r| row_width(r)).max().unwrap_or(total_w).min(max_bar_w.max(total_w.min(max_bar_w)));
-    let bar_h = if rows.len() > 1 { 74 } else { 40 };
+    let raw_w = match split {
+        None => total_w,
+        Some((e0, s1)) => row_width(&slots[..e0]).max(row_width(&slots[s1..])),
+    };
+    let bar_w = raw_w.min(max_bar_w.max(total_w.min(max_bar_w)));
+    let bar_h = if split.is_some() { 74 } else { 40 };
     let show_sub = (st.allow_record && st.record_open) || st.active_tool != ToolKind::Select;
     let sub_h = 34;
     let stack_h = if show_sub { bar_h + 6 + sub_h } else { bar_h };
@@ -180,19 +155,25 @@ pub fn build_toolbar_layout(
     let main_bar = ScreenRect { x: bar_x, y: bar_y, w: bar_w, h: bar_h };
     let mut hits = Vec::with_capacity(32);
     let mut dividers = Vec::with_capacity(8);
-    for (row_idx, row) in rows.iter().enumerate() {
+    let ranges = match split {
+        None => [(0usize, slots.len()), (0, 0)],
+        Some((e0, s1)) => [(0, e0), (s1, slots.len())],
+    };
+    for (row_idx, (start, end)) in ranges.into_iter().enumerate() {
+        if start >= end { continue; }
         let row_y = bar_y + 5 + (row_idx as i32) * 34;
         let mut cx = bar_x + 7;
-        for s in *row {
+        for s in &mut slots[start..end] {
             match s {
-                Slot::Btn(cmd, tooltip, w, active, accent, danger) => {
+                CompactSlot::Btn { cmd, tooltip, width, active, accent, danger } => {
                     hits.push(ToolbarHit {
-                        cmd: *cmd, rect: ScreenRect { x: cx, y: row_y, w: *w, h: 30 }, tooltip: tooltip.clone(),
-                        pill_text: "", active: *active, accent: *accent, danger: *danger, swatch: None, thickness_dot: None,
+                        cmd: *cmd, rect: ScreenRect { x: cx, y: row_y, w: *width, h: 30 },
+                        tooltip: std::mem::take(tooltip), pill_text: "",
+                        active: *active, accent: *accent, danger: *danger, swatch: None, thickness_dot: None,
                     });
-                    cx += *w + 2;
+                    cx += *width + 2;
                 }
-                Slot::Sep => {
+                CompactSlot::Sep => {
                     dividers.push((cx + 3, row_y + 6, row_y + 24));
                     cx += 9;
                 }
@@ -266,7 +247,8 @@ pub fn snap_badge_rect(snap_r: ScreenRect, screen_w: i32) -> ScreenRect {
 pub fn tooltip_rect_for(btn: &ToolbarHit, screen_w: i32, screen_h: i32) -> Option<ScreenRect> {
     if btn.tooltip.is_empty() { return None; }
     let text_w: i32 = btn.tooltip.chars().map(|c| if c.is_ascii() { 7 } else { 13 }).sum();
-    let (w, h) = ((text_w + 16).clamp(56, 220), 24);
+    let max_w = (screen_w - 16).clamp(56, 328);
+    let (w, h) = ((text_w + 18).clamp(56, max_w), 24);
     let x = (btn.rect.x + btn.rect.w / 2 - w / 2).clamp(8, (screen_w - w - 8).max(8));
     let y = if btn.rect.y >= 36 { btn.rect.y - h - 7 } else { (btn.rect.bottom() + 7).min(screen_h - h - 6) };
     Some(ScreenRect { x, y, w, h })
@@ -284,16 +266,18 @@ mod tests {
         assert!(bar.x >= 0 && bar.right() <= 1920 && bar.y >= 0 && bar.bottom() <= 1080);
         let sub = lay.sub_bar.expect("sub bar");
         assert!(sub.x >= 0 && sub.right() <= 1920 && sub.y >= 0 && sub.bottom() <= 1080);
-        assert!(lay.hits.iter().any(|h| h.cmd == ToolbarCmd::Record));
+        assert!(lay.hits.iter().any(|h| h.cmd == ToolbarCmd::More));
+        assert!(!lay.hits.iter().any(|h| h.cmd == ToolbarCmd::Record));
         assert!(lay.hits.iter().filter(|h| !h.pill_text.is_empty()).count() == 0);
 
-        let rec_st = ToolbarStyleState { record_open: true, rec_is_gif: false, ..Default::default() };
+        let rec_st = ToolbarStyleState { expanded: true, record_open: true, rec_is_gif: false, ..Default::default() };
         let rec_lay = build_toolbar_layout(ScreenRect { x: 400, y: 200, w: 500, h: 400 }, 1920, 1080, &rec_st, &CaptureToolHotkeys::default());
         let rec_sub = rec_lay.sub_bar.expect("record sub bar");
         assert!(rec_sub.x >= 0 && rec_sub.right() <= 1920 && rec_sub.y >= 0 && rec_sub.bottom() <= 1080);
+        assert!(rec_lay.hits.iter().any(|h| h.cmd == ToolbarCmd::Record));
         assert!(rec_lay.hits.iter().any(|h| h.cmd == ToolbarCmd::RecStart));
 
-        let win_st = ToolbarStyleState { allow_record: false, record_open: true, ..Default::default() };
+        let win_st = ToolbarStyleState { allow_record: false, expanded: true, record_open: true, ..Default::default() };
         let win_lay = build_toolbar_layout(ScreenRect { x: 400, y: 200, w: 500, h: 400 }, 1920, 1080, &win_st, &CaptureToolHotkeys::default());
         assert!(!win_lay.hits.iter().any(|h| h.cmd == ToolbarCmd::Record));
         assert!(win_lay.sub_bar.is_none());
@@ -304,7 +288,8 @@ mod tests {
         assert!(!rects_overlap(reloc, loupe_blocking, 4));
 
         let narrow_lay = build_toolbar_layout(
-            ScreenRect { x: 40, y: 80, w: 300, h: 200 }, 480, 720, &ToolbarStyleState::default(), &CaptureToolHotkeys::default(),
+            ScreenRect { x: 40, y: 80, w: 300, h: 200 }, 480, 720,
+            &ToolbarStyleState { expanded: true, ..Default::default() }, &CaptureToolHotkeys::default(),
         );
         let narrow_bar = narrow_lay.main_bar.expect("narrow main bar");
         assert_eq!(narrow_bar.h, 74);

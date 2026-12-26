@@ -12,8 +12,8 @@ use crate::linux_overlay::{
 use crate::linux_overlay_damage::schedule_snap_tick;
 use crate::overlay_draw::{hit_test_handle, resize_rect_by_handle, ToolbarCmd};
 use crate::screen::ScreenRect;
+use crate::toolbar_compact::{hit_test_toolbar, resolve_tool_hotkey};
 use std::ffi::{c_int, c_void, CStr};
-use tomoyo_core::CaptureToolHotkeys;
 
 fn gdk_key_to_vk(kv: u32) -> Option<u8> {
     match kv {
@@ -124,28 +124,11 @@ pub(super) unsafe extern "C" fn on_key_cb(ctx: *mut c_void, kv: u32, state: u32)
         copy_text_to_clipboard(&txt);
         return c_int::from(st.exec_cmd(ToolbarCmd::Cancel));
     }
-    if st.sel.is_some() && let Some(b) = gdk_key_to_vk(kv) {
-        let hk = &st.hotkeys;
-        let m = |spec: &str| CaptureToolHotkeys::matches_combo(spec, b, ctrl, alt, shift);
-        let plain = !ctrl && !alt && !shift;
-        let cmd = if m(&hk.ocr_copy) { Some(ToolbarCmd::OcrCopy) }
-            else if m(&hk.ocr) { Some(ToolbarCmd::Ocr) }
-            else if m(&hk.translate) { Some(ToolbarCmd::Translate) }
-            else if m(&hk.record) { Some(ToolbarCmd::Record) }
-            else if m(&hk.pin) { Some(ToolbarCmd::Pin) }
-            else if m(&hk.scroll) { Some(ToolbarCmd::ScrollLong) }
-            else if m(&hk.rect) || (plain && b == b'1') { Some(ToolbarCmd::Tool(ToolKind::Rect)) }
-            else if m(&hk.ellipse) || (plain && b == b'2') { Some(ToolbarCmd::Tool(ToolKind::Ellipse)) }
-            else if m(&hk.arrow) || (plain && b == b'3') { Some(ToolbarCmd::Tool(ToolKind::Arrow)) }
-            else if m(&hk.pen) || (plain && b == b'4') { Some(ToolbarCmd::Tool(ToolKind::Pen)) }
-            else if m(&hk.highlighter) { Some(ToolbarCmd::Tool(ToolKind::Highlighter)) }
-            else if m(&hk.mosaic) || (plain && b == b'5') { Some(ToolbarCmd::Tool(ToolKind::Mosaic)) }
-            else if m(&hk.step) || (plain && b == b'6') { Some(ToolbarCmd::Tool(ToolKind::StepNumber)) }
-            else if m(&hk.text) { Some(ToolbarCmd::Tool(ToolKind::Text)) }
-            else { None };
-        if let Some(c) = cmd {
-            return c_int::from(st.exec_cmd(c));
-        }
+    if st.sel.is_some()
+        && let Some(b) = gdk_key_to_vk(kv)
+        && let Some(c) = resolve_tool_hotkey(&st.hotkeys, b, ctrl, alt, shift)
+    {
+        return c_int::from(st.exec_cmd(c));
     }
     0
 }
@@ -229,6 +212,7 @@ fn handle_right_click(st: &mut OverlayState, x: i32, y: i32) -> c_int {
         st.sel = None;
         st.ann_stack = Default::default();
         st.tool = ToolKind::Select;
+        st.toolbar_expanded = st.mode == CaptureMode::Record;
         st.record_open = st.mode == CaptureMode::Record;
         let now_ms = st.now_ms();
         st.snap_motion.reset_at(&mut st.snap_ctx, &st.snap, x, y, now_ms);
@@ -240,8 +224,8 @@ fn handle_right_click(st: &mut OverlayState, x: i32, y: i32) -> c_int {
 }
 
 fn handle_left_down(st: &mut OverlayState, x: i32, y: i32, mod_state: c_int) -> c_int {
-    if let Some(hit) = st.layout.hits.iter().find(|h| h.rect.contains(x, y)) {
-        return c_int::from(st.exec_cmd(hit.cmd));
+    if let Some(cmd) = hit_test_toolbar(&st.layout, x, y) {
+        return c_int::from(st.exec_cmd(cmd));
     }
     if st.sel.is_some() {
         match decide_annotation_press(&st.ann_stack, st.tool, (mod_state & 4) != 0, x, y) {
@@ -365,7 +349,7 @@ fn handle_move(st: &mut OverlayState, x: i32, y: i32, mod_state: c_int) {
         }
         Drag::Annotating(sx, sy) => update_live_linux(st, sx, sy, x, y, shift, alt),
         Drag::None => {
-            st.hovered_cmd = st.layout.hits.iter().find(|h| h.rect.contains(x, y)).map(|h| h.cmd);
+            st.hovered_cmd = hit_test_toolbar(&st.layout, x, y);
             if st.sel.is_none() {
                 let now_ms = st.now_ms();
                 let tick = st.snap_motion.on_pointer_move(&mut st.snap_ctx, &st.snap, x, y, alt, now_ms);

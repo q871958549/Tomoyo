@@ -48,6 +48,11 @@ pub fn draw_toolbar_icon(
             ln(dst, 0.0, -4.8, 0.0, 5.2, 1.7);
             ln(dst, -2.5, 5.2, 2.5, 5.2, 1.4);
         }
+        ToolbarCmd::More => {
+            for dx in [-4.5_f32, 0.0, 4.5] {
+                fill_circle_aa(dst, w, h, cx + dx, cy, 1.5, fg, 1.0);
+            }
+        }
         ToolbarCmd::ScrollLong => {
             let r = ScreenRect { x: (cx - 5.0).round() as i32, y: (cy - 6.0).round() as i32, w: 10, h: 12 };
             stroke_rounded_rect_aa(dst, w, h, r, 2.0, 1.3, fg, 0.9);

@@ -13,6 +13,7 @@ use crate::overlay_draw::{hit_test_handle, resize_rect_by_handle, ToolbarCmd};
 use crate::overlay_text_editor::{InlineTextEditor, TextHitZone};
 use crate::screen::ScreenRect;
 use crate::snap_motion::SnapTickRequest;
+use crate::toolbar_compact::hit_test_toolbar;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -149,8 +150,7 @@ pub fn handle_mouse_wheel(st: &mut OverlayState, hwnd: HWND, wheel_delta: i32) {
 
 pub fn handle_lbutton_down(st: &mut OverlayState, hwnd: HWND, x: i32, y: i32) {
     st.cursor = (x, y);
-    if let Some(hit) = st.layout.hits.iter().find(|h| h.rect.contains(x, y)) {
-        let cmd = hit.cmd;
+    if let Some(cmd) = hit_test_toolbar(&st.layout, x, y) {
         st.execute_action(hwnd, cmd);
         return;
     }
@@ -285,7 +285,7 @@ pub fn handle_lbutton_dblclk(st: &mut OverlayState, hwnd: HWND, x: i32, y: i32) 
 pub fn handle_mouse_move(st: &mut OverlayState, hwnd: HWND, x: i32, y: i32) {
     st.cursor = (x, y);
     if st.drag == DragMode::None {
-        st.hovered_cmd = st.layout.hits.iter().find(|h| h.rect.contains(x, y)).map(|h| h.cmd);
+        st.hovered_cmd = hit_test_toolbar(&st.layout, x, y);
         if st.hovered_cmd.is_none() && st.sel.is_some() {
             let h = resolve_hover(&st.stack, st.tool, key_down(VK_CONTROL.0), x, y);
             st.hovered_ctrl = h.ctrl;
