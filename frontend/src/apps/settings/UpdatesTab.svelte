@@ -3,48 +3,21 @@
   import tomoyoLogo from '../../assets/tomoyo-logo.png';
   import { postHost } from '../../lib/ipc';
   import { OFFICIAL_REPO, tr, type Lang } from '../../lib/i18n';
-  import type { ReleaseInfo, TomoyoConfig, UpdateStatus } from '../../lib/types';
-  import Button from '../../lib/ui/Button.svelte';
-  import Input from '../../lib/ui/Input.svelte';
+  import type { SettingsRuntimeState } from '../../lib/settingsOps';
+  import type { ReleaseInfo } from '../../lib/types';
   import Select from '../../lib/ui/Select.svelte';
-  import Switch from '../../lib/ui/Switch.svelte';
+  import SettingRow from './SettingRow.svelte';
 
-  interface Props {
-    cfg: TomoyoConfig;
-    lang: Lang;
-    version: string;
-    updateStatus: UpdateStatus | null;
-    checking: boolean;
-    pulse?: boolean;
-    installProgress: { percent: number; message: string; done?: boolean; ok?: boolean } | null;
-    onCheckNow: () => void;
-    onInstall: (rel: ReleaseInfo) => void;
-    onSave: (delayMs?: number) => void;
-  }
+  let { st, lang, version, onCheckNow, onInstall, onSave }: {
+    st: SettingsRuntimeState; lang: Lang; version: string;
+    onCheckNow: () => void; onInstall: (rel: ReleaseInfo) => void; onSave: (delayMs?: number) => void;
+  } = $props();
 
-  let {
-    cfg,
-    lang,
-    version,
-    updateStatus,
-    checking,
-    pulse = false,
-    installProgress,
-    onCheckNow,
-    onInstall,
-    onSave,
-  }: Props = $props();
+  let forceCustom = $state(false), customRepo = $state('');
+  let repoMode = $derived<'official' | 'custom'>(forceCustom || (st.cfg.update.repo || OFFICIAL_REPO) !== OFFICIAL_REPO ? 'custom' : 'official');
+  const t = (zh: string, en: string) => (lang === 'en' ? en : zh);
 
-  let forceCustom = $state(false);
-  let repoMode = $derived<'official' | 'custom'>(
-    forceCustom || (cfg.update.repo || OFFICIAL_REPO) !== OFFICIAL_REPO ? 'custom' : 'official'
-  );
-  let customRepo = $state('');
-
-  $effect(() => {
-    const r = cfg.update.repo || OFFICIAL_REPO;
-    if (r !== OFFICIAL_REPO) customRepo = r;
-  });
+  $effect(() => { const r = st.cfg.update.repo || OFFICIAL_REPO; if (r !== OFFICIAL_REPO) customRepo = r; });
 
   function isValidRepo(r: string): boolean {
     const m = r.trim().match(/^([A-Za-z0-9._-]{1,64})\/([A-Za-z0-9._-]{1,100})$/);
@@ -52,137 +25,62 @@
   }
 
   let customInvalid = $derived(repoMode === 'custom' && customRepo.trim().length > 0 && !isValidRepo(customRepo));
-
-  const intervalOptions = [
-    { value: '12', label: '12 h' },
-    { value: '24', label: '24 h' },
-    { value: '72', label: '72 h (3d)' },
-    { value: '168', label: '168 h (7d)' },
-  ];
-
-  let repoOptions = $derived([
-    { value: 'official', label: lang === 'en' ? `Official (${OFFICIAL_REPO})` : `官方源 (${OFFICIAL_REPO})` },
-    { value: 'custom', label: lang === 'en' ? 'Custom Fork…' : '自定义 Fork 仓库…' },
-  ]);
+  const intervalOptions = ['12:12 h', '24:24 h', '72:72 h (3d)', '168:168 h (7d)'].map((s) => { const [value, label] = s.split(':'); return { value, label }; });
+  let repoOptions = $derived([{ value: 'official', label: t(`官方源 (${OFFICIAL_REPO})`, `Official (${OFFICIAL_REPO})`) }, { value: 'custom', label: t('自定义 Fork…', 'Custom Fork…') }]);
 
   function onRepoModeChange(v: string) {
-    if (v === 'custom') {
-      forceCustom = true;
-    } else {
-      forceCustom = false;
-      customRepo = '';
-      cfg.update.repo = OFFICIAL_REPO;
-      onSave(0);
-    }
+    if (v === 'custom') forceCustom = true;
+    else { forceCustom = false; customRepo = ''; st.cfg.update.repo = OFFICIAL_REPO; onSave(0); }
   }
-
-  function onCustomRepoInput(v: string) {
-    customRepo = v;
-    if (isValidRepo(v)) {
-      cfg.update.repo = v.trim();
-      onSave(260);
-    }
+  function onCustomRepoInput(e: Event) {
+    const v = (e.currentTarget as HTMLInputElement).value; customRepo = v;
+    if (isValidRepo(v)) { st.cfg.update.repo = v.trim(); onSave(260); }
   }
-
-  function fmtTime(sec?: number): string {
-    if (!sec) return '';
-    try { return new Date(sec * 1000).toLocaleString(); } catch { return ''; }
-  }
-
-  function openRepo() {
-    postHost({ cmd: 'open_external', url: `https://github.com/${cfg.update.repo || OFFICIAL_REPO}` });
-  }
-  function openReleases() {
-    postHost({ cmd: 'open_external', url: `https://github.com/${cfg.update.repo || OFFICIAL_REPO}/releases` });
-  }
+  const fmtTime = (sec?: number) => { if (!sec) return ''; try { return new Date(sec * 1000).toLocaleString(); } catch { return ''; } };
 </script>
 
-<div class="tab-head">
-  <h2>{tr(lang, 'h_updates')}</h2>
-  <p class="tab-lead">{tr(lang, 'lead_updates')}</p>
-</div>
+<div class="tab-head"><h2>{tr(lang, 'h_updates')}</h2><p class="tab-lead">{tr(lang, 'lead_updates')}</p></div>
 
 <div class="t-card upd-hero">
   <div class="hero-top">
     <div class="hero-brand">
       <img class="hero-logo" src={tomoyoLogo} alt="Tomoyo" width="38" height="38" draggable="false" />
-      <div>
-        <div class="hero-title">
-          <span>Tomoyo</span>
-          <span class="t-pill">v{version}</span>
-        </div>
-        <div class="t-desc">{tr(lang, 'about_desc')}</div>
-      </div>
+      <div><div class="hero-title"><span>Tomoyo</span><span class="t-pill">v{version}</span></div><div class="t-desc">{tr(lang, 'about_desc')}</div></div>
     </div>
     <div class="hero-acts">
-      <Button variant="secondary" onclick={openRepo}>
-        <Icon name="ExternalLink" size={13} />
-        {tr(lang, 'btn_github')}
-      </Button>
-      <Button variant="primary" disabled={checking} onclick={onCheckNow}>
-        <span class="upd-ico {checking ? 'is-spinning' : ''}"><Icon name="RefreshCw" size={13} /></span>
-        {checking ? (lang === 'en' ? 'Checking…' : '检查中…') : tr(lang, 'btn_check_upd')}
-      </Button>
+      <button class="t-btn t-btn-secondary t-btn-md" onclick={() => postHost({ cmd: 'open_external', url: `https://github.com/${st.cfg.update.repo || OFFICIAL_REPO}` })}><Icon name="ExternalLink" />{tr(lang, 'btn_github')}</button>
+      <button class="t-btn t-btn-primary t-btn-md" disabled={st.checkingUpdates} onclick={onCheckNow}><span class="upd-ico {st.checkingUpdates ? 'is-spinning' : ''}"><Icon name="RefreshCw" /></span>{st.checkingUpdates ? t('检查中…', 'Checking…') : tr(lang, 'btn_check_upd')}</button>
     </div>
   </div>
 
-  {#if updateStatus}
-    <div class="status-box {pulse ? 'is-fresh' : ''}">
-      {#if updateStatus.state === 'up_to_date'}
-        <div class="st-ok">
-          <Icon name="CheckCircle2" size={15} />
-          <span>{lang === 'en' ? `Up to date (v${updateStatus.current || version})` : `当前已是最新版本 v${updateStatus.current || version}`}</span>
-        </div>
-        {#if updateStatus.checked_at_unix}
-          <div class="t-desc" style="margin-top:4px">
-            {updateStatus.note ? `${updateStatus.note} · ` : ''}{lang === 'en' ? 'Last checked:' : '上次检查：'} {fmtTime(updateStatus.checked_at_unix)}
-          </div>
-        {/if}
-      {:else if updateStatus.state === 'available' && updateStatus.release}
-        {@const rel = updateStatus.release}
+  {#if st.updateStatus}
+    {@const us = st.updateStatus}
+    <div class="status-box {st.updatePulse ? 'is-fresh' : ''}">
+      {#if us.state === 'up_to_date'}
+        <div class="st-ok"><Icon name="CheckCircle2" size={15} /><span>{t(`当前已是最新版本 v${us.current || version}`, `Up to date (v${us.current || version})`)}</span></div>
+        {#if us.checked_at_unix}<div class="t-desc" style="margin-top:4px">{us.note ? `${us.note} · ` : ''}{t('上次检查：', 'Checked:')} {fmtTime(us.checked_at_unix)}</div>{/if}
+      {:else if us.state === 'available' && us.release}
+        {@const rel = us.release}
         <div class="avail-row">
-          <div>
-            <div class="t-label">{lang === 'en' ? `New release v${rel.version}` : `发现新版本 v${rel.version}`}</div>
-            <div class="t-desc">{rel.name}</div>
-          </div>
+          <div><div class="t-label">{t(`发现新版本 v${rel.version}`, `New release v${rel.version}`)}</div><div class="t-desc">{rel.name}</div></div>
           <div class="hero-acts">
-            <Button variant="secondary" size="sm" onclick={() => postHost({ cmd: 'open_external', url: rel.download_url || rel.html_url })}>
-              {lang === 'en' ? 'Release Page' : '前往下载'}
-            </Button>
-            {#if rel.download_url}
-              <Button variant="primary" size="sm" disabled={!!installProgress && !installProgress.done} onclick={() => onInstall(rel)}>
-                <Icon name="Download" size={13} />
-                {lang === 'en' ? 'Auto-Update & Restart' : '自动下载更新并重启'}
-              </Button>
-            {/if}
+            <button class="t-btn t-btn-secondary t-btn-sm" onclick={() => postHost({ cmd: 'open_external', url: rel.download_url || rel.html_url })}>{t('前往下载', 'Download')}</button>
+            {#if rel.download_url}<button class="t-btn t-btn-primary t-btn-sm" disabled={!!st.installProgress && !st.installProgress.done} onclick={() => onInstall(rel)}><Icon name="Download" />{t('自动更新并重启', 'Auto-Update')}</button>{/if}
           </div>
         </div>
-        {#if !rel.download_url}
-          <div class="t-desc" style="margin-top:8px;color:var(--warn)">
-            {lang === 'en' ? 'No prebuilt package for this OS in this release yet.' : '该版本暂未包含当前系统的预编译安装包，可点击「前往下载」查看。'}
-          </div>
-        {/if}
-        {#if installProgress}
+        {#if !rel.download_url}<div class="t-desc" style="margin-top:8px;color:var(--warn)">{t('暂无当前系统预编译包，请点前往下载查看。', 'No prebuilt asset for this OS.')}</div>{/if}
+        {#if st.installProgress}
           <div class="prog-wrap">
-            <div class="t-desc" style:color={installProgress.done && !installProgress.ok ? 'var(--danger)' : 'var(--text-secondary)'}>
-              {installProgress.message}
-            </div>
-            <div class="prog-track">
-              <div class="prog-fill" style:width="{Math.max(4, Math.min(100, installProgress.percent))}%"></div>
-            </div>
+            <div class="t-desc" style:color={st.installProgress.done && !st.installProgress.ok ? 'var(--danger)' : 'var(--text-secondary)'}>{st.installProgress.message}</div>
+            <div class="prog-track"><div class="prog-fill" style:width="{Math.max(4, Math.min(100, st.installProgress.percent))}%"></div></div>
           </div>
         {/if}
-        {#if rel.notes}
-          <div class="notes-box">{rel.notes}</div>
-        {/if}
-      {:else if updateStatus.state === 'error'}
-        <div class="st-err">
-          <Icon name="AlertCircle" size={15} />
-          <span>{updateStatus.message || 'Check failed'}</span>
-        </div>
+        {#if rel.notes}<div class="notes-box">{rel.notes}</div>{/if}
+      {:else if us.state === 'error'}
+        <div class="st-err"><Icon name="AlertCircle" size={15} /><span>{us.message || 'Check failed'}</span></div>
         <div class="hero-acts" style="margin-top:10px">
-          <Button variant="primary" size="sm" onclick={onCheckNow}>{lang === 'en' ? 'Retry' : '重试检查'}</Button>
-          <Button variant="secondary" size="sm" onclick={openReleases}>{lang === 'en' ? 'GitHub Releases' : '前往 Releases'}</Button>
+          <button class="t-btn t-btn-primary t-btn-sm" onclick={onCheckNow}>{t('重试检查', 'Retry')}</button>
+          <button class="t-btn t-btn-secondary t-btn-sm" onclick={() => postHost({ cmd: 'open_external', url: `https://github.com/${st.cfg.update.repo || OFFICIAL_REPO}/releases` })}>Releases</button>
         </div>
       {/if}
     </div>
@@ -190,53 +88,21 @@
 </div>
 
 <div class="t-card" style="margin-top:14px">
-  {#each [
-    [tr(lang, 'lbl_upd_auto'), tr(lang, 'desc_upd_auto'), cfg.update.auto_check, (v: boolean) => { cfg.update.auto_check = v; onSave(0); }],
-    [lang === 'en' ? 'Auto-update & restart on new release' : '发现新版本时自动更新并重启', lang === 'en' ? 'Downloads, verifies SHA-256, installs & restarts.' : '后台自动下载、校验 SHA-256 并替换重启。', !!cfg.update.auto_install, (v: boolean) => { cfg.update.auto_install = v; onSave(0); }],
-  ] as [lbl, dsc, val, fn]}
-    <div class="t-row">
-      <div><div class="t-label">{lbl}</div><div class="t-desc">{dsc}</div></div>
-      <Switch checked={val as boolean} onchange={fn as (v: boolean) => void} />
-    </div>
-  {/each}
-
-  <div class="t-row">
-    <div>
-      <div class="t-label">{tr(lang, 'lbl_upd_interval')}</div>
-      <div class="t-desc">{tr(lang, 'desc_upd_interval')}</div>
-    </div>
-    <Select
-      value={String(cfg.update.check_interval_hours || 24)}
-      options={intervalOptions}
-      align="right"
-      minWidth="124px"
-      onchange={(v) => { cfg.update.check_interval_hours = Number(v) || 24; onSave(0); }}
-    />
-  </div>
-
+  <SettingRow label={tr(lang, 'lbl_upd_auto')} desc={tr(lang, 'desc_upd_auto')} checked={st.cfg.update.auto_check} ontoggle={(v) => { st.cfg.update.auto_check = v; onSave(0); }} />
+  <SettingRow label={t('发现新版本时自动更新并重启', 'Auto-update & restart')} desc={t('后台校验 SHA-256 并替换重启', 'Verifies SHA-256 & restarts')} checked={!!st.cfg.update.auto_install} ontoggle={(v) => { st.cfg.update.auto_install = v; onSave(0); }} />
+  <SettingRow label={tr(lang, 'lbl_upd_interval')} desc={tr(lang, 'desc_upd_interval')}>
+    <Select value={String(st.cfg.update.check_interval_hours || 24)} options={intervalOptions} align="right" minWidth="124px" onchange={(v) => { st.cfg.update.check_interval_hours = Number(v) || 24; onSave(0); }} />
+  </SettingRow>
   <div class="t-row col-row">
     <div class="hero-top" style="width:100%">
-      <div>
-        <div class="t-label">{tr(lang, 'lbl_upd_repo')}</div>
-        <div class="t-desc">{tr(lang, 'desc_upd_repo')}</div>
-      </div>
+      <div><div class="t-label">{tr(lang, 'lbl_upd_repo')}</div><div class="t-desc">{tr(lang, 'desc_upd_repo')}</div></div>
       <Select value={repoMode} options={repoOptions} align="right" minWidth="210px" onchange={onRepoModeChange} />
     </div>
     {#if repoMode === 'custom'}
       <div style="width:280px">
-        <Input
-          mono
-          maxlength={165}
-          bind:value={customRepo}
-          placeholder="owner/repo"
-          invalid={customInvalid}
-          oninput={onCustomRepoInput}
-        />
-        {#if customInvalid}
-          <div style="font-size:12px;color:var(--danger);margin-top:4px">格式需为 owner/repo</div>
-        {/if}
+        <input class="s-inp {customInvalid ? 'is-inv' : ''}" maxlength="165" value={customRepo} placeholder="owner/repo" oninput={onCustomRepoInput} />
+        {#if customInvalid}<div style="font-size:12px;color:var(--danger);margin-top:4px">owner/repo</div>{/if}
       </div>
     {/if}
   </div>
 </div>
-

@@ -8,6 +8,7 @@ export default defineConfig({
   plugins: [svelte({ compilerOptions: { discloseVersion: false } }), viteSingleFile()],
   build: {
     target: 'es2022',
+    cssTarget: 'chrome122',
     outDir: 'dist',
     emptyOutDir: false,
     reportCompressedSize: false,
@@ -18,13 +19,29 @@ export default defineConfig({
     minify: 'terser',
     terserOptions: {
       ecma: 2022,
-      compress: { passes: 2, toplevel: true, unsafe_arrows: true },
-      format: { comments: false },
+      compress: {
+        passes: 4,
+        toplevel: true,
+        unsafe_arrows: true,
+        unsafe_methods: true,
+        unsafe_proto: true,
+        pure_getters: true,
+        hoist_funs: true,
+        booleans_as_integers: true,
+      },
+      mangle: { toplevel: true },
+      format: { comments: false, ecma: 2022, wrap_func_args: false },
     },
     rollupOptions: {
       input: `${entry}.html`,
       output: {
         format: 'iife',
+        generatedCode: {
+          preset: 'es2015',
+          constBindings: true,
+          arrowFunctions: true,
+          objectShorthand: true,
+        },
       },
     },
   },

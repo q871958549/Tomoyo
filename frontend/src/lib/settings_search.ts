@@ -18,7 +18,7 @@ hibernate|隐藏后自动休眠|Auto-Hibernate & RAM|内存 回收延迟 memory 
 autopreview|右侧自动预览面板|Auto-Show Preview Pane|ctrl+p|core|general
 filter_bar|搜索分组筛选栏开关|Group Filter Bar Toggle|分类栏 ctrl+tab|core|general
 super_panel|超级面板与划词翻译|Super Panel & Selection Translate|鼠标 长按 右键 中键 快捷键 alt+q|core|general
-sync_dir|本地网盘与 Git 同步目录|Local Sync Folder|多设备 onedrive nutstore|core|general
+sync_dir|本地网盘与 Git 同步目录|Local Sync Folder|多设备 差异 快照 回退 onedrive nutstore diff snapshot rollback|core|general
 backup|脱敏配置备份与迁移|Config Backup & Restore|导出 导入 json export import|core|general
 theme|主题配色（浅色 / 深色 / 午夜）|Theme Preset|暗色 外观 light dark midnight|core|appearance
 font|界面与结果字体预设|Font Family & Presets|思源 鸿蒙 文楷 更纱 正黑 typography|core|appearance
@@ -38,7 +38,7 @@ hk_fullscreen|全屏游戏与视频自动避让|Fullscreen Game & Video Auto-Yie
 hk_remote|远程桌面与应用热键避让名单|Remote Desktop & App Yield List|排除 远控 rustdesk mstsc parsec todesk anydesk raylink exclude|hotkeys
 hk_host_toggle|远控本机/远端热键切换键|Remote/Local Host Toggle Key|任务栏 ctrl+alt+space|hotkeys
 hk_diag|高级热键冲突诊断与占用矩阵|Hotkey Conflict Diagnostics & Matrix|接管 探测 conflict rescue probe|hotkeys
-flows|动作工作流管道与热键|Action Workflows & Shortcuts|自动化 试跑 cleanpaste flow pipeline|flows|flows
+flows|动作工作流管道与热键|Action Workflows & Shortcuts|自动化 试跑 场景模板 cleanpaste flow pipeline template|flows|flows
 snippets|快捷短语与文本模板 (snip)|Quick Snippets & Templates|代码片段 日期 变量 uuid|flows|snippets
 mcp|MCP 外部工具服务配置|MCP Tool Services|AI 连通 filesystem github sqlite probe|flows|mcp
 mcp_dev|工作流与 MCP 开发者选项|Flows & MCP Developer Options|mcp.toml flows.toml snippets.toml stdio|flows|mcp

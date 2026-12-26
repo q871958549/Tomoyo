@@ -89,7 +89,6 @@
   />
   {#if type === 'password'}
     <button
-      type="button"
       class="t-input-act"
       tabindex="-1"
       title={revealed ? '隐藏' : '显示'}
@@ -98,7 +97,7 @@
       {#if revealed}<Icon name="EyeOff" size={14} />{:else}<Icon name="Eye" size={14} />{/if}
     </button>
   {:else if type === 'search' && value}
-    <button type="button" class="t-input-act" tabindex="-1" title="清空" onclick={clearSearch}>
+    <button class="t-input-act" tabindex="-1" title="清空" onclick={clearSearch}>
       <Icon name="X" size={13} />
     </button>
   {/if}

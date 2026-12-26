@@ -15,7 +15,6 @@
 <div class="t-seg" role="tablist">
   {#each options as opt}
     <button
-      type="button"
       role="tab"
       aria-selected={value === opt.value}
       class="t-seg-btn {value === opt.value ? 'is-active' : ''}"

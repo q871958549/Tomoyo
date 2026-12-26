@@ -1,324 +1,259 @@
 <script lang="ts">
   import Icon from '../../lib/ui/Icon.svelte';
+  import { FLOW_SCENARIO_TEMPLATES, STEP_META, appendFlowFromTemplate } from '../../lib/flow_templates';
   import { postHost } from '../../lib/ipc';
   import { tr, type Lang } from '../../lib/i18n';
+  import type { SettingsRuntimeState } from '../../lib/settingsOps';
   import type { McpProbeResult, McpServerEntry, SelectOption, SnippetEntry, WorkflowDef, WorkflowStep } from '../../lib/types';
-  import McpServersCard from './McpServersCard.svelte';
-  import Button from '../../lib/ui/Button.svelte';
   import HotkeyRecorder from '../../lib/ui/HotkeyRecorder.svelte';
-  import Input from '../../lib/ui/Input.svelte';
   import Select from '../../lib/ui/Select.svelte';
   import Switch from '../../lib/ui/Switch.svelte';
 
   interface DryRunState { flow_id?: string; trace?: Array<{ index: number; kind: string; output: string }>; effects?: string[]; }
-  interface Props { lang: Lang; sub?: string; flows: WorkflowDef[]; flowsPath: string; snippets?: SnippetEntry[]; snippetsPath?: string; dryRes?: DryRunState | null; mcpServers?: McpServerEntry[]; mcpPath?: string; probingMcp?: string; mcpProbe?: McpProbeResult | null; onSaveFlows: (next: WorkflowDef[]) => void; onSaveSnippets?: (next: SnippetEntry[]) => void; onSaveMcp?: (next: McpServerEntry[]) => void; onProbeMcp?: (srv: McpServerEntry) => void; }
+  let {
+    st = undefined, flows = [], snippets = [], mcpServers = [], dryRes = null, mcpProbe = null, probingMcp = '',
+    lang, sub = 'flows', flowsPath, snippetsPath = '', mcpPath = '',
+    onSaveFlows, onSaveSnippets = () => {}, onSaveMcp = () => {}, onProbeMcp = () => {},
+  }: {
+    st?: SettingsRuntimeState; flows?: WorkflowDef[]; snippets?: SnippetEntry[]; mcpServers?: McpServerEntry[];
+    dryRes?: DryRunState | null; mcpProbe?: McpProbeResult | null; probingMcp?: string;
+    lang: Lang; sub?: string; flowsPath: string; snippetsPath?: string; mcpPath?: string;
+    onSaveFlows: (next: WorkflowDef[]) => void; onSaveSnippets?: (next: SnippetEntry[]) => void;
+    onSaveMcp?: (next: McpServerEntry[]) => void; onProbeMcp?: (srv: McpServerEntry) => void;
+  } = $props();
 
-  let { lang, sub = 'flows', flows, flowsPath, snippets = [], snippetsPath = '', dryRes = null, mcpServers = [], mcpPath = '', probingMcp = '', mcpProbe = null, onSaveFlows, onSaveSnippets, onSaveMcp, onProbeMcp }: Props = $props();
+  let fls = $derived(st ? st.flows : flows);
+  let snips = $derived(st ? st.snippets : snippets);
+  let mcps = $derived(st ? st.mcpServers : mcpServers);
+  let mProbe = $derived(st ? st.mcpProbe : mcpProbe);
+  let pMcp = $derived(st ? st.probingMcp : probingMcp);
+  let dr = $derived((st ? st.dryRes : dryRes) as DryRunState | null);
+
   let isEn = $derived(lang === 'en');
+  const t = (zh: string, en: string) => (isEn ? en : zh);
   let hkEditId = $state<string | null>(null), dryId = $state<string | null>(null), drySample = $state('  Tomoyo\n   Shell  '), editingId = $state<string | null>(null);
   let sKw = $state(''), sTitle = $state(''), sTags = $state(''), sTpl = $state(''), sEdit = $state<string | null>(null);
+  let mName = $state(''), mCmd = $state(''), mArgs = $state(''), mEnv = $state(''), mEdit = $state<string | null>(null);
 
   const FLOW_HK_PRESETS: SelectOption[] = ['Alt+Shift+V', 'Alt+Shift+T', 'Alt+Shift+N', 'Alt+Shift+A', 'F2', 'F3'].map((v) => ({ value: v, label: v }));
+  let stepOptions = $derived<SelectOption[]>(STEP_META.map((s) => ({ value: s.value, label: isEn ? s.en : s.zh })));
 
-  const STEP_META = `read_clipboard|读取剪贴板|Read Clipboard|
-capture_region|区域截图|Capture Region|
-capture_ocr|截图并 OCR|Capture & OCR|
-capture_translate|截图并翻译|Capture & Translate|
-trim|首尾去空白|Trim Whitespace|
-single_line|合并为单行|Merge Single Line|
-trim_lines|去除多余空行|Strip Blank Lines|
-uppercase|转为大写|Uppercase|
-lowercase|转为小写|Lowercase|
-url_encode|URL 编码|URL Encode|
-template|模板拼装|Template|例如 [{{date}}] {{text}}
-llm_transform|本地/AI 文本处理|Local / AI Transform|系统提示词
-copy_text|复制到剪贴板|Copy to Clipboard|
-paste_text|直贴回原窗口|Paste to Window|
-launch_translate|多源翻译|Launch Translate|
-save_note|存为本地备忘|Save Local Note|备忘标题（可选）
-open_url|打开网页|Open URL|https://example.com/?q={{text}}
-fill_query|预填启动器指令|Fill Launcher Query|note + 摘录 :: {{text}}
-window_layout|窗口布局预设|Window Layout|left / right / center / max
-if_contains|条件：含关键词|If Contains|error / panic / warn
-fallback|空值/失败兜底|Fallback|兜底文本 ({{input}})
-toast|底部提示|Show Toast|完成提示语`.split('\n').map((r) => {
-    const [value, zh, en, ph] = r.split('|');
-    return { value, zh, en, needsVal: !!ph, ph: ph || '' };
-  });
+  let draftName = $state(''), draftKeyword = $state(''), draftDesc = $state('');
+  let draftSteps = $state<WorkflowStep[]>([{ kind: 'read_clipboard', value: '' }, { kind: 'single_line', value: '' }, { kind: 'copy_text', value: '' }]);
 
-  let stepOptions = $derived<SelectOption[]>(
-    STEP_META.map((s) => ({ value: s.value, label: isEn ? s.en : s.zh }))
-  );
+  const stepMeta = (kind: string) => STEP_META.find((s) => s.value === kind);
+  const stepLabel = (kind: string) => { const m = stepMeta(kind); return m ? (isEn ? m.en : m.zh) : kind; };
+  const hasTemplateFlow = (tplId: string) => { const low = tplId.toLowerCase(); return fls.some((f) => { const fid = f.id.toLowerCase(); return fid === low || fid.startsWith(`${low}_`); }); };
 
-  let draftName = $state('');
-  let draftKeyword = $state('');
-  let draftDesc = $state('');
-  let draftSteps = $state<WorkflowStep[]>([
-    { kind: 'read_clipboard', value: '' },
-    { kind: 'single_line', value: '' },
-    { kind: 'copy_text', value: '' },
-  ]);
-
-  function stepLabel(kind: string): string {
-    const m = STEP_META.find((s) => s.value === kind);
-    return m ? (isEn ? m.en : m.zh) : kind;
-  }
-
-  function stepNeedsValue(kind: string): { needs: boolean; ph: string } {
-    const m = STEP_META.find((s) => s.value === kind);
-    return { needs: !!m?.needsVal, ph: m?.ph || '' };
-  }
-
-  function toggleEnabled(idx: number, val: boolean) {
-    const next = flows.map((f, i) => (i === idx ? { ...f, enabled: val } : f));
-    onSaveFlows(next);
-  }
-
-  function updateFlowHotkey(idx: number, spec: string) {
-    const next = flows.map((f, i) => (i === idx ? { ...f, hotkey: spec.trim() } : f));
-    onSaveFlows(next);
-  }
-
-  function togglePinSuperPanel(idx: number) {
-    const next = flows.map((f, i) => (i === idx ? { ...f, pin_to_super_panel: !f.pin_to_super_panel } : f));
-    onSaveFlows(next);
-  }
-
-  function removeFlow(idx: number) {
-    const next = flows.filter((_, i) => i !== idx);
-    onSaveFlows(next);
-  }
-
-  function addDraftStep() {
-    if (draftSteps.length >= 12) return;
-    draftSteps = [...draftSteps, { kind: 'trim', value: '' }];
-  }
-
-  function updateDraftStep(idx: number, patch: Partial<WorkflowStep>) {
-    draftSteps = draftSteps.map((s, i) => (i === idx ? { ...s, ...patch } : s));
-  }
-
+  function updateDraftStep(idx: number, patch: Partial<WorkflowStep>) { draftSteps = draftSteps.map((s, i) => (i === idx ? { ...s, ...patch } : s)); }
   function moveDraftStep(idx: number, delta: number) {
     const to = idx + delta;
     if (to < 0 || to >= draftSteps.length) return;
-    const copy = [...draftSteps];
-    const [picked] = copy.splice(idx, 1);
-    copy.splice(to, 0, picked!);
-    draftSteps = copy;
+    const copy = [...draftSteps], [picked] = copy.splice(idx, 1);
+    copy.splice(to, 0, picked!); draftSteps = copy;
   }
-
-  function removeDraftStep(idx: number) {
-    if (draftSteps.length <= 1) return;
-    draftSteps = draftSteps.filter((_, i) => i !== idx);
-  }
-
   function editFlow(f: WorkflowDef) {
-    editingId = f.id;
-    draftName = f.name; draftKeyword = f.keyword; draftDesc = f.description;
+    editingId = f.id; draftName = f.name; draftKeyword = f.keyword; draftDesc = f.description;
     draftSteps = f.steps.length ? f.steps.map((s) => ({ kind: s.kind, value: s.value || '' })) : [{ kind: 'read_clipboard', value: '' }];
   }
-
-  function runDry(f: WorkflowDef) {
-    postHost({ cmd: 'dry_run_flow', flow: $state.snapshot(f), sample_clip: drySample });
-  }
+  const runDry = (f: WorkflowDef) => postHost({ cmd: 'dry_run_flow', flow: $state.snapshot(f), sample_clip: drySample });
 
   function createFlow() {
     const name = draftName.trim();
-    if (!name || draftSteps.length === 0) return;
+    if (!name || !draftSteps.length) return;
     const baseKw = (draftKeyword.trim() || name).toLowerCase().replace(/[^a-z0-9_-]/g, '');
     const id = editingId || `custom_${baseKw || 'flow'}_${Date.now().toString(36).slice(-4)}`;
-    const prev = flows.find((f) => f.id === editingId);
+    const prev = fls.find((f) => f.id === editingId);
     const nextFlow: WorkflowDef = {
       id, name, keyword: draftKeyword.trim().toLowerCase(), hotkey: prev?.hotkey || '',
       description: draftDesc.trim(), enabled: prev ? prev.enabled : true, pin_to_super_panel: !!prev?.pin_to_super_panel,
       steps: draftSteps.map((s) => ({ kind: s.kind, value: (s.value || '').trim() })),
     };
-    onSaveFlows(editingId ? flows.map((f) => (f.id === editingId ? nextFlow : f)) : [...flows, nextFlow]);
-    editingId = null; draftName = ''; draftKeyword = ''; draftDesc = '';
+    onSaveFlows(editingId ? fls.map((f) => (f.id === editingId ? nextFlow : f)) : [...fls, nextFlow]);
+    editingId = null; draftName = draftKeyword = draftDesc = '';
   }
+
   function saveSnippet() {
-    const k = sKw.trim(), t = sTpl.trim();
-    if (!k || !t || !onSaveSnippets) return;
-    const row: SnippetEntry = { keyword: k, title: sTitle.trim() || k, tags: sTags.split(',').map((x) => x.trim()).filter(Boolean), template: t };
-    onSaveSnippets(sEdit ? snippets.map((s) => (s.keyword === sEdit ? row : s)) : [...snippets.filter((s) => s.keyword.toLowerCase() !== k.toLowerCase()), row]);
-    sEdit = null; sKw = ''; sTitle = ''; sTags = ''; sTpl = '';
+    const k = sKw.trim(), tp = sTpl.trim();
+    if (!k || !tp) return;
+    const row: SnippetEntry = { keyword: k, title: sTitle.trim() || k, tags: sTags.split(',').map((x) => x.trim()).filter(Boolean), template: tp };
+    onSaveSnippets(sEdit ? snips.map((s) => (s.keyword === sEdit ? row : s)) : [...snips.filter((s) => s.keyword.toLowerCase() !== k.toLowerCase()), row]);
+    sEdit = null; sKw = sTitle = sTags = sTpl = '';
+  }
+
+  function saveMcpServer() {
+    const n = mName.trim(), c = mCmd.trim();
+    if (!n || !c) return;
+    let args: string[] = [];
+    const at = mArgs.trim();
+    if (at.startsWith('[')) { try { const p = JSON.parse(at); if (Array.isArray(p)) args = p.map(String).filter(Boolean); } catch {} }
+    if (!args.length && at) args = at.split(/\s+/).filter(Boolean);
+    const env: Record<string, string> = {};
+    for (const part of mEnv.split(/[;\n]+/)) { const i = part.indexOf('='); if (i > 0) env[part.slice(0, i).trim()] = part.slice(i + 1).trim(); }
+    const prev = mEdit ? mcps.find((s) => s.name.toLowerCase() === mEdit!.toLowerCase()) : undefined;
+    const row: McpServerEntry = { name: n, command: c, args, env, enabled: prev ? prev.enabled : true };
+    onSaveMcp([...mcps.filter((s) => s.name.toLowerCase() !== (mEdit || n).toLowerCase() && s.name.toLowerCase() !== n.toLowerCase()), row]);
+    mEdit = null; mName = mCmd = mArgs = mEnv = '';
   }
 </script>
 
-{#snippet tomlDev(path: string, file: string, attr: string)}
-  {#if path}
-    <details class="t-card adv-details" style="margin-top:12px" data-flows-dev={attr === 'flows' ? '' : undefined} data-snippets-dev={attr === 'snippets' ? '' : undefined}>
-      <summary class="adv-sum"><span class="adv-sum-left">{isEn ? 'Advanced / Developer Options' : '高级 / 开发者选项'}</span></summary>
-      <div class="adv-body slot-head">
-        <span class="t-desc mono">{path}</span>
-        <Button variant="secondary" size="sm" onclick={() => postHost({ cmd: 'open_path', path })}><Icon name="FileCode" size={13} />{file}</Button>
-      </div>
-    </details>
-  {/if}
+{#snippet tomlDev(path: string, file: string, attr: string, cmd: 'open_path' | 'reveal_path' = 'open_path')}
+  <details class="t-card adv-details" style="margin-top:12px" data-flows-dev={attr === 'flows' ? '' : undefined} data-snippets-dev={attr === 'snippets' ? '' : undefined} data-mcp-dev={attr === 'mcp' ? '' : undefined}>
+    <summary class="adv-sum"><span class="adv-sum-left">{t('高级 / 开发者选项', 'Advanced / Developer Options')}</span></summary>
+    <div class="adv-body slot-head">
+      <span class="t-desc mono">{path || file}</span>
+      {#if path}<button class="t-btn t-btn-secondary t-btn-sm" onclick={() => postHost({ cmd, path })}><Icon name={cmd === 'reveal_path' ? 'FolderOpen' : 'FileCode'} />{file}</button>{/if}
+    </div>
+  </details>
 {/snippet}
 
 {#if sub === 'mcp'}
-  <McpServersCard {lang} servers={mcpServers} {mcpPath} probingName={probingMcp} probeResult={mcpProbe} onSaveServers={(n) => onSaveMcp?.(n)} onProbeServer={(s) => onProbeMcp?.(s)} />
-{:else if sub === 'snippets'}
-  <div class="tab-head">
-    <h2>{isEn ? 'Snippets (snip)' : '快捷短语与模板 (snip)'}</h2>
-    <p class="tab-lead">{isEn ? 'Type a trigger keyword to expand frequent text, dates, or clipboard content.' : '输入触发词快速展开常用文本、当前日期或剪贴板内容。'}</p>
+  <div class="tab-head"><h2>{t('MCP 外部工具服务', 'MCP Tool Services')}</h2><p class="tab-lead">{t('连接本地文件、Git 或数据库工具，仅在调用时按需启动。', 'Connect local tools on demand (0 MB idle).')}</p></div>
+  <div class="t-card mcp-list">
+    {#if !mcps.length}<div class="empty-msg">{t('暂无 MCP 服务，可在下方添加。', 'No MCP servers configured.')}</div>
+    {:else}{#each mcps as s (s.name)}
+      <div class="mcp-item"><div class="mcp-row {s.enabled ? '' : 'is-off'}">
+        <div class="mcp-main">
+          <div class="mcp-top">
+            <Icon name="Zap" size={14} class="mcp-ico" /><span class="t-label">{s.name}</span>
+            <span class="t-pill mono">{s.command} {(s.args || []).join(' ')}</span>
+            {#if Object.keys(s.env || {}).length}<span class="t-pill">{Object.keys(s.env).length} env</span>{/if}
+          </div>
+          {#if mProbe && mProbe.name.toLowerCase() === s.name.toLowerCase()}
+            <div class="mcp-probe {mProbe.ok ? '' : 'is-bad'}">
+              <div class="mcp-phead"><Icon name={mProbe.ok ? 'CheckCircle2' : 'AlertCircle'} /><span>{mProbe.message}</span>{#if mProbe.elapsed_ms !== undefined}<span class="t-pill">{mProbe.elapsed_ms} ms</span>{/if}</div>
+              {#if mProbe.tools?.length}<div class="tool-chips">{#each mProbe.tools as tl (tl.name)}<span class="t-pill mono" title={tl.description || ''}>{tl.name}</span>{/each}</div>{/if}
+            </div>
+          {/if}
+        </div>
+        <div class="mcp-ops">
+          <button class="cfg-pill" disabled={pMcp === s.name} onclick={() => onProbeMcp(s)}>{pMcp === s.name ? '…' : t('测试连通', 'Probe')}</button>
+          <button class="hk-pill" onclick={() => { mEdit = s.name; mName = s.name; mCmd = s.command; mArgs = (s.args || []).join(' '); mEnv = Object.entries(s.env || {}).map(([k, v]) => `${k}=${v}`).join('; '); }}>{t('编辑', 'Edit')}</button>
+          <Switch checked={s.enabled} onchange={(v) => onSaveMcp(mcps.map((r) => (r.name === s.name ? { ...r, enabled: v } : r)))} />
+          <button class="hk-pill" onclick={() => onSaveMcp(mcps.filter((r) => r.name !== s.name))}>×</button>
+        </div>
+      </div></div>
+    {/each}{/if}
   </div>
+  <div class="t-card mcp-form" style="margin-top:12px">
+    <div class="form-title">{mEdit ? `${t('编辑：', 'Edit: ')}${mEdit}` : t('添加 MCP 工具服务', 'Add MCP Tool Server')}</div>
+    <div class="form-grid"><input class="s-inp" bind:value={mName} placeholder={t('服务名 (filesystem)', 'Name (filesystem)')} style="font-family:inherit" /><input class="s-inp" bind:value={mCmd} placeholder={t('命令 (npx / uvx)', 'Command (npx / uvx)')} /></div>
+    <div class="form-grid"><input class="s-inp" bind:value={mArgs} placeholder={t('参数（空格分隔）', 'Args')} /><input class="s-inp" bind:value={mEnv} placeholder={t('环境变量 KEY=VAL', 'Env KEY=VAL')} /></div>
+    <div class="form-foot">
+      <div>{#if mEdit}<button class="t-btn t-btn-ghost t-btn-sm" onclick={() => { mEdit = null; mName = mCmd = mArgs = mEnv = ''; }}>{t('取消', 'Cancel')}</button>{/if}</div>
+      <button class="t-btn t-btn-primary t-btn-sm" disabled={!mName.trim() || !mCmd.trim()} onclick={saveMcpServer}><Icon name="Plus" />{mEdit ? t('保存修改', 'Update') : t('添加服务', 'Save')}</button>
+    </div>
+  </div>
+  {@render tomlDev(mcpPath, 'mcp.toml', 'mcp', 'reveal_path')}
+{:else if sub === 'snippets'}
+  <div class="tab-head"><h2>{t('快捷短语与模板 (snip)', 'Snippets (snip)')}</h2><p class="tab-lead">{t('输入触发词快速展开常用文本、日期或剪贴板内容。', 'Expand frequent text, dates, or clipboard content.')}</p></div>
   <div class="t-card flow-list">
-    {#if snippets.length === 0}<div class="empty-msg">{isEn ? 'No snippets yet.' : '暂无短语，可在下方录入。'}</div>
-    {:else}{#each snippets as s}
+    {#if !snips.length}<div class="empty-msg">{t('暂无短语，可在下方录入。', 'No snippets yet.')}</div>
+    {:else}{#each snips as s}
       <div class="flow-item"><div class="flow-row">
         <div class="flow-main"><div class="flow-top"><span class="t-pill">{s.keyword}</span><span class="t-label">{s.title}</span>{#each s.tags || [] as tg}<span class="t-pill">#{tg}</span>{/each}</div><div class="t-desc mono">{s.template}</div></div>
-        <div class="flow-ops"><button type="button" class="hk-pill" onclick={() => { sEdit = s.keyword; sKw = s.keyword; sTitle = s.title; sTags = (s.tags || []).join(', '); sTpl = s.template; }}>{isEn ? 'Edit' : '编辑'}</button><button type="button" class="hk-pill" onclick={() => onSaveSnippets?.(snippets.filter((x) => x.keyword !== s.keyword))}>×</button></div>
+        <div class="flow-ops"><button class="hk-pill" onclick={() => { sEdit = s.keyword; sKw = s.keyword; sTitle = s.title; sTags = (s.tags || []).join(', '); sTpl = s.template; }}>{t('编辑', 'Edit')}</button><button class="hk-pill" onclick={() => onSaveSnippets(snips.filter((x) => x.keyword !== s.keyword))}>×</button></div>
       </div></div>
     {/each}{/if}
   </div>
   <div class="t-card creator" style="margin-top:14px">
-    <div class="creator-title">{sEdit ? (isEn ? `Edit: ${sEdit}` : `编辑：${sEdit}`) : (isEn ? 'Add Snippet' : '快速录入短语')}</div>
-    <div class="creator-grid">
-      <Input size="sm" bind:value={sKw} placeholder={isEn ? 'Keyword (sig)' : '触发词 (sig)'} />
-      <Input size="sm" bind:value={sTitle} placeholder={isEn ? 'Title' : '标题'} />
-    </div>
-    <Input size="sm" bind:value={sTags} placeholder={isEn ? 'Tags (mail,work)' : '标签 (逗号分隔)'} />
-    <Input size="sm" mono bind:value={sTpl} placeholder={isEn ? 'Template body' : '模板 ({{date}} / {{clipboard}})'} />
-    <div class="chip-grid">{#each ['{{date}}', '{{datetime}}', '{{unix}}', '{{uuid}}', '{{clipboard}}'] as v}<button type="button" class="hk-pill" onclick={() => (sTpl = sTpl ? `${sTpl} ${v}` : v)}>+{v}</button>{/each}</div>
+    <div class="creator-title">{sEdit ? `${t('编辑：', 'Edit: ')}${sEdit}` : t('快速录入短语', 'Add Snippet')}</div>
+    <div class="creator-grid"><input class="s-inp" bind:value={sKw} placeholder={t('触发词 (sig)', 'Keyword (sig)')} style="font-family:inherit" /><input class="s-inp" bind:value={sTitle} placeholder={t('标题', 'Title')} style="font-family:inherit" /></div>
+    <input class="s-inp" bind:value={sTags} placeholder={t('标签 (逗号分隔)', 'Tags (mail,work)')} style="font-family:inherit" />
+    <input class="s-inp" bind:value={sTpl} placeholder={t('模板 ({{date}} / {{clipboard}})', 'Template body')} />
+    <div class="chip-grid">{#each ['{{date}}', '{{datetime}}', '{{unix}}', '{{uuid}}', '{{clipboard}}'] as v}<button class="hk-pill" onclick={() => (sTpl = sTpl ? `${sTpl} ${v}` : v)}>+{v}</button>{/each}</div>
     <div class="creator-foot">
-      {#if sEdit}<button type="button" class="hk-pill" onclick={() => { sEdit = null; sKw = ''; sTitle = ''; sTags = ''; sTpl = ''; }}>{isEn ? 'Cancel' : '取消'}</button>{:else}<span></span>{/if}
-      <button type="button" class="hk-pill is-bound" disabled={!sKw.trim() || !sTpl.trim()} onclick={saveSnippet}>{sEdit ? (isEn ? 'Update' : '保存') : (isEn ? 'Add' : '录入并重载')}</button>
+      {#if sEdit}<button class="hk-pill" onclick={() => { sEdit = null; sKw = sTitle = sTags = sTpl = ''; }}>{t('取消', 'Cancel')}</button>{:else}<span></span>{/if}
+      <button class="hk-pill is-bound" disabled={!sKw.trim() || !sTpl.trim()} onclick={saveSnippet}>{sEdit ? t('保存', 'Update') : t('录入并重载', 'Add')}</button>
     </div>
   </div>
-  {@render tomlDev(snippetsPath, 'snippets.toml', 'snippets')}
+  {#if snippetsPath}{@render tomlDev(snippetsPath, 'snippets.toml', 'snippets')}{/if}
 {:else}
-<div class="tab-head">
-  <h2>{tr(lang, 'h_flows')}</h2>
-  <p class="tab-lead">{tr(lang, 'lead_flows')}</p>
-</div>
+  <div class="tab-head"><h2>{tr(lang, 'h_flows')}</h2><p class="tab-lead">{tr(lang, 'lead_flows')}</p></div>
+  <div class="t-card packs-card" data-flow-templates>
+    <div class="packs-head"><div><div class="t-label">{t('一键场景模板（免手工拼装）', 'One-Click Scenario Templates')}</div><div class="t-desc">{t('精选高频自动化场景，点击「一键添加」即刻写入工作流并热重载生效。', 'Add ready-to-run workflows instantly; bind a shortcut or run by keyword.')}</div></div></div>
+    <div class="tpl-grid">
+      {#each FLOW_SCENARIO_TEMPLATES as tpl (tpl.id)}
+        {@const added = hasTemplateFlow(tpl.id)}
+        <div class="pack-item" data-flow-tpl={tpl.id}>
+          <div class="pack-top"><span class="pack-name">{isEn ? tpl.enName : tpl.zhName}</span><span class="t-pill {added ? 'is-ok' : ''}">{added ? t('✓ 已添加', '✓ Added') : tpl.keyword}</span></div>
+          <div class="pack-desc">{isEn ? tpl.enDesc : tpl.zhDesc}</div>
+          <div class="tpl-foot">
+            <div class="step-chain" style="margin-top:0">{#each tpl.steps(isEn) as stp, si}{#if si > 0}<span>→</span>{/if}<span class="step-chip">{stepLabel(stp.kind)}</span>{/each}</div>
+            <button class="cfg-pill is-pri" disabled={fls.length >= 32} data-add-flow-tpl={tpl.id} onclick={() => { const next = appendFlowFromTemplate(tpl.id, fls, lang); if (next.length !== fls.length) onSaveFlows(next); }}><Icon name="Plus" size={11} />{t('一键添加', 'One-Click Add')}</button>
+          </div>
+        </div>
+      {/each}
+    </div>
+  </div>
 
-<div class="t-card flow-list">
-  {#if flows.length === 0}
-    <div class="empty-msg">{isEn ? 'No workflows configured yet.' : '暂无工作流，可在下方创建自定义动作管道。'}</div>
-  {:else}
-    {#each flows as f, i}
+  <div class="t-card flow-list">
+    {#if !fls.length}<div class="empty-msg">{t('暂无工作流，可在上方一键添加场景模板或在下方新建。', 'No workflows configured yet.')}</div>
+    {:else}{#each fls as f, i}
       {@const editingHk = hkEditId === f.id}
       <div class="flow-item">
         <div class="flow-row {f.enabled ? '' : 'is-off'}">
           <div class="flow-main">
             <div class="flow-top">
-              <Icon name="Workflow" size={14} class="flow-ico" />
-              <span class="t-label">{f.name}</span>
+              <Icon name="Workflow" size={14} class="flow-ico" /><span class="t-label">{f.name}</span>
               {#if f.keyword}<span class="t-pill">{f.keyword}</span>{/if}
-              <button
-                type="button"
-                class="hk-pill {f.hotkey || editingHk ? 'is-bound' : ''}"
-                data-flow-hk={f.id}
-                onclick={() => (hkEditId = editingHk ? null : f.id)}
-              >
-                <Icon name="Keyboard" size={11} />
-                <span>{f.hotkey || (isEn ? 'Bind Hotkey' : '绑定全局热键')}</span>
-              </button>
+              <button class="hk-pill {f.hotkey || editingHk ? 'is-bound' : ''}" data-flow-hk={f.id} onclick={() => (hkEditId = editingHk ? null : f.id)}><Icon name="Keyboard" size={11} /><span>{f.hotkey || t('绑定全局热键', 'Bind Hotkey')}</span></button>
             </div>
             {#if f.description}<div class="t-desc">{f.description}</div>{/if}
-            <div class="step-chain">
-              {#each f.steps as s, si}
-                {#if si > 0}<span class="arrow">→</span>{/if}
-                <span class="step-chip">{stepLabel(s.kind)}</span>
-              {/each}
-            </div>
+            <div class="step-chain">{#each f.steps as s, si}{#if si > 0}<span>→</span>{/if}<span class="step-chip">{stepLabel(s.kind)}</span>{/each}</div>
           </div>
           <div class="flow-ops">
-            <button type="button" class="hk-pill {f.pin_to_super_panel ? 'is-bound' : ''}" title={isEn ? 'Pin to Super Panel (max 2)' : '固定到超级面板快捷项（最多 2 项）'} onclick={() => togglePinSuperPanel(i)}>⚡ {isEn ? 'SP' : '超级面板'}</button>
-            <button type="button" class="hk-pill" onclick={() => { dryId = dryId === f.id ? null : f.id; if (dryId === f.id) runDry(f); }}>{isEn ? 'Dry' : '试跑'}</button>
-            <button type="button" class="hk-pill" onclick={() => editFlow(f)}>{isEn ? 'Edit' : '编辑'}</button>
-            <Switch checked={f.enabled} ariaLabel={f.name} onchange={(v) => toggleEnabled(i, v)} />
-            <Button variant="ghost" size="sm" onclick={() => removeFlow(i)}>
-              <Icon name="Trash2" size={13} />
-            </Button>
+            <button class="hk-pill {f.pin_to_super_panel ? 'is-bound' : ''}" onclick={() => onSaveFlows(fls.map((x, k) => (k === i ? { ...x, pin_to_super_panel: !x.pin_to_super_panel } : x)))}>⚡ {t('超级面板', 'SP')}</button>
+            <button class="hk-pill" onclick={() => { dryId = dryId === f.id ? null : f.id; if (dryId === f.id) runDry(f); }}>{t('试跑', 'Dry')}</button>
+            <button class="hk-pill" onclick={() => editFlow(f)}>{t('编辑', 'Edit')}</button>
+            <Switch checked={f.enabled} ariaLabel={f.name} onchange={(v) => onSaveFlows(fls.map((x, k) => (k === i ? { ...x, enabled: v } : x)))} />
+            <button class="t-btn t-btn-ghost t-btn-sm" onclick={() => onSaveFlows(fls.filter((_, k) => k !== i))}><Icon name="Trash2" /></button>
           </div>
         </div>
         {#if dryId === f.id}
           <div class="hk-drawer" style="flex-direction:column;align-items:stretch;gap:6px">
             <div style="display:flex;align-items:center;gap:8px">
-              <input class="t-chip" style="flex:1;text-align:left;cursor:text" value={drySample} oninput={(e) => (drySample = (e.currentTarget as HTMLInputElement).value)} placeholder={isEn ? 'Sample clipboard…' : '测试输入/剪贴板…'} />
-              <button type="button" class="hk-pill is-bound" onclick={() => runDry(f)}>{isEn ? 'Run' : '执行'}</button>
+              <input class="t-chip" style="flex:1;text-align:left;cursor:text" bind:value={drySample} placeholder={t('测试输入/剪贴板…', 'Sample clipboard…')} />
+              <button class="hk-pill is-bound" onclick={() => runDry(f)}>{t('执行', 'Run')}</button>
             </div>
-            {#if dryRes && dryRes.flow_id === f.id}
-              <div class="t-desc mono">
-                {#each dryRes.trace || [] as t}<div>[{t.index}] {t.kind} → {t.output}</div>{/each}
-                {#if (dryRes.effects || []).length > 0}<div>{isEn ? 'Skipped:' : '预期副作用:'} {(dryRes.effects || []).join(' · ')}</div>{/if}
-              </div>
+            {#if dr && dr.flow_id === f.id}
+              <div class="t-desc mono">{#each dr.trace || [] as trc}<div>[{trc.index}] {trc.kind} → {trc.output}</div>{/each}{#if dr.effects?.length}<div>{t('预期副作用:', 'Skipped:')} {dr.effects.join(' · ')}</div>{/if}</div>
             {/if}
           </div>
         {/if}
         {#if editingHk}
           <div class="hk-drawer" data-flow-hk-drawer={f.id}>
-            <div class="t-desc">{isEn ? 'Triggers this workflow directly without opening launcher (auto-avoids fullscreen apps).' : '按下即直接静默触发该工作流（自动继承全屏/远程桌面避让与冲突接管）。'}</div>
-            <HotkeyRecorder
-              {lang}
-              value={f.hotkey || ''}
-              presets={FLOW_HK_PRESETS}
-              allowDisable={true}
-              disabledLabel={isEn ? 'Unbound' : '未绑定'}
-              onchange={(spec) => updateFlowHotkey(i, spec)}
-            />
+            <div class="t-desc">{t('按下直接静默触发（自动继承全屏/远控避让）。', 'Triggers directly (auto-avoids fullscreen apps).')}</div>
+            <HotkeyRecorder {lang} value={f.hotkey || ''} presets={FLOW_HK_PRESETS} allowDisable={true} disabledLabel={t('未绑定', 'Unbound')} onchange={(spec) => onSaveFlows(fls.map((x, k) => (k === i ? { ...x, hotkey: spec.trim() } : x)))} />
           </div>
         {/if}
       </div>
-    {/each}
-  {/if}
-</div>
-
-<div class="t-card creator" style="margin-top:14px">
-  <div class="creator-title">{isEn ? 'Create Action Workflow' : '新建动作工作流'}</div>
-  <div class="creator-grid">
-    <Input size="sm" bind:value={draftName} placeholder={isEn ? 'Flow name (e.g. Clean & Copy)' : '工作流名称（如 剪贴板大写复制）'} />
-    <Input size="sm" bind:value={draftKeyword} placeholder={isEn ? 'Trigger keyword (optional, e.g. upper)' : '快捷触发词（可选，如 upper）'} />
-  </div>
-  <Input size="sm" bind:value={draftDesc} placeholder={isEn ? 'Short description (optional)' : '简要说明（可选）'} />
-
-  <div class="steps-editor">
-    {#each draftSteps as step, idx}
-      {@const info = stepNeedsValue(step.kind)}
-      <div class="step-edit-row">
-        <span class="step-num">#{idx + 1}</span>
-        <Select
-          size="sm"
-          minWidth="156px"
-          value={step.kind}
-          options={stepOptions}
-          onchange={(k) => updateDraftStep(idx, { kind: k })}
-        />
-        {#if info.needs}
-          <div class="step-val">
-            <Input
-              size="sm"
-              value={step.value || ''}
-              placeholder={info.ph}
-              oninput={(v) => updateDraftStep(idx, { value: v })}
-            />
-          </div>
-        {/if}
-        {#if draftSteps.length > 1}
-          <button type="button" class="hk-pill" disabled={idx === 0} onclick={() => moveDraftStep(idx, -1)}>↑</button>
-          <button type="button" class="hk-pill" disabled={idx === draftSteps.length - 1} onclick={() => moveDraftStep(idx, 1)}>↓</button>
-          <Button variant="ghost" size="sm" onclick={() => removeDraftStep(idx)}>
-            <Icon name="Trash2" size={12} />
-          </Button>
-        {/if}
-      </div>
-    {/each}
+    {/each}{/if}
   </div>
 
-  <div class="creator-foot">
-    <Button variant="secondary" size="sm" onclick={addDraftStep}>
-      <Icon name="Plus" size={13} />
-      {isEn ? 'Add Step' : '追加步骤'}
-    </Button>
-    <Button variant="primary" size="sm" class="btn-add-flow" disabled={!draftName.trim()} onclick={createFlow}>
-      <Icon name="Plus" size={13} />
-      {isEn ? 'Save Workflow' : '保存并热重载'}
-    </Button>
+  <div class="t-card creator" style="margin-top:14px">
+    <div class="creator-title">{t('新建动作工作流', 'Create Action Workflow')}</div>
+    <div class="creator-grid"><input class="s-inp" bind:value={draftName} placeholder={t('工作流名称', 'Flow name')} style="font-family:inherit" /><input class="s-inp" bind:value={draftKeyword} placeholder={t('快捷触发词（可选）', 'Keyword (optional)')} /></div>
+    <input class="s-inp" bind:value={draftDesc} placeholder={t('简要说明（可选）', 'Description (optional)')} style="font-family:inherit" />
+    <div class="steps-editor">
+      {#each draftSteps as step, idx}
+        {@const m = stepMeta(step.kind)}
+        <div class="step-edit-row">
+          <span class="step-num">#{idx + 1}</span>
+          <Select size="sm" minWidth="156px" value={step.kind} options={stepOptions} onchange={(k) => updateDraftStep(idx, { kind: k })} />
+          {#if m?.needsVal}<div class="step-val"><input class="s-inp" value={step.value || ''} placeholder={m.ph} oninput={(e) => updateDraftStep(idx, { value: (e.currentTarget as HTMLInputElement).value })} /></div>{/if}
+          {#if draftSteps.length > 1}
+            <button class="hk-pill" disabled={idx === 0} onclick={() => moveDraftStep(idx, -1)}>↑</button>
+            <button class="hk-pill" disabled={idx === draftSteps.length - 1} onclick={() => moveDraftStep(idx, 1)}>↓</button>
+            <button class="t-btn t-btn-ghost t-btn-sm" onclick={() => { if (draftSteps.length > 1) draftSteps = draftSteps.filter((_, i) => i !== idx); }}><Icon name="Trash2" size={12} /></button>
+          {/if}
+        </div>
+      {/each}
+    </div>
+    <div class="creator-foot">
+      <button class="t-btn t-btn-secondary t-btn-sm" onclick={() => { if (draftSteps.length < 12) draftSteps = [...draftSteps, { kind: 'trim', value: '' }]; }}><Icon name="Plus" />{t('追加步骤', 'Add Step')}</button>
+      <button class="t-btn t-btn-primary t-btn-sm btn-add-flow" disabled={!draftName.trim()} onclick={createFlow}><Icon name="Plus" />{t('保存并热重载', 'Save Workflow')}</button>
+    </div>
   </div>
-</div>
-{@render tomlDev(flowsPath, 'flows.toml', 'flows')}
+  {#if flowsPath}{@render tomlDev(flowsPath, 'flows.toml', 'flows')}{/if}
 {/if}
-

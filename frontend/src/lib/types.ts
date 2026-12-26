@@ -1,32 +1,16 @@
 export interface HotkeySlotStatus {
-  spec: string;
-  active: string;
-  ok: boolean;
-  disabled: boolean;
-  overridden?: boolean;
-  reason: string;
+  spec: string; active: string; ok: boolean; disabled: boolean; overridden?: boolean; reason: string;
 }
 
 export interface HotkeyHealthReport {
-  main?: HotkeySlotStatus;
-  clipboard?: HotkeySlotStatus;
-  translate?: HotkeySlotStatus;
-  capture?: HotkeySlotStatus;
-  pin?: HotkeySlotStatus;
-  ocr?: HotkeySlotStatus;
-  record?: HotkeySlotStatus;
-  plugins?: Record<string, HotkeySlotStatus>;
-  updated_at_unix?: number;
+  main?: HotkeySlotStatus; clipboard?: HotkeySlotStatus; translate?: HotkeySlotStatus;
+  capture?: HotkeySlotStatus; pin?: HotkeySlotStatus; ocr?: HotkeySlotStatus; record?: HotkeySlotStatus;
+  plugins?: Record<string, HotkeySlotStatus>; updated_at_unix?: number;
 }
 
 export interface SuspectProcess {
-  process_name: string;
-  pid: number;
-  exe_path: string;
-  reason: string;
-  confidence: 'high' | 'medium' | string;
-  remediation?: string;
-  can_terminate?: boolean;
+  process_name: string; pid: number; exe_path: string; reason: string;
+  confidence: 'high' | 'medium' | string; remediation?: string; can_terminate?: boolean;
 }
 
 export interface HotkeyAuditItem {
@@ -37,63 +21,28 @@ export interface HotkeyAuditItem {
 }
 
 export interface HotkeyAuditReport {
-  items: HotkeyAuditItem[];
-  recommended_free: Record<string, string[]>;
-  total_probed: number;
-  external_occupied: number;
-  conflicts: number;
-  overridden?: number;
+  items: HotkeyAuditItem[]; recommended_free: Record<string, string[]>;
+  total_probed: number; external_occupied: number; conflicts: number; overridden?: number;
 }
 
 export interface LiveProbeResult {
-  spec: string;
-  found: boolean;
-  is_free?: boolean;
-  confidence?: 'confirmed' | 'likely' | 'none' | string;
-  pid: number;
-  process_name: string;
-  window_title: string;
-  exe_path: string;
-  detail: string;
+  spec: string; found: boolean; is_free?: boolean; confidence?: 'confirmed' | 'likely' | 'none' | string;
+  pid: number; process_name: string; window_title: string; exe_path: string; detail: string;
 }
 
-export interface WebSearchEngine {
-  keyword: string;
-  name: string;
-  url: string;
-}
+export interface WebSearchEngine { keyword: string; name: string; url: string; }
 
 export interface CustomFilterTab {
-  id: string;
-  label: string;
-  tag: string;
-  extensions: string[];
-  everything_expr: string;
-  enabled: boolean;
+  id: string; label: string; tag: string; extensions: string[]; everything_expr: string; enabled: boolean;
 }
 
 export interface TypographyConfig {
-  font_family: string;
-  title_weight: number;
-  subtitle_weight: number;
-  title_size: number;
+  font_family: string; title_weight: number; subtitle_weight: number; title_size: number;
 }
 
 export interface CaptureToolHotkeys {
-  rect: string;
-  ellipse: string;
-  arrow: string;
-  pen: string;
-  highlighter: string;
-  mosaic: string;
-  step: string;
-  text: string;
-  scroll: string;
-  pin: string;
-  ocr: string;
-  ocr_copy: string;
-  translate: string;
-  record: string;
+  rect: string; ellipse: string; arrow: string; pen: string; highlighter: string; mosaic: string; step: string;
+  text: string; scroll: string; pin: string; ocr: string; ocr_copy: string; translate: string; record: string;
 }
 
 export interface SuperPanelConfig {
@@ -346,6 +295,28 @@ export interface SelectOption {
   value: string;
   label: string;
   hint?: string;
+}
+
+export interface ConfigSnapshotInfo {
+  id: string;
+  created_at_unix: number;
+  created_at_ms?: number;
+  size_bytes: number;
+}
+
+export interface SyncSectionDiff {
+  id: string;
+  title: string;
+  summary: string;
+}
+
+export interface SyncDiffPreview {
+  sync_dir: string;
+  remote_exists: boolean;
+  remote_modified_unix?: number | null;
+  in_sync: boolean;
+  changed_sections: SyncSectionDiff[];
+  snapshots: ConfigSnapshotInfo[];
 }
 
 export interface ContextMenuItem {

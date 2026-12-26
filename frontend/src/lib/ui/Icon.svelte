@@ -1,28 +1,6 @@
 <script lang="ts">
   import { ICON_NODES, type IconName } from './iconNodes';
-
-  interface Props {
-    name: IconName;
-    size?: number;
-    strokeWidth?: number;
-    class?: string;
-  }
-
-  let { name, size = 16, strokeWidth = 2, class: className = '' }: Props = $props();
+  let { name, size = 13, class: cls = '' }: { name: IconName; size?: number; class?: string } = $props();
 </script>
 
-<svg
-  xmlns="http://www.w3.org/2000/svg"
-  width={size}
-  height={size}
-  viewBox="0 0 24 24"
-  fill="none"
-  stroke="currentColor"
-  stroke-width={strokeWidth}
-  stroke-linecap="round"
-  stroke-linejoin="round"
-  aria-hidden="true"
-  class="lucide {className}"
->
-  {@html ICON_NODES[name] ?? ''}
-</svg>
+<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="lucide {cls}"><path d={ICON_NODES[name] || ''} /></svg>

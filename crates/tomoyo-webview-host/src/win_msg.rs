@@ -105,11 +105,11 @@ pub(crate) unsafe fn dispatch_webview_message(
             PostMessageW(Some(hwnd), WM_APP_PICK_FOLDER, WPARAM(4), LPARAM(0))
         };
     }
-    if let Some(reply) = &act.reply_json
-        && let Some(wv) = wv_sender
-    {
-        let rw = HSTRING::from(reply);
-        let _ = unsafe { wv.PostWebMessageAsJson(PCWSTR(rw.as_ptr())) };
+    if let Some(wv) = wv_sender {
+        for reply in [&act.reply_json, &act.extra_reply_json].into_iter().flatten() {
+            let rw = HSTRING::from(reply);
+            let _ = unsafe { wv.PostWebMessageAsJson(PCWSTR(rw.as_ptr())) };
+        }
     }
     let hwnd_raw = hwnd.0 as usize;
     if act.hotkey_capture_cmd > 0 {

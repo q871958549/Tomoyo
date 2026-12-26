@@ -10,6 +10,107 @@ const distDir = path.join(root, 'dist');
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(distDir, { recursive: true });
 
+const ALPHABET = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const shortCssVarName = (idx) =>
+  idx < ALPHABET.length
+    ? `--${ALPHABET[idx]}`
+    : `--${ALPHABET[Math.floor(idx / ALPHABET.length) - 1]}${ALPHABET[idx % ALPHABET.length]}`;
+
+const DYN_PREFIXES = ['theme-', 'is-', 't-btn-', 't-input-', 't-select-', 'btn-rescue-', 'wb-'];
+
+function splitTopCssRules(css) {
+  const rules = [];
+  let depth = 0, start = 0, inStr = '';
+  for (let i = 0; i < css.length; i++) {
+    const ch = css[i];
+    if (inStr) {
+      if (ch === '\\') i++;
+      else if (ch === inStr) inStr = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") inStr = ch;
+    else if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        rules.push(css.slice(start, i + 1));
+        start = i + 1;
+      }
+    }
+  }
+  if (start < css.length) rules.push(css.slice(start));
+  return rules;
+}
+
+// Prunes unused CSS selectors and shortens internal-only CSS custom properties in self-contained
+// single-file <style> blocks while keeping all JS-referenced variables (--font-ui, --pct) and dynamic classes intact.
+function optimizeSingleFileCss(html) {
+  const sOpen = html.search(/<style\b[^>]*>/i);
+  const sClose = html.indexOf('</style>', sOpen);
+  if (sOpen < 0 || sClose <= sOpen) return html;
+  const sBodyStart = html.indexOf('>', sOpen) + 1;
+  let css = html.slice(sBodyStart, sClose);
+  const outside = html.slice(0, sBodyStart) + html.slice(sClose);
+
+  const usedTokens = new Set(outside.match(/[a-zA-Z_-][a-zA-Z0-9_-]*/g) || []);
+  const isClassUsed = (cls) =>
+    usedTokens.has(cls) ||
+    cls === 'lucide' ||
+    cls === 'window-frame' ||
+    DYN_PREFIXES.some((p) => cls.startsWith(p));
+
+  const keptRules = [];
+  const usedKeyframes = new Set();
+  for (const rule of splitTopCssRules(css)) {
+    const trimmed = rule.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith('@')) {
+      keptRules.push(trimmed);
+      continue;
+    }
+    const braceIdx = trimmed.indexOf('{');
+    if (braceIdx < 0) continue;
+    const selPart = trimmed.slice(0, braceIdx);
+    const bodyPart = trimmed.slice(braceIdx);
+    // Keep any selector that contains `:not(`, `[`, `#` safely if its classes match
+    const sels = selPart.split(',').map((s) => s.trim()).filter((sel) => {
+      if (!sel) return false;
+      const classes = [...sel.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)].map((m) => m[1]);
+      return classes.every(isClassUsed);
+    });
+    if (sels.length > 0) {
+      const rebuilt = `${sels.join(',')}${bodyPart}`;
+      keptRules.push(rebuilt);
+      for (const km of bodyPart.matchAll(/animation(?:-name)?:([^;}]+)/g)) {
+        for (const tok of km[1].match(/[a-zA-Z_-][a-zA-Z0-9_-]*/g) || []) usedKeyframes.add(tok);
+      }
+    }
+  }
+  css = keptRules
+    .filter((r) => {
+      const km = r.match(/^@keyframes\s+([a-zA-Z_-][a-zA-Z0-9_-]*)/);
+      return !km || usedKeyframes.has(km[1]);
+    })
+    .join('');
+
+  const externalVars = new Set(outside.match(/--[a-zA-Z_][a-zA-Z0-9_-]*/g) || []);
+  const counts = new Map();
+  for (const m of css.matchAll(/--[a-zA-Z_][a-zA-Z0-9_-]*/g)) {
+    const name = m[0];
+    if (!externalVars.has(name) && name.length > 3) counts.set(name, (counts.get(name) || 0) + 1);
+  }
+  const ranked = [...counts.entries()].sort((a, b) => (b[0].length - 3) * b[1] - (a[0].length - 3) * a[1]);
+  const mapping = new Map();
+  let slot = 0;
+  for (const [name] of ranked) {
+    let cand = shortCssVarName(slot++);
+    while (externalVars.has(cand) || counts.has(cand)) cand = shortCssVarName(slot++);
+    if (cand.length < name.length) mapping.set(name, cand);
+  }
+  if (mapping.size > 0) css = css.replace(/--[a-zA-Z_][a-zA-Z0-9_-]*/g, (tok) => mapping.get(tok) || tok);
+  return html.slice(0, sBodyStart) + css + html.slice(sClose);
+}
+
 const viteBin = path.join(root, 'node_modules', 'vite', 'bin', 'vite.js');
 const targets = [
   { entry: 'settings', outFile: path.join(distDir, 'settings.html'), label: 'settings.html' },
@@ -26,32 +127,23 @@ for (const { entry, outFile } of targets) {
     stdio: 'inherit',
     env: { ...process.env, TOMOYO_ENTRY: entry },
   });
-  // Relocate inlined IIFE script to end of <body> as classic <script> for zero-CORS WebView safety.
-  // Note: uses index slicing + function replacer so literal `$` sequences in minified JS are never mangled.
   const builtFile = path.join(distDir, `${entry}.html`);
-  let html = fs.readFileSync(builtFile, 'utf8');
+  let html = optimizeSingleFileCss(fs.readFileSync(builtFile, 'utf8'));
   const openIdx = html.search(/<script\b[^>]*>/i);
   const closeIdx = html.lastIndexOf('</script>');
   if (openIdx >= 0 && closeIdx > openIdx) {
     const openEnd = html.indexOf('>', openIdx) + 1;
     const js = html.slice(openEnd, closeIdx);
     const withoutScript = (html.slice(0, openIdx) + html.slice(closeIdx + '</script>'.length)).replace(/\r\n?/g, '\n');
-    if (withoutScript.includes('\r')) {
-      throw new Error(`Unexpected CR byte in HTML shell for ${entry}`);
-    }
+    if (withoutScript.includes('\r')) throw new Error(`Unexpected CR byte in HTML shell for ${entry}`);
     html = withoutScript.replace('</body>', () => `<script>${js}</script>\n</body>`);
   } else {
     html = html.replace(/\r\n?/g, '\n');
   }
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
   fs.writeFileSync(outFile, html, 'utf8');
-  if (path.resolve(outFile) !== path.resolve(builtFile)) {
-    fs.rmSync(builtFile, { force: true });
-  }
+  if (path.resolve(outFile) !== path.resolve(builtFile)) fs.rmSync(builtFile, { force: true });
 }
 
-const summary = targets.map(({ outFile, label }) => {
-  const sz = fs.statSync(outFile).size;
-  return `${label} (${(sz / 1024).toFixed(1)} KB)`;
-});
+const summary = targets.map(({ outFile, label }) => `${label} (${(fs.statSync(outFile).size / 1024).toFixed(1)} KB)`);
 console.log(`[OK] Built ${targets.length} single-file WebView bundles: ${summary.join(' · ')}`);

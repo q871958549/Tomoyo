@@ -55,7 +55,6 @@
         <div class="t-ctx-sep" role="separator"></div>
       {:else}
         <button
-          type="button"
           role="menuitem"
           disabled={item.disabled}
           class="t-ctx-item {item.danger ? 'is-danger' : ''}"

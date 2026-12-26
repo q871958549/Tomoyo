@@ -28,6 +28,8 @@ pub enum HostMessage {
     ProbeMcpServer { server: crate::mcp_ops::McpServerRow },
     PickFolder,
     PickSyncDir,
+    PreviewSync,
+    RestoreSyncSnapshot { snapshot_id: String },
     PickPluginPackage,
     PickPluginPath { plugin_id: String, key: String, #[serde(default)] kind: String },
     PluginRpc { req_id: String, method: String, #[serde(default)] params: Value },
@@ -87,6 +89,7 @@ pub struct HostAction {
     /// Protocol v3: `(req_id, method, params)` Hybrid WebView → Plugin backend RPC call.
     pub async_plugin_rpc: Option<(String, String, Value)>,
     pub reply_json: Option<String>,
+    pub extra_reply_json: Option<String>,
     pub async_check_updates: Option<String>,
     pub async_install_update: Option<tomoyo_core::ReleaseInfo>,
     pub async_install_font: Option<String>,
@@ -184,6 +187,20 @@ pub fn handle_host_message(raw: &str, db: &mut PluginDb, notify_hwnd: Option<isi
         },
         HostMessage::PickFolder => HostAction { pick_folder_mode: 1, ..Default::default() },
         HostMessage::PickSyncDir => HostAction { pick_folder_mode: 3, ..Default::default() },
+        HostMessage::PreviewSync => HostAction { reply_json: Some(crate::backup::preview_sync_reply()), ..Default::default() },
+        HostMessage::RestoreSyncSnapshot { snapshot_id } => {
+            let (reply, restored) = crate::backup::restore_sync_snapshot_reply(&snapshot_id);
+            let live = notify_hwnd.is_some() || cfg!(target_os = "linux");
+            let (apply_theme, extra_reply_json, ok) = match restored {
+                Some(cfg) => {
+                    if live { notify_parent_reload(notify_hwnd.unwrap_or(0), true); }
+                    let saved = serde_json::json!({ "event": "settings_saved", "config": cfg, "notes": Vec::<String>::new() }).to_string();
+                    (Some(cfg.theme), Some(saved), true)
+                }
+                None => (None, None, false),
+            };
+            HostAction { reply_json: Some(reply), extra_reply_json, apply_theme, async_refresh_hotkey_health: ok && live, ..Default::default() }
+        }
         HostMessage::PickPluginPackage => HostAction { pick_folder_mode: 5, ..Default::default() },
         HostMessage::PickPluginPath { plugin_id, key, kind } => HostAction {
             pick_plugin_path: Some((plugin_id, key, kind.eq_ignore_ascii_case("file"))),
@@ -207,50 +224,19 @@ pub fn handle_host_message(raw: &str, db: &mut PluginDb, notify_hwnd: Option<isi
         HostMessage::SyncTheme { theme } => HostAction { apply_theme: Some(theme), ..Default::default() },
         HostMessage::TogglePinTopmost => HostAction { toggle_topmost: true, ..Default::default() },
         HostMessage::CheckUpdates { repo } => {
-            let safe_repo = if tomoyo_core::is_valid_github_repo(&repo) {
-                repo.trim().to_string()
-            } else {
-                "q871958549/Tomoyo".into()
-            };
+            let safe_repo = if tomoyo_core::is_valid_github_repo(&repo) { repo.trim().into() } else { "q871958549/Tomoyo".into() };
             HostAction { async_check_updates: Some(safe_repo), ..Default::default() }
         }
-        HostMessage::InstallUpdate { release } => HostAction {
-            async_install_update: Some(*release),
-            ..Default::default()
-        },
-        HostMessage::InstallFontPreset { preset_id } => HostAction {
-            async_install_font: Some(preset_id),
-            ..Default::default()
-        },
+        HostMessage::InstallUpdate { release } => HostAction { async_install_update: Some(*release), ..Default::default() },
+        HostMessage::InstallFontPreset { preset_id } => HostAction { async_install_font: Some(preset_id), ..Default::default() },
         HostMessage::FetchStore { sources, query, category, runtime, sort, page, page_size, force_refresh } => HostAction {
-            async_fetch_store: Some(crate::store_index::StoreQuery {
-                sources,
-                query,
-                category,
-                runtime,
-                sort,
-                page,
-                page_size,
-                force_refresh,
-            }),
+            async_fetch_store: Some(crate::store_index::StoreQuery { sources, query, category, runtime, sort, page, page_size, force_refresh }),
             ..Default::default()
         },
-        HostMessage::FetchPluginDetail { plugin_id, sources } => HostAction {
-            async_fetch_plugin_detail: Some((plugin_id, sources)),
-            ..Default::default()
-        },
-        HostMessage::CheckPluginHealth { sources } => HostAction {
-            async_check_plugin_health: Some(sources),
-            ..Default::default()
-        },
-        HostMessage::CheckPluginUpdates { sources } => HostAction {
-            async_check_plugin_updates: Some(sources),
-            ..Default::default()
-        },
-        HostMessage::InstallPlugin { plugin_id, source, sha256 } => HostAction {
-            async_install_plugin: Some((plugin_id, source, sha256)),
-            ..Default::default()
-        },
+        HostMessage::FetchPluginDetail { plugin_id, sources } => HostAction { async_fetch_plugin_detail: Some((plugin_id, sources)), ..Default::default() },
+        HostMessage::CheckPluginHealth { sources } => HostAction { async_check_plugin_health: Some(sources), ..Default::default() },
+        HostMessage::CheckPluginUpdates { sources } => HostAction { async_check_plugin_updates: Some(sources), ..Default::default() },
+        HostMessage::InstallPlugin { plugin_id, source, sha256 } => HostAction { async_install_plugin: Some((plugin_id, source, sha256)), ..Default::default() },
         HostMessage::UninstallPlugin { plugin_id } => handle_uninstall_plugin(plugin_id, notify_hwnd),
         HostMessage::SetPluginPermission { plugin_id, permission, allowed } => {
             handle_set_plugin_permission(plugin_id, permission, allowed, notify_hwnd)

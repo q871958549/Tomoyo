@@ -66,6 +66,7 @@ pub fn import_desensitized_backup_json(raw: &str) -> (String, bool) {
         }
     };
     let notes = bundle.config.sanitize();
+    let _ = tomoyo_core::backup_current_config_snapshot();
     if let Err(e) = bundle.config.save() {
         return (
             serde_json::json!({ "event": "config_backup_imported", "ok": false, "message": format!("保存配置失败：{e}") }).to_string(),
@@ -134,6 +135,61 @@ pub fn clear_sync_dir_reply() -> (String, bool) {
     }
 }
 
+pub fn preview_sync_reply() -> String {
+    let cur = TomoyoConfig::load_or_create();
+    if tomoyo_core::list_config_snapshots().is_empty() {
+        let _ = tomoyo_core::create_config_snapshot(&cur);
+    }
+    let sync_dir = tomoyo_core::configured_sync_dir().unwrap_or_default();
+    match tomoyo_core::preview_sync_diff(&sync_dir, &cur, cur.lang()) {
+        Ok(preview) => serde_json::json!({
+            "event": "sync_preview_ready",
+            "ok": true,
+            "preview": preview,
+        })
+        .to_string(),
+        Err(e) => serde_json::json!({
+            "event": "sync_preview_ready",
+            "ok": false,
+            "message": e,
+            "snapshots": tomoyo_core::list_config_snapshots(),
+        })
+        .to_string(),
+    }
+}
+
+pub fn restore_sync_snapshot_reply(snapshot_id: &str) -> (String, Option<TomoyoConfig>) {
+    match tomoyo_core::restore_config_snapshot(snapshot_id) {
+        Ok(cfg) => {
+            let msg = if cfg.lang() == tomoyo_core::Lang::En {
+                format!("Restored snapshot {snapshot_id}")
+            } else {
+                format!("已从快照 {snapshot_id} 回退并实时生效")
+            };
+            let reply = serde_json::json!({
+                "event": "sync_snapshot_restored",
+                "ok": true,
+                "snapshot_id": snapshot_id,
+                "config": cfg,
+                "snapshots": tomoyo_core::list_config_snapshots(),
+                "message": msg,
+            })
+            .to_string();
+            (reply, Some(cfg))
+        }
+        Err(e) => (
+            serde_json::json!({
+                "event": "sync_snapshot_restored",
+                "ok": false,
+                "snapshot_id": snapshot_id,
+                "message": e,
+            })
+            .to_string(),
+            None,
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,5 +204,11 @@ mod tests {
         assert!(!raw_json.contains("openai_api_key"));
         let parsed: TomoyoBackupBundle = serde_json::from_str(raw_json).unwrap();
         assert_eq!(parsed.schema_version, 1);
+
+        let (bad_reply, bad_cfg) = restore_sync_snapshot_reply("../config-1.toml");
+        assert!(bad_cfg.is_none());
+        let bv: serde_json::Value = serde_json::from_str(&bad_reply).unwrap();
+        assert_eq!(bv["event"], "sync_snapshot_restored");
+        assert_eq!(bv["ok"], false);
     }
 }

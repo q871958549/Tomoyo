@@ -102,6 +102,9 @@ unsafe extern "C" fn on_msg_cb(ctx: *mut c_void, json_ptr: *const c_char) {
     if let Some(reply) = &act.reply_json {
         eval_dispatch_json(st.wv, reply);
     }
+    if let Some(extra) = &act.extra_reply_json {
+        eval_dispatch_json(st.wv, extra);
+    }
     if act.hotkey_capture_cmd > 0 {
         st.capturing_hotkey.store(true, Ordering::SeqCst);
         set_global_shortcuts_blocked(true);

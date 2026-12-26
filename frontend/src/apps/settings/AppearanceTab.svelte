@@ -2,19 +2,20 @@
   import { tr, type Lang } from '../../lib/i18n';
   import { formatFontStack, postHost, resolveLiveFontFace, subscribeHost } from '../../lib/ipc';
   import type { TomoyoConfig, TypographyConfig } from '../../lib/types';
-  import Button from '../../lib/ui/Button.svelte';
   import Segmented from '../../lib/ui/Segmented.svelte';
   import Select from '../../lib/ui/Select.svelte';
-  import Slider from '../../lib/ui/Slider.svelte';
+  import SettingRow from './SettingRow.svelte';
 
-  interface Props { cfg: TomoyoConfig; lang: Lang; systemFonts?: string[]; onFontsUpdated?: (list: string[]) => void; onThemePick: (name: string) => void; onSave: (delayMs?: number) => void; }
-  let { cfg = $bindable(), lang, systemFonts = [], onFontsUpdated, onThemePick, onSave }: Props = $props();
+  let { cfg = $bindable(), lang, systemFonts = [], onFontsUpdated, onThemePick, onSave }: {
+    cfg: TomoyoConfig; lang: Lang; systemFonts?: string[]; onFontsUpdated?: (list: string[]) => void;
+    onThemePick: (name: string) => void; onSave: (delayMs?: number) => void;
+  } = $props();
   const t = (zh: string, en: string) => (lang === 'en' ? en : zh);
 
   const themes = [
-    { id: 'light', nameKey: 'thm_light', descKey: 'thm_light_d', bg: '#F4F5F8', card: '#FFF', txt: '#1E293B', bar: '#4F6AF5' },
-    { id: 'dark', nameKey: 'thm_dark', descKey: 'thm_dark_d', bg: '#16161B', card: '#222', txt: '#E2E8F0', bar: '#3B82F6' },
-    { id: 'midnight', nameKey: 'thm_mid', descKey: 'thm_mid_d', bg: '#0E111B', card: '#171C2D', txt: '#DCE2F2', bar: '#6366F1' },
+    { id: 'light', nk: 'thm_light', dk: 'thm_light_d', bg: '#F4F5F8', card: '#FFF', txt: '#1E293B', bar: '#4F6AF5' },
+    { id: 'dark', nk: 'thm_dark', dk: 'thm_dark_d', bg: '#16161B', card: '#222', txt: '#E2E8F0', bar: '#3B82F6' },
+    { id: 'midnight', nk: 'thm_mid', dk: 'thm_mid_d', bg: '#0E111B', card: '#171C2D', txt: '#DCE2F2', bar: '#6366F1' },
   ];
 
   const DEF: TypographyConfig = { font_family: '', title_weight: 500, subtitle_weight: 400, title_size: 16 };
@@ -30,10 +31,9 @@
   let resolvedFace = $derived(resolveLiveFontFace(typo.font_family, systemFonts));
   let previewFont = $derived(typo.font_family && resolvedFace ? formatFontStack(resolvedFace) : 'var(--font-ui)');
   let activePreset = $derived(FONT_PRESETS.find((p) => p.family === typo.font_family));
-  let presetWarn = $state('');
-  let installingId = $state(''), installPct = $state(0), installMsg = $state('');
+  let presetWarn = $state(''), installingId = $state(''), installPct = $state(0), installMsg = $state('');
   let fontOpts = $derived([
-    { value: '', label: t('跟随系统原生 UI（推荐）', 'System Native UI (Recommended)') },
+    { value: '', label: t('跟随系统原生 UI（推荐）', 'System Native UI') },
     ...(activePreset && activePreset.family ? [{ value: typo.font_family, label: activePreset.label }] : []),
     ...systemFonts.filter((f) => f !== typo.font_family).map((f) => ({ value: f, label: f })),
   ]);
@@ -41,61 +41,37 @@
   $effect(() => subscribeHost((data) => {
     const ev = data.event as string | undefined;
     if (ev === 'font_install_progress') {
-      installingId = String(data.preset_id || installingId);
-      installPct = Number(data.percent || 0);
-      installMsg = String(data.message || '');
-      presetWarn = '';
+      installingId = String(data.preset_id || installingId); installPct = Number(data.percent || 0); installMsg = String(data.message || ''); presetWarn = '';
     } else if (ev === 'font_install_result') {
-      const ok = !!data.ok;
-      const pid = String(data.preset_id || '');
+      const ok = !!data.ok, pid = String(data.preset_id || ''), fam = String(data.family || '');
       const list = Array.isArray(data.system_fonts) ? (data.system_fonts as string[]) : null;
-      installingId = '';
-      installPct = 0;
-      const fam = String(data.family || '');
+      installingId = ''; installPct = 0;
       if (list) onFontsUpdated?.(ok && fam && !list.some((f) => f.toLowerCase() === fam.toLowerCase()) ? [fam, ...list] : list);
       if (ok) {
         const target = FONT_PRESETS.find((x) => x.id === pid);
         if (target) setTypo({ font_family: target.family, title_weight: target.tw, subtitle_weight: target.sw });
-        installMsg = t(`已安装并启用「${String(data.family || '')}」`, `Installed & applied "${String(data.family || '')}"`);
-      } else {
-        installMsg = '';
-        presetWarn = String(data.message || t('字体安装失败，已保持当前字体', 'Font install failed'));
-      }
+        installMsg = t(`已安装并启用「${fam}」`, `Applied "${fam}"`);
+      } else { installMsg = ''; presetWarn = String(data.message || t('安装失败', 'Failed')); }
     }
   }));
 
-  function setTypo(patch: Partial<TypographyConfig>) {
-    presetWarn = '';
-    installMsg = '';
-    cfg.typography = { ...typo, ...patch };
-    onSave(0);
-  }
+  function setTypo(patch: Partial<TypographyConfig>) { presetWarn = ''; installMsg = ''; cfg.typography = { ...typo, ...patch }; onSave(0); }
 
   function pickPreset(p: (typeof FONT_PRESETS)[number]) {
     if (installingId) return;
-    const hit = !p.family || systemFonts.length === 0 || !!resolveLiveFontFace(p.family, systemFonts);
-    if (!hit) {
+    if (!(!p.family || systemFonts.length === 0 || !!resolveLiveFontFace(p.family, systemFonts))) {
       if (p.dl) {
-        presetWarn = '';
-        installingId = p.id;
-        installPct = 1;
-        installMsg = t(`正在免重启安装「${p.hint}」…`, `Installing "${p.hint}"…`);
+        presetWarn = ''; installingId = p.id; installPct = 1; installMsg = t(`正在安装「${p.hint}」…`, `Installing "${p.hint}"…`);
         postHost({ cmd: 'install_font_preset', preset_id: p.id });
-      } else {
-        presetWarn = t(`未装「${p.hint}」，已保持当前字体`, `Missing "${p.hint}"; kept current`);
-      }
+      } else presetWarn = t(`未装「${p.hint}」`, `Missing "${p.hint}"`);
       return;
     }
     setTypo({ font_family: p.family, title_weight: p.tw, subtitle_weight: p.sw });
   }
 
-  const wOpts = $derived([
-    ['300', t('细 300', '300')], ['400', t('常规 400', '400')],
-    ['500', t('中等 500', '500')], ['600', t('半粗 600', '600')],
-    ['700', t('粗体 700', '700')],
-  ].map(([value, label]) => ({ value, label })));
+  let fontHintText = $derived(presetWarn || installMsg || (!typo.font_family ? t('当前：系统原生 UI', 'Native OS') : resolvedFace ? t(`命中：${resolvedFace}`, `Resolved: ${resolvedFace}`) : t('未命中，已回退默认', 'OS fallback')));
+  const wOpts = $derived([['300', t('细 300', '300')], ['400', t('常规 400', '400')], ['500', t('中等 500', '500')], ['600', t('半粗 600', '600')], ['700', t('粗体 700', '700')]].map((x) => ({ value: x[0], label: x[1] })));
   const sOpts = [14, 15, 16, 17, 18].map((n) => ({ value: `${n}`, label: `${n}px` }));
-  const posText = $derived(t(`已记忆(${cfg.window.custom_x},${cfg.window.custom_y})`, `Saved(${cfg.window.custom_x},${cfg.window.custom_y})`));
 </script>
 
 <div class="tab-head"><h2>{tr(lang, 'h_appearance')}</h2><p class="tab-lead">{tr(lang, 'lead_appearance')}</p></div>
@@ -105,9 +81,9 @@
     <div class="t-label">{tr(lang, 'lbl_theme')}</div>
     <div class="thm-grid">
       {#each themes as th}
-        <button type="button" class="thm-card {cfg.theme === th.id ? 'is-on' : ''}" onclick={() => onThemePick(th.id)}>
+        <button class="thm-card {cfg.theme === th.id ? 'is-on' : ''}" onclick={() => onThemePick(th.id)}>
           <div class="thm-sw" style:background={th.bg}><div class="sw-b" style:background={th.bar}></div><div class="sw-r" style:background={th.card}><span style:background={th.txt}></span></div><div class="sw-r" style:background={th.card} style:opacity=".65"><span style:background={th.txt}></span></div></div>
-          <div class="t-label">{tr(lang, th.nameKey)}</div><div class="t-desc">{tr(lang, th.descKey)}</div>
+          <div class="t-label">{tr(lang, th.nk)}</div><div class="t-desc">{tr(lang, th.dk)}</div>
         </button>
       {/each}
     </div>
@@ -115,68 +91,41 @@
 </div>
 
 <div class="t-card" style="margin-top:14px">
-  <div class="t-row">
-    <div><div class="t-label">{t('搜索结果字体与现代排版', 'Result Typography')}</div><div class="t-desc">{t('自定义字体、字重与字号', 'Font, weight & size')}</div></div>
-    <Button size="sm" variant="secondary" onclick={() => setTypo(DEF)}>{t('恢复默认', 'Reset')}</Button>
-  </div>
+  <SettingRow label={t('搜索结果字体与现代排版', 'Result Typography')} desc={t('自定义字体、字重与字号', 'Font, weight & size')}>
+    <button class="t-btn t-btn-secondary t-btn-sm" onclick={() => setTypo(DEF)}>{t('恢复默认', 'Reset')}</button>
+  </SettingRow>
   <div class="t-row col-row">
     <div class="tp-box" style:font-family={previewFont}>
-      {#each [
-        [true, 'T', '', t('启动器 · 排版预览', 'Launcher · Preview'), t('系统应用 · 次像素', 'App · Subpixel'), 'Enter'],
-        [false, 'PDF', '#dc2626', t('2026 体验方案.pdf', 'Architecture.pdf'), 'D:\\Docs · 2.4 MB', 'Alt+2'],
-      ] as [on, badge, bg, title, sub, kbd]}
-        <div class="tp-r {on ? 'is-on' : ''}">
-          <span class="tp-i" style:background={(bg as string) || undefined}>{badge}</span>
-          <div class="tp-m">
-            <div style:font-weight={typo.title_weight} style:font-size="{typo.title_size}px">{#if on}<mark>Tomoyo</mark> {/if}{title}</div>
-            <div class="tp-s" style:font-weight={typo.subtitle_weight} style:font-size="{Math.max(11, typo.title_size - 3)}px">{sub}</div>
-          </div>
-          <span class="t-kbd">{kbd}</span>
-        </div>
+      {#each [{ on: true, i: 'T', bg: '', m: t('启动器 · 排版预览', 'Launcher · Preview'), s: t('系统应用 · 次像素', 'App · Subpixel'), k: 'Enter', hi: true }, { on: false, i: 'PDF', bg: 'background:#dc2626', m: t('2026 体验方案.pdf', 'Architecture.pdf'), s: 'Docs · 2.4 MB', k: 'Alt+2', hi: false }] as r}
+        <div class="tp-r {r.on ? 'is-on' : ''}"><span class="tp-i" style={r.bg || undefined}>{r.i}</span><div class="tp-m"><div style:font-weight={typo.title_weight} style:font-size="{typo.title_size}px">{#if r.hi}<mark>Tomoyo</mark> {/if}{r.m}</div><div class="tp-s" style:font-weight={typo.subtitle_weight} style:font-size="{Math.max(11, typo.title_size - 3)}px">{r.s}</div></div><span class="t-kbd">{r.k}</span></div>
       {/each}
     </div>
   </div>
   <div class="t-row col-row">
-    <div>
-      <div class="t-label">{t('一键字体方案', 'Quick Font Presets')}</div>
-      <div class="t-desc" style:color={presetWarn ? 'var(--warn)' : installMsg ? 'var(--accent)' : undefined}>
-        {#if presetWarn}{presetWarn}
-        {:else if installMsg}{installMsg}
-        {:else if !typo.font_family}{t('当前：系统原生 UI', 'Active: Native OS')}
-        {:else if resolvedFace}{t(`本机命中：${resolvedFace}`, `Resolved: ${resolvedFace}`)}
-        {:else}{t('未命中中文字体，已回退系统默认', 'Fallback: OS default')}{/if}
-      </div>
-    </div>
+    <div><div class="t-label">{t('一键字体方案', 'Font Presets')}</div><div class="t-desc" style:color={presetWarn ? 'var(--warn)' : installMsg ? 'var(--accent)' : undefined}>{fontHintText}</div></div>
     <div class="chip-grid">
       {#each FONT_PRESETS as p}
         {@const hit = !p.family || systemFonts.length === 0 || !!resolveLiveFontFace(p.family, systemFonts)}
         {@const busy = installingId === p.id}
-        <button type="button" class="t-chip {typo.font_family === p.family ? 'is-on' : ''} {!hit ? 'is-miss' : ''}" disabled={!!installingId && !busy} title={p.hint || undefined} onclick={() => pickPreset(p)}>
-          {p.label}{#if busy} · {installPct}%{:else if !hit} · {p.dl ? t('点击安装', 'Install') : t('未装', 'N/A')}{/if}
+        <button class="t-chip {typo.font_family === p.family ? 'is-on' : ''} {!hit ? 'is-miss' : ''}" disabled={!!installingId && !busy} title={p.hint || undefined} onclick={() => pickPreset(p)}>
+          {p.label}{busy ? ` · ${installPct}%` : !hit ? ` · ${p.dl ? t('安装', 'Install') : t('未装', 'N/A')}` : ''}
         </button>
       {/each}
     </div>
   </div>
-  <div class="t-row">
-    <div><div class="t-label">{t('字体选择', 'Font Family')}</div><div class="t-desc">{t('可搜索本机已装字体', 'Search installed fonts')}</div></div>
+  <SettingRow label={t('字体选择', 'Font Family')} desc={t('可搜索已装字体', 'Search installed fonts')}>
     <Select value={typo.font_family} options={fontOpts} searchable={true} align="right" minWidth="248px" onchange={(v) => setTypo({ font_family: v })} />
-  </div>
-  {#each [
-    [t('标题粗细', 'Title Weight'), wOpts, String(typo.title_weight), (v: string) => setTypo({ title_weight: Number(v) })],
-    [t('副标题粗细', 'Subtitle Weight'), wOpts.slice(0, 4), String(typo.subtitle_weight), (v: string) => setTypo({ subtitle_weight: Number(v) })],
-    [t('标题字号', 'Title Size'), sOpts, String(typo.title_size), (v: string) => setTypo({ title_size: Number(v) })],
-  ] as [lbl, opts, val, fn]}
-    <div class="t-row"><div class="t-label">{lbl}</div><Segmented options={opts as { value: string; label: string }[]} value={val as string} onchange={fn as (v: string) => void} /></div>
+  </SettingRow>
+  {#each [{ l: t('标题粗细', 'Title Weight'), o: wOpts, v: typo.title_weight, k: 'title_weight' as const }, { l: t('副标题粗细', 'Subtitle Weight'), o: wOpts.slice(0, 4), v: typo.subtitle_weight, k: 'subtitle_weight' as const }, { l: t('标题字号', 'Title Size'), o: sOpts, v: typo.title_size, k: 'title_size' as const }] as r}
+    <SettingRow label={r.l}><Segmented options={r.o} value={String(r.v)} onchange={(v) => setTypo({ [r.k]: Number(v) })} /></SettingRow>
   {/each}
 </div>
 
 <div class="t-card" style="margin-top:14px">
-  {#each [
-    ['lbl_width', 'desc_width', cfg.window.width_dip, 520, 1600, 20, (v: number) => `${v} px`, (v: number) => { cfg.window.width_dip = v; onSave(120); }],
-    ['lbl_rows', 'desc_rows', cfg.window.max_visible_rows, 4, 18, 1, (v: number) => (lang === 'en' ? `${v}` : `${v} 行`), (v: number) => { cfg.window.max_visible_rows = v; cfg.window.custom_height_dip = null; onSave(120); }],
-    ['lbl_preview_w', 'desc_preview_w', cfg.window.preview_width_dip, 220, 620, 10, (v: number) => `${v} px`, (v: number) => { cfg.window.preview_width_dip = v; onSave(120); }],
-  ] as [lk, dk, val, mn, mx, stp, fmt, fn]}
-    <div class="t-row"><div><div class="t-label">{tr(lang, lk as string)}</div><div class="t-desc">{tr(lang, dk as string)}</div></div><Slider value={val as number} min={mn as number} max={mx as number} step={stp as number} format={fmt as (v: number) => string} oninput={fn as (v: number) => void} /></div>
-  {/each}
-  <div class="t-row"><div><div class="t-label">{tr(lang, 'lbl_pos')}</div><div class="t-desc">{cfg.window.custom_x !== null ? posText : tr(lang, 'pos_auto')}</div></div><Button size="sm" disabled={cfg.window.custom_x === null && (cfg.window.custom_height_dip ?? null) === null} onclick={() => { cfg.window.custom_x = null; cfg.window.custom_y = null; cfg.window.custom_height_dip = null; onSave(0); }}>{tr(lang, 'btn_reset_pos')}</Button></div>
+  <SettingRow label={tr(lang, 'lbl_width')} desc={tr(lang, 'desc_width')} slider={[cfg.window.width_dip, 520, 1600, 20]} format={(v) => `${v} px`} onslide={(v) => { cfg.window.width_dip = v; onSave(120); }} />
+  <SettingRow label={tr(lang, 'lbl_rows')} desc={tr(lang, 'desc_rows')} slider={[cfg.window.max_visible_rows, 4, 18, 1]} format={(v) => (lang === 'en' ? `${v}` : `${v} 行`)} onslide={(v) => { cfg.window.max_visible_rows = v; cfg.window.custom_height_dip = null; onSave(120); }} />
+  <SettingRow label={tr(lang, 'lbl_preview_w')} desc={tr(lang, 'desc_preview_w')} slider={[cfg.window.preview_width_dip, 220, 620, 10]} format={(v) => `${v} px`} onslide={(v) => { cfg.window.preview_width_dip = v; onSave(120); }} />
+  <SettingRow label={tr(lang, 'lbl_pos')} desc={cfg.window.custom_x !== null ? t(`已记忆(${cfg.window.custom_x},${cfg.window.custom_y})`, `Saved(${cfg.window.custom_x},${cfg.window.custom_y})`) : tr(lang, 'pos_auto')}>
+    <button class="t-btn t-btn-secondary t-btn-sm" disabled={cfg.window.custom_x === null && (cfg.window.custom_height_dip ?? null) === null} onclick={() => { cfg.window.custom_x = null; cfg.window.custom_y = null; cfg.window.custom_height_dip = null; onSave(0); }}>{tr(lang, 'btn_reset_pos')}</button>
+  </SettingRow>
 </div>

@@ -38,6 +38,7 @@ mod preview_docs;
 mod preview_format;
 mod preview_xlsx;
 pub mod sync;
+pub mod sync_snapshots;
 pub mod telemetry;
 pub mod translate;
 pub mod updater;
@@ -67,6 +68,7 @@ pub use pkg_zip::*;
 pub use plugin_assets::*;
 pub use preview::*;
 pub use sync::*;
+pub use sync_snapshots::*;
 pub use telemetry::*;
 pub use translate::{
     delete_secret, get_secret, has_secret, is_valid_secret_key, list_stored_secret_keys,

@@ -38,6 +38,8 @@ pub fn set_sync_dir(dir: Option<&str>) -> Result<(Option<PathBuf>, String), Stri
     let ptr_file = pointer_file_path();
 
     let Some(raw) = dir.map(str::trim).filter(|s| !s.is_empty()) else {
+        // Snapshot current effective config before reverting sync pointer to local default
+        let _ = crate::sync_snapshots::backup_current_config_snapshot();
         // Restore to local default: keep latest active config locally before removing pointer
         if let Some(old_sync) = configured_sync_dir() {
             let src_cfg = old_sync.join("config.toml");
@@ -48,7 +50,7 @@ pub fn set_sync_dir(dir: Option<&str>) -> Result<(Option<PathBuf>, String), Stri
             }
         }
         let _ = std::fs::remove_file(&ptr_file);
-        return Ok((None, "已恢复为本机默认数据目录（同步目录内文件已原样保留）".into()));
+        return Ok((None, "已恢复为本机默认数据目录（已自动保存回退快照，同步目录内文件原样保留）".into()));
     };
 
     let clean = validate_scan_dir(raw).map_err(|e| e.to_string())?;
@@ -58,6 +60,9 @@ pub fn set_sync_dir(dir: Option<&str>) -> Result<(Option<PathBuf>, String), Stri
         return Ok((None, "所选目录即默认本地目录，已保持本机存储".into()));
     }
     std::fs::create_dir_all(&target).map_err(|e| format!("无法访问或创建同步目录：{e}"))?;
+
+    // Automatic bounded local snapshot before pulling from or pushing to a sync directory
+    let _ = crate::sync_snapshots::backup_current_config_snapshot();
 
     let prev_root = sync_root_dir();
     let target_cfg = target.join("config.toml");
@@ -103,6 +108,43 @@ pub fn set_sync_dir(dir: Option<&str>) -> Result<(Option<PathBuf>, String), Stri
         format!("已切换至本地同步目录：{clean}（已迁移配置与片段，API 密钥保持本机隔离）")
     };
     Ok((Some(target), msg))
+}
+
+/// Snapshots the active local config, then pulls and activates `sync_dir/config.toml`.
+pub fn pull_shared_config(sync_dir: &Path) -> Result<crate::TomoyoConfig, String> {
+    let remote = sync_dir.join("config.toml");
+    if !remote.is_file() {
+        return Err(format!("同步目录中未找到 config.toml：{}", sync_dir.display()));
+    }
+    let _ = crate::sync_snapshots::backup_current_config_snapshot();
+    let mut cfg = crate::TomoyoConfig::load_from_path(&remote);
+    if let Ok(raw) = std::fs::read_to_string(crate::data_dir().join("config.local.toml"))
+        && let Ok(ov) = toml::from_str::<crate::LocalConfigOverride>(&raw)
+    {
+        ov.apply_to(&mut cfg);
+    }
+    let _ = cfg.sanitize();
+    cfg.save().map_err(|e| format!("应用同步配置失败：{e}"))?;
+    Ok(cfg)
+}
+
+/// Snapshots the active local config, then pushes portable fields of `current` to `sync_dir/config.toml`.
+pub fn push_shared_config(sync_dir: &Path, current: &crate::TomoyoConfig) -> Result<(), String> {
+    std::fs::create_dir_all(sync_dir).map_err(|e| format!("无法访问同步目录：{e}"))?;
+    let _ = crate::sync_snapshots::backup_current_config_snapshot();
+    let dst = sync_dir.join("config.toml");
+    let mut shared = current.clone();
+    shared.window.custom_x = None;
+    shared.window.custom_y = None;
+    shared.update.last_checked_unix = 0;
+    if let Ok(raw) = std::fs::read_to_string(&dst)
+        && let Ok(prev) = toml::from_str::<crate::TomoyoConfig>(&raw)
+    {
+        shared.apps.extra_dirs = prev.apps.extra_dirs;
+        shared.capture.save_dir = prev.capture.save_dir;
+        shared.hotkey_excluded_apps = prev.hotkey_excluded_apps;
+    }
+    shared.save_to_path(&dst).map_err(|e| format!("推送配置到同步目录失败：{e}"))
 }
 
 trait PathEqIgnoreCase {
