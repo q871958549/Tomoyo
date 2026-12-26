@@ -246,7 +246,7 @@ pub unsafe extern "C" fn on_mouse_cb(ctx: *mut c_void, kind: c_int, x: c_int, y:
     let row_h = st.typography.row_height_dip() as f32;
     let vis_cap = st.visible_row_capacity();
     let row_from_y = ((lx0..lx1).contains(&xd) && yd >= list_top && yd < fy0)
-        .then(|| ((yd - list_top) / row_h) as usize)
+        .then_some(((yd - list_top) / row_h) as usize)
         .filter(|&slot| slot < vis_cap)
         .map(|slot| st.scroll_offset + slot)
         .filter(|&i| i < st.results.len());
@@ -272,7 +272,7 @@ pub unsafe extern "C" fn on_mouse_cb(ctx: *mut c_void, kind: c_int, x: c_int, y:
                     if next != st.scroll_offset {
                         st.scroll_offset = next;
                         st.hovered = ((lx0..lx1).contains(&xd) && yd >= list_top && yd < fy0)
-                            .then(|| ((yd - list_top) / row_h) as usize).filter(|&s| s < vis_cap)
+                            .then_some(((yd - list_top) / row_h) as usize).filter(|&s| s < vis_cap)
                             .map(|s| st.scroll_offset + s).filter(|&i| i < st.results.len());
                         st.invalidate();
                     }
