@@ -135,7 +135,8 @@ impl AppShell {
             launching_row,
             scroll_offset: self.scroll_offset, scrollbar_visual, max_visible_rows: self.geom.max_visible_rows,
             preview_width_dip: self.geom.preview_width_dip, action_menu_open: self.action_menu_open,
-            selected_action: self.selected_action, preview: self.cached_preview.as_ref(),
+            selected_action: self.selected_action, inline_dock_active: self.inter.inline_dock_pid.is_some(),
+            preview: self.cached_preview.as_ref(),
             everything_status: self.everything_status, toast: self.toast.as_deref(),
             dpi_scale: self.dpi_scale,
         };

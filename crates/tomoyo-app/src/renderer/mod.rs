@@ -7,6 +7,7 @@ pub(crate) mod color_lut;
 mod dwrite;
 pub(crate) mod filter_bar;
 pub(crate) mod filter_sidebar;
+pub(crate) mod footer_hints;
 #[cfg(windows)]
 mod gdi;
 #[cfg(windows)]
@@ -27,6 +28,9 @@ pub use filter_bar::item_matches_filter;
 pub use filter_sidebar::{
     compute_drag_drop_slot, compute_sidebar_layout, hit_test_sidebar, should_show_filter_sidebar,
     SidebarDragVisual, SidebarHit, SIDEBAR_WIDTH_DIP,
+};
+pub use footer_hints::{
+    format_tray_hotkey_toggle_label, format_tray_update_label, resolve_item_plugin_id,
 };
 pub use scrollbar::ScrollbarVisual;
 #[cfg(any(windows, target_os = "linux"))]
@@ -94,6 +98,7 @@ pub struct RenderState<'a> {
     pub preview_width_dip: i32,
     pub action_menu_open: bool,
     pub selected_action: usize,
+    pub inline_dock_active: bool,
     pub preview: Option<&'a ResolvedPreview>,
     pub everything_status: Option<&'static str>,
     pub toast: Option<&'a str>,

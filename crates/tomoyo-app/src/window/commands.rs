@@ -8,8 +8,8 @@ use crate::actions::{
     ActionOutcome,
 };
 use crate::tray::{
-    MENU_ID_CONFIG, MENU_ID_GC, MENU_ID_PLUGIN_TRAY_BASE, MENU_ID_QUIT, MENU_ID_RELOAD,
-    MENU_ID_SETTINGS, MENU_ID_SHOW, MENU_ID_STATS, MENU_ID_TOGGLE_HOTKEYS, MENU_ID_UPDATE,
+    MENU_ID_PLUGIN_TRAY_BASE, MENU_ID_QUIT, MENU_ID_SETTINGS, MENU_ID_SHOW, MENU_ID_SUPER_PANEL,
+    MENU_ID_TOGGLE_HOTKEYS, MENU_ID_UPDATE,
 };
 use tomoyo_core::{is_autostart_enabled, set_autostart_enabled, Lang};
 use tomoyo_protocol::{ActionKind, AttachedContext, InternalCommandKind, PluginEventKind};
@@ -30,6 +30,13 @@ pub(super) fn dispatch_wm_command(hwnd: HWND, app: &mut AppShell, wparam: WPARAM
 pub(super) fn dispatch_menu_id(hwnd: HWND, app: &mut AppShell, id: u32) {
     match id {
         MENU_ID_SHOW => app.show_launcher(),
+        MENU_ID_SUPER_PANEL => {
+            if app.config.read().is_ok_and(|c| c.super_panel.enabled) {
+                app.on_super_panel_fire_click();
+            } else {
+                app.open_settings_center();
+            }
+        }
         MENU_ID_SETTINGS => app.open_settings_center(),
         MENU_ID_TOGGLE_HOTKEYS => app.toggle_hotkeys_paused(),
         MENU_ID_UPDATE => {
@@ -41,19 +48,6 @@ pub(super) fn dispatch_menu_id(hwnd: HWND, app: &mut AppShell, id: u32) {
                 app.set_query_text(":update");
                 app.trigger_update_check_async();
             }
-        }
-        MENU_ID_STATS => {
-            app.show_launcher();
-            app.set_query_text(":stats");
-        }
-        MENU_ID_CONFIG => app.open_config_file_in_editor(),
-        MENU_ID_RELOAD => {
-            app.reload_config_and_all();
-            app.show_launcher();
-            app.show_toast(app.lang.pick("已热重载配置、应用与插件", "Hot-reloaded all"));
-        }
-        MENU_ID_GC => {
-            let _ = app.run_hibernate();
         }
         MENU_ID_QUIT => {
             app.shutdown_clean();

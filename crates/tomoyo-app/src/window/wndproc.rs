@@ -357,21 +357,18 @@ fn handle_tray_callback(hwnd: HWND, app: &mut AppShell, lparam: LPARAM) -> LRESU
         app.toggle_launcher();
     } else if ev == WM_RBUTTONUP {
         app.tray_plugin_actions = app.plugin_host.active_tray_actions();
-        let upd_ver = app
-            .updater
-            .available_release()
-            .filter(|r| r.download_url.is_some())
-            .map(|r| r.version);
+        let upd_info = app.updater.available_release().map(|r| (r.version, r.download_url.is_some()));
+        let sp_hk = app.config.read().ok()
+            .filter(|c| c.super_panel.enabled && !c.super_panel.hotkey.trim().is_empty())
+            .map(|c| c.super_panel.hotkey.trim().to_string());
         let chosen = app.tray.as_ref().and_then(|tray| {
             tray.show_context_menu(
                 app.lang, app.theme, app.dpi_scale, app.font_regular, app.font_medium,
-                app.hotkeys_paused, upd_ver.as_deref(),
-                &app.tray_plugin_actions,
+                app.hotkeys_paused, sp_hk.as_deref(),
+                upd_info.as_ref().map(|(v, dl)| (v.as_str(), *dl)), &app.tray_plugin_actions,
             )
         });
-        if let Some(id) = chosen {
-            dispatch_menu_id(hwnd, app, id);
-        }
+        if let Some(id) = chosen { dispatch_menu_id(hwnd, app, id); }
     }
     LRESULT(0)
 }

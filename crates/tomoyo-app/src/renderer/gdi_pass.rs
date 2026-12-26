@@ -151,17 +151,7 @@ pub(super) fn paint_gdi_pass(
                 }
             }
 
-        let left_text = if let Some(toast) = state.toast {
-            toast.to_string()
-        } else if state.action_menu_open {
-            state.lang.pick("动作菜单：↑↓ 选择 · 回车执行 · Esc 返回", "Actions: ↑↓ Select · Enter Execute · Esc Close").to_string()
-        } else {
-            let ev = state.everything_status.unwrap_or_else(|| state.lang.pick("Everything 未运行", "Everything offline"));
-            match state.lang {
-                Lang::Zh => format!("{ev} · Ctrl+Tab 分组 · 双击打开 · Ctrl+, 设置 · Ctrl+P 预览"),
-                Lang::En => format!("{ev} · Ctrl+Tab Filter · DblClick Open · Ctrl+, Settings"),
-            }
-        };
+        let left_text = super::footer_hints::resolve_footer_left_text(state);
 
         let left_right = if let Some(ver) = state.update_badge {
             let uw = (ver.chars().count() as f32 * 7.2 + 18.0).clamp(64.0, 120.0);

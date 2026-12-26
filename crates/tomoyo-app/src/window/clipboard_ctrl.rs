@@ -11,7 +11,7 @@ use crate::actions::{
 };
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
-use tomoyo_protocol::{ClipboardSnapshot, OpenWebViewRequest, PluginEventKind, PluginEventPayload};
+use tomoyo_protocol::{ActionKind, ClipboardSnapshot, OpenWebViewRequest, PluginEventKind, PluginEventPayload};
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, RemoveClipboardFormatListener,
 };
@@ -183,6 +183,51 @@ impl AppShell {
             return true;
         }
         false
+    }
+
+    pub(super) fn open_selected_or_clipboard_workbench(&mut self) {
+        let docked_pid = self.take_inline_dock_plugin_and_close();
+        if self.trigger_selected_action_by_id("edit_workbench") {
+            return;
+        }
+        if let Some(wv_act) = self
+            .results
+            .get(self.selected)
+            .and_then(|it| it.actions.iter().find(|a| matches!(a.kind, ActionKind::OpenWebView { .. })))
+            .map(|a| a.kind.clone())
+        {
+            let out = execute_action(&wv_act, "shortcut:ctrl_e", &self.plugin_host, self.theme.is_dark);
+            if let Some(t) = out.toast { self.show_toast(&t); }
+            if out.hide_window { self.hide_launcher(); }
+            return;
+        }
+        for act_id in ["open_workbench", "open_tr", "open_quiet_md", "launch_qm"] {
+            if self.trigger_selected_action_by_id(act_id) {
+                return;
+            }
+        }
+        let cand_pid = self
+            .results
+            .get(self.selected)
+            .and_then(crate::renderer::resolve_item_plugin_id)
+            .map(str::to_string)
+            .or(docked_pid);
+        if let Some(cand) = cand_pid {
+            let canon = self
+                .plugin_host
+                .list_plugins()
+                .into_iter()
+                .find(|p| p.id.eq_ignore_ascii_case(&cand))
+                .map(|p| p.id)
+                .unwrap_or(cand);
+            if let Some(wv_act) = self.plugin_host.resolve_webview_open(&canon, &OpenWebViewRequest::default()) {
+                let out = execute_action(&wv_act, "shortcut:ctrl_e", &self.plugin_host, self.theme.is_dark);
+                if let Some(t) = out.toast { self.show_toast(&t); }
+                if out.hide_window { self.hide_launcher(); }
+                return;
+            }
+        }
+        self.open_clipboard_plugin_ui_if_installed();
     }
 
     pub(super) fn open_clipboard_plugin_ui_if_installed(&mut self) {

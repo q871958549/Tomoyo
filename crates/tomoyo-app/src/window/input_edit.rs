@@ -63,7 +63,7 @@ pub(super) unsafe extern "system" fn edit_subclass_proc(
             if ctrl
                 && matches!(
                     vk,
-                    x if x == b'P' as u16 || x == 0xBC || x == b'E' as u16 || x == b'D' as u16
+                    x if x == b'P' as u16 || x == 0xBC || x == b'E' as u16 || x == b'D' as u16 || x == b'K' as u16
                 )
             {
                 unsafe {
@@ -114,7 +114,7 @@ pub(super) unsafe extern "system" fn edit_subclass_proc(
                 }
                 return LRESULT(0);
             }
-            if matches!(ch, 0x09 | 0x0A | 0x0D | 0x1B | 0x7F | 0x04 | 0x05 | 0x10) {
+            if matches!(ch, 0x09 | 0x0A | 0x0B | 0x0D | 0x1B | 0x7F | 0x04 | 0x05 | 0x10) {
                 return LRESULT(0);
             }
         }

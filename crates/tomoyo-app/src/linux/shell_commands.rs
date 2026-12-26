@@ -116,15 +116,39 @@ impl AppCore {
     }
 
     pub(super) fn trigger_selected_action_by_id(&mut self, action_id: &str) -> bool {
-        let Some(idx) = self
-            .results
-            .get(self.selected)
-            .and_then(|it| it.actions.iter().position(|a| a.id == action_id))
-        else {
+        let Some(idx) = self.results.get(self.selected).and_then(|it| it.actions.iter().position(|a| a.id == action_id)) else {
             return false;
         };
         self.execute_selected(idx);
         true
+    }
+
+    pub(super) fn open_selected_or_clipboard_workbench(&mut self) {
+        if self.trigger_selected_action_by_id("edit_workbench") { return; }
+        if let Some(wv_act) = self.results.get(self.selected)
+            .and_then(|it| it.actions.iter().find(|a| matches!(a.kind, ActionKind::OpenWebView { .. })))
+            .map(|a| a.kind.clone())
+        {
+            let out = execute_action(&wv_act, "shortcut:ctrl_e", &self.plugin_host, self.theme.is_dark);
+            self.apply_action_outcome(out);
+            return;
+        }
+        if ["open_workbench", "open_tr", "open_quiet_md", "launch_qm"]
+            .into_iter()
+            .any(|id| self.trigger_selected_action_by_id(id))
+        {
+            return;
+        }
+        if let Some(cand) = self.results.get(self.selected).and_then(crate::renderer::resolve_item_plugin_id).map(str::to_string) {
+            let canon = self.plugin_host.list_plugins().into_iter()
+                .find(|p| p.id.eq_ignore_ascii_case(&cand)).map(|p| p.id).unwrap_or(cand);
+            if let Some(wv) = self.plugin_host.resolve_webview_open(&canon, &OpenWebViewRequest::default()) {
+                let out = execute_action(&wv, "shortcut:ctrl_e", &self.plugin_host, self.theme.is_dark);
+                self.apply_action_outcome(out);
+                return;
+            }
+        }
+        self.open_clipboard_plugin_ui_if_installed();
     }
 
     pub(super) fn open_clipboard_plugin_ui_if_installed(&mut self) {
