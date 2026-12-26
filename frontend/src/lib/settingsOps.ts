@@ -2,8 +2,9 @@ import { applyThemeClass, postHost } from './ipc';
 import type { Lang } from './i18n';
 import type { StoreItem, StorePageMeta, StoreQueryParams } from '../apps/settings/StoreTab.svelte';
 import type {
-  CaptureToolHotkeys, HotkeyAuditReport, HotkeyHealthReport, LiveProbeResult, McpProbeResult,
-  McpServerEntry, PluginEntry, SecretsStatus, SnippetEntry, TomoyoConfig, UpdateStatus, WorkflowDef,
+  CaptureToolHotkeys, ConfigSnapshotInfo, HotkeyAuditReport, HotkeyHealthReport, LiveProbeResult,
+  McpProbeResult, McpServerEntry, PluginEntry, SecretsStatus, SettingsInitPayload, SnippetEntry,
+  SyncDiffPreview, TomoyoConfig, UpdateStatus, WorkflowDef,
 } from './types';
 
 export function patchSuperPanelConfig(
@@ -82,9 +83,7 @@ export function resolveInitialRoutePlan(route: string, plugins: PluginEntry[], l
     const hit = target && target !== 'store' ? plugins.find((p) => p.id.toLowerCase() === target.toLowerCase()) : null;
     if (target === 'store' || (target && !hit)) {
       return {
-        tab: 'plugins',
-        subPlugins: 'store',
-        expandedPlugin: null,
+        tab: 'plugins', subPlugins: 'store', expandedPlugin: null,
         searchCatalogQuery: target && target !== 'store' ? target : undefined,
         warnToast: target && target !== 'store'
           ? (lang === 'en' ? `Plugin ${target} not installed — searching Catalog` : `插件 ${target} 尚未安装，已跳转插件市场搜索`)
@@ -105,194 +104,231 @@ export function resolveInitialRoutePlan(route: string, plugins: PluginEntry[], l
   return null;
 }
 
-export interface SettingsEventCtx {
-  getCfg: () => TomoyoConfig;
-  setCfg: (c: TomoyoConfig) => void;
-  getLang: () => Lang;
-  getInit: () => { version: string; logs_dir?: string };
-  getLogSource: () => string;
-  getPlugins: () => PluginEntry[];
-  setPlugins: (p: PluginEntry[]) => void;
-  getSecretsStatus: () => SecretsStatus;
-  setSecretsStatus: (s: SecretsStatus) => void;
-  getToastWarn: () => boolean;
+export interface SettingsRuntimeState {
+  cfg: TomoyoConfig;
+  autostart: boolean;
+  syncDir: string;
+  syncOpen: boolean;
+  syncLoading: boolean;
+  syncPreview: SyncDiffPreview | null;
+  syncSnapshots: ConfigSnapshotInfo[];
+  restoringSnap: string;
+  systemFonts: string[];
+  configPath: string;
+  plugins: PluginEntry[];
+  flows: WorkflowDef[];
+  snippets: SnippetEntry[];
+  mcpServers: McpServerEntry[];
+  probingMcp: string;
+  mcpProbe: McpProbeResult | null;
+  dryRes: Record<string, unknown> | null;
+  secretsStatus: SecretsStatus;
+  hotkeyHealth: HotkeyHealthReport;
+  toastMsg: string;
+  toastWarn: boolean;
+  folderErr: string;
+  hotkeyAudit: HotkeyAuditReport | null;
+  auditingHotkeys: boolean;
+  probingSpec: string;
+  probeResult: LiveProbeResult | null;
+  storeLoaded: boolean;
+  storeLoading: boolean;
+  storeItems: StoreItem[];
+  storeMeta: StorePageMeta;
+  storeStatus: string;
+  storeDetail: StoreItem | null;
+  storeDetailLoading: boolean;
+  pluginHealth: Record<string, unknown> | null;
+  checkingPluginHealth: boolean;
+  logSource: string;
+  logErrorsOnly: boolean;
+  logContent: string;
+  logMeta: string;
+  updateStatus: UpdateStatus | null;
+  checkingUpdates: boolean;
+  updatePulse: boolean;
+  updatesCheckedOnce: boolean;
+  installProgress: { percent: number; message: string; done?: boolean; ok?: boolean } | null;
+  installingIds: string[];
+  installErrors: Record<string, string>;
+}
+
+export function createSettingsState(init: SettingsInitPayload): SettingsRuntimeState {
+  return {
+    cfg: init.config, autostart: init.autostart, syncDir: init.sync_dir || '',
+    syncOpen: false, syncLoading: false, syncPreview: null, syncSnapshots: [], restoringSnap: '',
+    systemFonts: init.system_fonts || [], configPath: init.config_path || '',
+    plugins: init.plugins, flows: init.flows || [], snippets: init.snippets || [],
+    mcpServers: init.mcp_servers || [], probingMcp: '', mcpProbe: null, dryRes: null,
+    secretsStatus: init.secrets_status, hotkeyHealth: init.hotkey_health || {},
+    toastMsg: '', toastWarn: false, folderErr: '',
+    hotkeyAudit: null, auditingHotkeys: false, probingSpec: '', probeResult: null,
+    storeLoaded: false, storeLoading: false, storeItems: [],
+    storeMeta: { total: 0, catalogTotal: 0, page: 1, totalPages: 1, categoryCounts: {} },
+    storeStatus: '', storeDetail: null, storeDetailLoading: false,
+    pluginHealth: null, checkingPluginHealth: false,
+    logSource: 'tomoyo.log', logErrorsOnly: false, logContent: '', logMeta: '',
+    updateStatus: init.cached_update ?? null, checkingUpdates: false, updatePulse: false, updatesCheckedOnce: false,
+    installProgress: null, installingIds: [], installErrors: {},
+  };
+}
+
+export interface SettingsEventActions {
+  init: { version: string; logs_dir?: string };
   setToast: (msg: string, warn?: boolean) => void;
   scheduleSave: (ms?: number) => void;
   fetchStore: (p?: StoreQueryParams) => void;
-  setHotkeyHealth: (h: HotkeyHealthReport) => void;
-  setAuditingHotkeys: (v: boolean) => void;
-  setHotkeyAudit: (r: HotkeyAuditReport) => void;
-  setProbingSpec: (v: string) => void;
-  setProbeResult: (r: LiveProbeResult) => void;
-  setFolderErr: (e: string) => void;
-  setStoreLoading: (v: boolean) => void;
-  setStoreItems: (items: StoreItem[]) => void;
-  setStoreMeta: (m: StorePageMeta) => void;
-  setStoreStatus: (s: string) => void;
-  setStoreDetailLoading: (v: boolean) => void;
-  setStoreDetail: (d: StoreItem | null) => void;
-  setCheckingPluginHealth: (v: boolean) => void;
-  setPluginHealth: (h: Record<string, unknown>) => void;
-  updateInstalling: (fn: (ids: string[]) => string[]) => void;
-  updateInstallErrors: (patch: Record<string, string>) => void;
-  setLogMeta: (m: string) => void;
-  setLogContent: (c: string) => void;
-  setFlows: (f: WorkflowDef[]) => void;
-  setSnippets: (s: SnippetEntry[]) => void;
-  setMcpServers: (m: McpServerEntry[]) => void;
-  setProbingMcp: (s: string) => void;
-  setMcpProbe: (r: McpProbeResult) => void;
-  setDryRes: (d: Record<string, unknown>) => void;
-  setSyncDir: (d: string) => void;
-  setConfigPath: (p: string) => void;
   handleUpdateStatus: (st: UpdateStatus | null) => void;
-  getInstallProgress: () => { percent: number; message: string; done?: boolean; ok?: boolean } | null;
-  setInstallProgress: (p: { percent: number; message: string; done?: boolean; ok?: boolean } | null) => void;
 }
 
-export function dispatchSettingsHostEvent(data: Record<string, unknown>, ctx: SettingsEventCtx) {
+function applyIncomingConfig(st: SettingsRuntimeState, next: TomoyoConfig) {
+  st.cfg = next;
+  applyThemeClass(next.theme);
+  document.documentElement.lang = next.language === 'en' ? 'en' : 'zh-CN';
+}
+
+export function dispatchSettingsHostEvent(data: Record<string, unknown>, st: SettingsRuntimeState, act: SettingsEventActions) {
   const ev = String(data.event || '');
-  const lang = ctx.getLang();
-  const cfg = ctx.getCfg();
+  const lang: Lang = st.cfg.language === 'en' ? 'en' : 'zh';
+  const toastRes = () => act.setToast(`${data.ok ? '✓ ' : '✗ '}${data.message || ''}`, !data.ok);
+
   if (ev === 'settings_saved') {
-    if (data.config) ctx.setCfg(data.config as TomoyoConfig);
+    if (data.config) st.cfg = data.config as TomoyoConfig;
     const notes = Array.isArray(data.notes) ? (data.notes as string[]) : [];
-    if (notes.length > 0) ctx.setToast(`⚠ ${notes[0]}`, true);
+    if (notes.length > 0) act.setToast(`⚠ ${notes[0]}`, true);
   } else if (ev === 'hotkey_health' && data.health) {
     const hh = data.health as HotkeyHealthReport;
-    ctx.setHotkeyHealth(hh);
-    if (!hasActiveHotkeyConflicts(hh) && ctx.getToastWarn()) {
-      ctx.setToast(lang === 'en' ? '✓ All global hotkeys active' : '✓ 所有快捷键已实时生效', false);
-    }
+    st.hotkeyHealth = hh;
+    if (!hasActiveHotkeyConflicts(hh) && st.toastWarn) act.setToast(lang === 'en' ? '✓ All global hotkeys active' : '✓ 所有快捷键已实时生效', false);
   } else if (ev === 'hotkey_audit' && data.report) {
-    ctx.setAuditingHotkeys(false);
-    ctx.setHotkeyAudit(data.report as HotkeyAuditReport);
+    st.auditingHotkeys = false;
+    st.hotkeyAudit = data.report as HotkeyAuditReport;
   } else if (ev === 'hotkey_probe_result' && data.result) {
-    ctx.setProbingSpec('');
-    ctx.setProbeResult(data.result as LiveProbeResult);
+    st.probingSpec = '';
+    st.probeResult = data.result as LiveProbeResult;
   } else if (ev === 'conflict_process_terminated') {
-    ctx.setToast(`${data.ok ? '✓ ' : '✗ '}${data.message || ''}`, !data.ok);
-    if (data.ok) ctx.setAuditingHotkeys(true);
+    toastRes();
+    if (data.ok) st.auditingHotkeys = true;
   } else if (ev === 'folder_picked') {
     if (data.cancelled) return;
     if (data.ok && typeof data.path === 'string') {
-      ctx.setFolderErr('');
-      if (!cfg.apps.extra_dirs.some((d) => d.toLowerCase() === String(data.path).toLowerCase())) {
-        cfg.apps.extra_dirs = [...cfg.apps.extra_dirs, data.path];
-        ctx.scheduleSave(0);
+      st.folderErr = '';
+      if (!st.cfg.apps.extra_dirs.some((d) => d.toLowerCase() === String(data.path).toLowerCase())) {
+        st.cfg.apps.extra_dirs = [...st.cfg.apps.extra_dirs, data.path];
+        act.scheduleSave(0);
       }
-    } else if (data.error) ctx.setFolderErr(String(data.error));
+    } else if (data.error) st.folderErr = String(data.error);
   } else if (ev === 'plugin_path_picked') {
     if (!data.cancelled && data.ok && typeof data.path === 'string' && typeof data.plugin_id === 'string' && typeof data.key === 'string') {
-      const pid = data.plugin_id.toLowerCase();
-      const next = { ...(cfg.plugin_settings || {}) };
+      const pid = data.plugin_id.toLowerCase(), next = { ...(st.cfg.plugin_settings || {}) };
       next[pid] = { ...(next[pid] || {}), [data.key]: data.path };
-      cfg.plugin_settings = next;
-      ctx.scheduleSave(0);
+      st.cfg.plugin_settings = next;
+      act.scheduleSave(0);
     }
   } else if (ev === 'secrets_status') {
     if (data.status) {
-      const st = data.status as { deepl?: boolean; openai?: boolean; plugins?: Record<string, boolean> };
-      const cur = ctx.getSecretsStatus();
-      ctx.setSecretsStatus({
-        deepl: st.deepl ?? cur.deepl,
-        openai: st.openai ?? cur.openai,
-        plugins: { ...(cur.plugins || {}), ...(st.plugins || {}) },
-      });
+      const s = data.status as { deepl?: boolean; openai?: boolean; plugins?: Record<string, boolean> };
+      st.secretsStatus = { deepl: s.deepl ?? st.secretsStatus.deepl, openai: s.openai ?? st.secretsStatus.openai, plugins: { ...(st.secretsStatus.plugins || {}), ...(s.plugins || {}) } };
     }
-    if (data.message) ctx.setToast(`${data.ok ? '✓ ' : '✗ '}${data.message}`, !data.ok);
+    if (data.message) toastRes();
   } else if (ev === 'store_loaded') {
-    ctx.setStoreLoading(false);
+    st.storeLoading = false;
     const items = Array.isArray(data.items) ? (data.items as StoreItem[]) : [];
-    ctx.setStoreItems(items);
-    ctx.setStoreMeta({
-      total: Number(data.total ?? items.length),
-      catalogTotal: Number(data.catalog_total ?? items.length),
-      page: Number(data.page ?? 1),
-      totalPages: Number(data.total_pages ?? 1),
+    st.storeItems = items;
+    st.storeMeta = {
+      total: Number(data.total ?? items.length), catalogTotal: Number(data.catalog_total ?? items.length),
+      page: Number(data.page ?? 1), totalPages: Number(data.total_pages ?? 1),
       categoryCounts: (data.category_counts as Record<string, number>) || {},
-    });
+    };
     const srcs = Array.isArray(data.sources) ? (data.sources as string[]).join(' · ') : 'Registry';
     const errs = Array.isArray(data.errors) && data.errors.length ? ` (${(data.errors as string[]).join('; ')})` : '';
-    ctx.setStoreStatus(srcs + errs);
+    st.storeStatus = srcs + errs;
   } else if (ev === 'plugin_detail') {
-    ctx.setStoreDetailLoading(false);
-    if (data.ok && data.detail) ctx.setStoreDetail(data.detail as StoreItem);
-    else if (data.error) ctx.setToast(`✗ ${data.error}`, true);
+    st.storeDetailLoading = false;
+    if (data.ok && data.detail) st.storeDetail = data.detail as StoreItem;
+    else if (data.error) act.setToast(`✗ ${data.error}`, true);
   } else if (ev === 'plugin_health_report') {
-    ctx.setCheckingPluginHealth(false);
-    ctx.setPluginHealth(data);
+    st.checkingPluginHealth = false;
+    st.pluginHealth = data;
     const sm = (data.summary || {}) as { healthy?: number; total?: number; mirrors_ok?: number; mirrors_total?: number };
-    ctx.setToast(lang === 'en' ? `✓ Plugin health: ${sm.healthy ?? 0}/${sm.total ?? 0} healthy` : `✓ 插件体检完成：${sm.healthy ?? 0}/${sm.total ?? 0} 健康 · 镜像 ${sm.mirrors_ok ?? 0}/${sm.mirrors_total ?? 0} 可达`);
+    act.setToast(lang === 'en' ? `✓ Plugin health: ${sm.healthy ?? 0}/${sm.total ?? 0} healthy` : `✓ 插件体检完成：${sm.healthy ?? 0}/${sm.total ?? 0} 健康 · 镜像 ${sm.mirrors_ok ?? 0}/${sm.mirrors_total ?? 0} 可达`);
   } else if (ev === 'store_action_result' || ev === 'perm_action_result') {
     if (ev === 'store_action_result') {
       const pid = String(data.plugin_id || ''), req = String(data.requested_id || ''), k = req || pid || '__manual__';
-      ctx.updateInstalling((ids) => ids.filter((x) => x !== pid && x !== req && x !== '__manual__'));
+      st.installingIds = st.installingIds.filter((x) => x !== pid && x !== req && x !== '__manual__');
       if (data.ok) {
-        ctx.updateInstallErrors({ [pid]: '', [req]: '', __manual__: '' });
-        if (Array.isArray(data.plugins)) ctx.setPlugins(data.plugins as PluginEntry[]);
-        ctx.fetchStore();
-      } else ctx.updateInstallErrors({ [k]: String(data.message || '') });
+        st.installErrors = { ...st.installErrors, [pid]: '', [req]: '', __manual__: '' };
+        if (Array.isArray(data.plugins)) st.plugins = data.plugins as PluginEntry[];
+        act.fetchStore();
+      } else st.installErrors = { ...st.installErrors, [k]: String(data.message || '') };
     }
-    ctx.setToast(`${data.ok ? '✓ ' : '✗ '}${data.message || ''}`, !data.ok);
+    toastRes();
   } else if (ev === 'logs_loaded') {
     const iss = (data.issues || {}) as { warnings?: number; errors?: number; has_crash_report?: boolean };
-    ctx.setLogMeta(`${data.source || ctx.getLogSource()} · ERROR ${iss.errors || 0} / WARN ${iss.warnings || 0}${iss.has_crash_report ? ' · 存在崩溃快照' : ''} · ${data.logs_dir || ctx.getInit().logs_dir || ''}`);
-    ctx.setLogContent(String(data.content || ''));
-    if (data.cleared) ctx.setToast(lang === 'en' ? '✓ Archived logs & crash snapshot' : '✓ 已归档旧日志与崩溃快照');
+    st.logMeta = `${data.source || st.logSource} · ERROR ${iss.errors || 0} / WARN ${iss.warnings || 0}${iss.has_crash_report ? ' · 存在崩溃快照' : ''} · ${data.logs_dir || act.init.logs_dir || ''}`;
+    st.logContent = String(data.content || '');
+    if (data.cleared) act.setToast(lang === 'en' ? '✓ Archived logs & crash snapshot' : '✓ 已归档旧日志与崩溃快照');
   } else if (ev === 'diag_bundle_copied') {
-    ctx.setToast(lang === 'en' ? '✓ Diagnostic bundle copied' : '✓ 已复制脱敏诊断报告到剪贴板');
+    act.setToast(lang === 'en' ? '✓ Diagnostic bundle copied' : '✓ 已复制脱敏诊断报告到剪贴板');
   } else if (ev === 'config_backup_exported' && typeof data.json === 'string') {
     downloadBackupJsonFile(data.json);
-    ctx.setToast(lang === 'en' ? '✓ Desensitized backup exported' : '✓ 已导出脱敏配置备份（不含 DPAPI 密钥）');
+    act.setToast(lang === 'en' ? '✓ Desensitized backup exported' : '✓ 已导出脱敏配置备份（不含 DPAPI 密钥）');
   } else if (ev === 'config_backup_imported') {
-    if (data.ok && data.config) {
-      const next = data.config as TomoyoConfig;
-      ctx.setCfg(next);
-      applyThemeClass(next.theme);
-      document.documentElement.lang = next.language === 'en' ? 'en' : 'zh-CN';
-    }
-    ctx.setToast(`${data.ok ? '✓ ' : '✗ '}${data.message || ''}`, !data.ok);
+    if (data.ok && data.config) applyIncomingConfig(st, data.config as TomoyoConfig);
+    toastRes();
   } else if (ev === 'flows_saved') {
-    if (data.ok && Array.isArray(data.flows)) ctx.setFlows(data.flows as WorkflowDef[]);
-    ctx.setToast(`${data.ok ? '✓ ' : '✗ '}${data.message || ''}`, !data.ok);
+    if (data.ok && Array.isArray(data.flows)) st.flows = data.flows as WorkflowDef[];
+    toastRes();
   } else if (ev === 'snippets_saved') {
-    if (data.ok && Array.isArray(data.snippets)) ctx.setSnippets(data.snippets as SnippetEntry[]);
-    ctx.setToast(`${data.ok ? '✓ ' : '✗ '}${data.message || ''}`, !data.ok);
+    if (data.ok && Array.isArray(data.snippets)) st.snippets = data.snippets as SnippetEntry[];
+    toastRes();
   } else if (ev === 'mcp_servers_saved') {
-    if (data.ok && Array.isArray(data.servers)) ctx.setMcpServers(data.servers as McpServerEntry[]);
-    ctx.setToast(`${data.ok ? '✓ ' : '✗ '}${data.message || ''}`, !data.ok);
+    if (data.ok && Array.isArray(data.servers)) st.mcpServers = data.servers as McpServerEntry[];
+    toastRes();
   } else if (ev === 'mcp_probe_result') {
-    ctx.setProbingMcp('');
-    ctx.setMcpProbe(data as unknown as McpProbeResult);
-    ctx.setToast(`${data.ok ? '✓ ' : '✗ '}${data.name || ''}: ${data.message || ''}`, !data.ok);
+    st.probingMcp = '';
+    st.mcpProbe = data as unknown as McpProbeResult;
+    act.setToast(`${data.ok ? '✓ ' : '✗ '}${data.name || ''}: ${data.message || ''}`, !data.ok);
   } else if (ev === 'flow_dry_run_result' && data.ok) {
-    ctx.setDryRes(data);
+    st.dryRes = data;
   } else if (ev === 'plugin_updates_status' && Array.isArray(data.updates)) {
     const upds = new Map((data.updates as Array<{ id: string; latest_version: string; update_source: string; update_sha256: string }>).map((u) => [u.id.toLowerCase(), u]));
-    ctx.setPlugins(ctx.getPlugins().map((p) => { const u = upds.get(p.id.toLowerCase()); return u ? { ...p, update_available: true, latest_version: u.latest_version, update_source: u.update_source, update_sha256: u.update_sha256 } : p; }));
+    st.plugins = st.plugins.map((p) => { const u = upds.get(p.id.toLowerCase()); return u ? { ...p, update_available: true, latest_version: u.latest_version, update_source: u.update_source, update_sha256: u.update_sha256 } : p; });
   } else if (ev === 'sync_dir_updated') {
     if (data.cancelled) return;
     if (data.ok) {
-      ctx.setSyncDir(String(data.sync_dir || ''));
-      if (typeof data.config_path === 'string') ctx.setConfigPath(data.config_path);
-      if (data.config) {
-        const next = data.config as TomoyoConfig;
-        ctx.setCfg(next);
-        applyThemeClass(next.theme);
-        document.documentElement.lang = next.language === 'en' ? 'en' : 'zh-CN';
-      }
+      st.syncDir = String(data.sync_dir || '');
+      if (typeof data.config_path === 'string') st.configPath = data.config_path;
+      if (data.config) applyIncomingConfig(st, data.config as TomoyoConfig);
+      if (st.syncOpen) postHost({ cmd: 'preview_sync' });
     }
-    ctx.setToast(`${data.ok ? '✓ ' : '✗ '}${data.message || ''}`, !data.ok);
+    toastRes();
+  } else if (ev === 'sync_preview_ready') {
+    st.syncLoading = false;
+    if (data.ok && data.preview) {
+      const pv = data.preview as SyncDiffPreview;
+      st.syncPreview = pv;
+      st.syncSnapshots = Array.isArray(pv.snapshots) ? pv.snapshots : [];
+    } else {
+      if (Array.isArray(data.snapshots)) st.syncSnapshots = data.snapshots as ConfigSnapshotInfo[];
+      if (data.message) toastRes();
+    }
+  } else if (ev === 'sync_snapshot_restored') {
+    st.restoringSnap = '';
+    if (data.ok && data.config) {
+      applyIncomingConfig(st, data.config as TomoyoConfig);
+      if (Array.isArray(data.snapshots)) st.syncSnapshots = data.snapshots as ConfigSnapshotInfo[];
+      if (st.syncOpen) postHost({ cmd: 'preview_sync' });
+    }
+    toastRes();
   } else if (ev === 'update_status') {
-    ctx.handleUpdateStatus((data.status as UpdateStatus) || null);
+    act.handleUpdateStatus((data.status as UpdateStatus) || null);
   } else if (ev === 'update_install_progress' && data.progress) {
     const p = data.progress as { percent?: number; message?: string };
-    ctx.setInstallProgress({ percent: Number(p.percent || 5), message: String(p.message || '') });
+    st.installProgress = { percent: Number(p.percent || 5), message: String(p.message || '') };
   } else if (ev === 'update_install_result') {
-    const cur = ctx.getInstallProgress();
-    ctx.setInstallProgress({ percent: data.ok ? 100 : cur?.percent || 0, message: String(data.message || ''), done: true, ok: !!data.ok });
-    ctx.setToast(`${data.ok ? '✓ ' : '✗ '}${data.message || ''}`, !data.ok);
+    st.installProgress = { percent: data.ok ? 100 : st.installProgress?.percent || 0, message: String(data.message || ''), done: true, ok: !!data.ok };
+    toastRes();
     if (data.ok && data.launched_installer) setTimeout(() => postHost({ cmd: 'close' }), 450);
   }
 }

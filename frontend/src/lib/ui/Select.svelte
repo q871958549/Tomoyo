@@ -94,7 +94,6 @@
 
 <div bind:this={rootEl} class="t-select-root {extraClass}" style:min-width={minWidth}>
   <button
-    type="button"
     {disabled}
     aria-haspopup="listbox"
     aria-expanded={open}
@@ -117,7 +116,6 @@
       {/if}
       {#each filteredOpts as opt, i}
         <button
-          type="button"
           role="option"
           data-opt={opt.value}
           aria-selected={opt.value === value}
