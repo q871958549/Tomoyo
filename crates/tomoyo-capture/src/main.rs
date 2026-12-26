@@ -11,11 +11,13 @@ mod annotate_arrow;
 mod annotate_geom;
 mod annotate_interact;
 mod annotate_render;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod capture_selftest;
 mod export;
 #[cfg(windows)]
 mod export_clipboard;
+#[cfg(any(windows, target_os = "linux"))]
+mod export_handoff;
 mod image_merge;
 mod image_merge_cli;
 #[cfg(target_os = "linux")]
@@ -226,60 +228,16 @@ fn run_windows_main() {
 
 #[cfg(target_os = "linux")]
 fn run_windows_main() {
-    use annotate::{AnnotColor, Annotation, AnnotationStack};
-    use annotate_render::render_annotations;
-    use export::{load_png_as_bgra, save_bgra_as_png};
+    use export::load_png_as_bgra;
     use linux_clip::save_and_copy_dialog;
     use linux_overlay::{run_capture_overlay, CaptureMode, CaptureOutcome};
     use linux_pin::{read_latest_clipboard_for_pin, render_text_or_color_pin_card, run_pin_window, run_pin_window_with_text};
-    use screen::{synthetic_dib_snapshot, ScreenRect};
-    use tomoyo_core::current_process_stats;
+    use screen::ScreenRect;
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     if image_merge_cli::try_run_merge_cli(&args) { return; }
     if args.iter().any(|a| a == "--self-test") {
-        let before = current_process_stats();
-        let snap = synthetic_dib_snapshot(320, 240).expect("synthetic snapshot failed");
-        let mut sctx = snap_detect::SnapContext::new(vec![ScreenRect { x: 10, y: 10, w: 300, h: 220 }], vec![], 320, 240);
-        assert!(sctx.hover_at(&snap, 50, 50).is_some());
-        let rect = ScreenRect { x: 20, y: 20, w: 120, h: 90 };
-        let (cw, ch, mut crop) = snap.crop_bgra(rect).expect("crop failed");
-        let mut stack = AnnotationStack::default();
-        stack.push(Annotation::Rect {
-            rect: ScreenRect { x: 10, y: 10, w: 50, h: 40 },
-            color: AnnotColor(0x3B, 0x82, 0xF6),
-            thickness: 3,
-            filled: false,
-        });
-        stack.push(Annotation::arrow(15, 15, 95, 70, AnnotColor(0xEF, 0x44, 0x44), 3));
-        render_annotations(&mut crop, cw as i32, ch as i32, 0, 0, stack.items());
-
-        let tmp = std::env::temp_dir().join(format!("tomoyo_cap_self_{}.png", std::process::id()));
-        save_bgra_as_png(&tmp, cw, ch, &crop).expect("PNG save failed");
-        let (dw, dh, decoded) = load_png_as_bgra(&tmp).expect("PNG reload failed");
-        assert_eq!((dw, dh), (cw, ch));
-        assert_eq!(decoded.len(), crop.len());
-        let _ = std::fs::remove_file(&tmp);
-
-        let text_card = render_text_or_color_pin_card("Tomoyo Pin Text Self-Test\n#2563EB", "light", 1.0)
-            .expect("text pin card failed");
-        assert!(text_card.width >= 240 && text_card.height >= 60);
-        let color_card = render_text_or_color_pin_card("#10B981", "dark", 1.0)
-            .expect("color pin card failed");
-        assert_eq!((color_card.width, color_card.height), (290, 124));
-        for _ in 0..5 {
-            let _ = render_text_or_color_pin_card("Tomoyo F3 贴图零泄露校验\nfn main() {}", "midnight", 1.0)
-                .expect("repeated text pin card failed");
-            let _ = render_text_or_color_pin_card("rgb(37, 99, 235)", "light", 1.0)
-                .expect("repeated color pin card failed");
-        }
-        let after = current_process_stats();
-        let d_handles = after.handle_count as i64 - before.handle_count as i64;
-        assert!(d_handles <= 2, "FD leak in Linux capture self-test: {d_handles:+}");
-        println!(
-            "[OK] tomoyo-capture v{} Linux self-test passed ({}x{}, crop {cw}x{ch}, snap+Pango+PNG OK, Handles {d_handles:+})",
-            env!("CARGO_PKG_VERSION"), snap.width, snap.height
-        );
+        crate::capture_selftest::run_linux_self_test();
         return;
     }
 

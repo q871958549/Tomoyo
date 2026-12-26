@@ -314,11 +314,12 @@ pub fn build_linux_snap_context(snap: &DesktopSnapshot) -> (SnapContext, (i32, i
 
     let mut monitors = Vec::new();
     if let Some(mjs) = take(unsafe { tomoyo_cap_monitors_json() })
-        && let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(&mjs)
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&mjs)
+        && let Some(arr) = val.as_array()
     {
         for v in arr {
             let s = v.get("s").and_then(|x| x.as_f64()).unwrap_or(1.0).max(1.0);
-            let r = json_rect(&v, 0.0, 0.0, s, s, snap.width, snap.height);
+            let r = json_rect(v, 0.0, 0.0, s, s, snap.width, snap.height);
             if r.is_valid() { monitors.push(r); }
         }
     }
@@ -349,9 +350,11 @@ pub fn build_linux_snap_context(snap: &DesktopSnapshot) -> (SnapContext, (i32, i
         let (mut rx, mut ry) = (0 as c_int, 0 as c_int);
         if let Some(xjs) = take(unsafe { tomoyo_cap_x11_windows_json(&mut rx, &mut ry) }) {
             if rx > 0 || ry > 0 { cursor = (rx.clamp(0, snap.width - 1), ry.clamp(0, snap.height - 1)); }
-            if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(&xjs) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&xjs)
+                && let Some(arr) = val.as_array()
+            {
                 for wv in arr {
-                    let r = json_rect(&wv, 0.0, 0.0, 1.0, 1.0, snap.width, snap.height);
+                    let r = json_rect(wv, 0.0, 0.0, 1.0, 1.0, snap.width, snap.height);
                     if r.w >= 48 && r.h >= 24 && windows.len() < 64 { windows.push(r); }
                 }
             }

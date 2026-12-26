@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include <gtk/gtk.h>
 #include <cairo.h>
 #include <pango/pangocairo.h>
@@ -5,6 +6,58 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+#define FONT_CACHE_SLOTS 8
+typedef struct {
+    char key[64];
+    PangoFontDescription *desc;
+} font_cache_slot_t;
+
+static font_cache_slot_t g_font_cache[FONT_CACHE_SLOTS];
+static int g_font_cache_next = 0;
+
+/* GTK UI-thread static PangoFontDescription cache avoiding 200Hz string parsing. */
+static const PangoFontDescription *resolve_cached_font_desc(
+    const char *font_desc, PangoFontDescription **owned_fallback
+) {
+    *owned_fallback = NULL;
+    const char *key = (font_desc && font_desc[0]) ? font_desc : "sans-serif 12px";
+    size_t len = strlen(key);
+    if (len >= sizeof(g_font_cache[0].key)) {
+        *owned_fallback = pango_font_description_from_string(key);
+        return *owned_fallback;
+    }
+    for (int i = 0; i < FONT_CACHE_SLOTS; i++) {
+        if (g_font_cache[i].desc && strcmp(g_font_cache[i].key, key) == 0) {
+            return g_font_cache[i].desc;
+        }
+    }
+    PangoFontDescription *parsed = pango_font_description_from_string(key);
+    if (!parsed) return NULL;
+    font_cache_slot_t *slot = &g_font_cache[g_font_cache_next];
+    g_font_cache_next = (g_font_cache_next + 1) % FONT_CACHE_SLOTS;
+    if (slot->desc) pango_font_description_free(slot->desc);
+    memcpy(slot->key, key, len + 1);
+    slot->desc = parsed;
+    return parsed;
+}
+
+int tomoyo_cap_local_timestamp(int with_ms, char *out, size_t cap) {
+    if (!out || cap < 20) return 0;
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return 0;
+    struct tm tm_val;
+    if (!localtime_r(&ts.tv_sec, &tm_val)) return 0;
+    int n = with_ms
+        ? snprintf(out, cap, "%04d%02d%02d_%02d%02d%02d_%03ld",
+                   tm_val.tm_year + 1900, tm_val.tm_mon + 1, tm_val.tm_mday,
+                   tm_val.tm_hour, tm_val.tm_min, tm_val.tm_sec, ts.tv_nsec / 1000000L)
+        : snprintf(out, cap, "%04d%02d%02d_%02d%02d%02d",
+                   tm_val.tm_year + 1900, tm_val.tm_mon + 1, tm_val.tm_mday,
+                   tm_val.tm_hour, tm_val.tm_min, tm_val.tm_sec);
+    return (n > 0 && (size_t)n < cap) ? n : 0;
+}
 
 void tomoyo_cap_cairo_blit_bgra(void *cr_v, const uint8_t *bgra, int w, int h, int dw, int dh) {
     cairo_t *cr = (cairo_t *)cr_v;
@@ -26,7 +79,8 @@ void tomoyo_cap_pango_draw(
     cairo_t *cr = (cairo_t *)cr_v;
     if (!cr || !text || !text[0] || w <= 2.0 || h <= 2.0) return;
     PangoLayout *ly = pango_cairo_create_layout(cr);
-    PangoFontDescription *desc = pango_font_description_from_string(font_desc);
+    PangoFontDescription *tmp_desc = NULL;
+    const PangoFontDescription *desc = resolve_cached_font_desc(font_desc, &tmp_desc);
     pango_layout_set_font_description(ly, desc);
     pango_layout_set_text(ly, text, -1);
     pango_layout_set_width(ly, (int)(w * PANGO_SCALE));
@@ -40,7 +94,7 @@ void tomoyo_cap_pango_draw(
     cairo_move_to(cr, x, dy);
     pango_cairo_show_layout(cr, ly);
     cairo_restore(cr);
-    pango_font_description_free(desc);
+    if (tmp_desc) pango_font_description_free(tmp_desc);
     g_object_unref(ly);
 }
 
@@ -74,13 +128,15 @@ uint8_t *tomoyo_cap_render_text_card(
     cairo_surface_t *tmp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 16, 16);
     cairo_t *tcr = cairo_create(tmp);
     PangoLayout *ly = pango_cairo_create_layout(tcr);
-    PangoFontDescription *desc = pango_font_description_from_string(fstr);
+    PangoFontDescription *tmp_desc = NULL;
+    const PangoFontDescription *desc = resolve_cached_font_desc(fstr, &tmp_desc);
     pango_layout_set_font_description(ly, desc);
     pango_layout_set_text(ly, text, -1);
     pango_layout_set_width(ly, max_tw * PANGO_SCALE);
     pango_layout_set_wrap(ly, PANGO_WRAP_WORD_CHAR);
     int tw = 0, th = 0; pango_layout_get_pixel_size(ly, &tw, &th);
-    pango_font_description_free(desc); g_object_unref(ly); cairo_destroy(tcr); cairo_surface_destroy(tmp);
+    if (tmp_desc) pango_font_description_free(tmp_desc);
+    g_object_unref(ly); cairo_destroy(tcr); cairo_surface_destroy(tmp);
 
     int cw = (tw + pad_x * 2); if (cw < (int)(240 * scale)) cw = (int)(240 * scale);
     int ch = th + pad_y * 2 + (int)(26.0 * scale); if (ch < (int)(64 * scale)) ch = (int)(64 * scale);

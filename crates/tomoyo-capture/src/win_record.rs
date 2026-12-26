@@ -6,7 +6,7 @@
 
 #![cfg(windows)]
 
-use crate::export::default_save_dir;
+use crate::export::{default_save_dir, local_timestamp_compact};
 use crate::screen::ScreenRect;
 use crate::win_record_audio::WinAudioMixer;
 use crate::win_record_gif::GifEncoder;
@@ -101,7 +101,7 @@ pub fn run_screen_recording(mut req: RecordRequest) {
         copied_flash: AtomicBool::new(false),
     });
 
-    let ts = chrono::Local::now().format("%Y%m%d_%H%M%S");
+    let ts = local_timestamp_compact(false);
     let ext = if req.format == RecFormat::Gif { "gif" } else { "mp4" };
     let out_path = default_save_dir(&req.save_dir).join(format!("Tomoyo_{ts}.{ext}"));
     let rect = ScreenRect { x: req.screen_x, y: req.screen_y, w: req.width, h: req.height };

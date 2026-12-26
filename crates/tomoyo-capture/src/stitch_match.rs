@@ -8,7 +8,7 @@ mod lines;
 use lines::{LineSig, build_col_sigs, build_row_sigs, detail_shift};
 
 fn find_axis_delta(
-    prev_sigs: &[LineSig], curr_sigs: &[LineSig], act_ext: u32, vertical: bool, eval_sad: impl Fn(u32, u32, bool) -> f32,
+    prev_sigs: &[LineSig], curr_sigs: &[LineSig], act_ext: u32, vertical: bool, eval_sad: &dyn Fn(u32, u32, bool) -> f32,
 ) -> Option<(u32, f32, f32, f32)> {
     let max_delta = (act_ext * 82 / 100).min(act_ext.saturating_sub(32));
     if max_delta < 4 || prev_sigs.len() < act_ext as usize || curr_sigs.len() < act_ext as usize {
@@ -31,7 +31,7 @@ fn find_axis_delta(
         sig_scores.push((d, num as f32 / den.max(1) as f32));
     }
 
-    sig_scores.sort_by(|a, b| a.1.total_cmp(&b.1));
+    sig_scores.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
     let mut seeds: Vec<u32> = Vec::with_capacity(8);
     for &(d, _) in &sig_scores {
         if seeds.iter().all(|&s| s.abs_diff(d) >= 6) {
@@ -105,7 +105,7 @@ pub(crate) fn find_vertical_delta(
     let act_h = ay1.saturating_sub(ay0);
     let prev_sigs = build_row_sigs(prev, fw, ax0, ax1, ay0, ay1);
     let curr_sigs = build_row_sigs(curr, fw, ax0, ax1, ay0, ay1);
-    find_axis_delta(&prev_sigs, &curr_sigs, act_h, true, |d, step, trim_out| {
+    find_axis_delta(&prev_sigs, &curr_sigs, act_h, true, &|d, step, trim_out| {
         let trim = 2u32.min((act_h.saturating_sub(d)) / 8);
         let ov_h = act_h.saturating_sub(d).saturating_sub(trim * 2).max(12);
         sad_v(prev, fw, ay0 + d + trim, curr, fw, ay0 + trim, ov_h, ax0, ax1, step, trim_out)
@@ -118,7 +118,7 @@ pub(crate) fn find_horizontal_delta(
     let act_w = ax1.saturating_sub(ax0);
     let prev_sigs = build_col_sigs(prev, fw, ax0, ax1, ay0, ay1);
     let curr_sigs = build_col_sigs(curr, fw, ax0, ax1, ay0, ay1);
-    find_axis_delta(&prev_sigs, &curr_sigs, act_w, false, |d, step, trim_out| {
+    find_axis_delta(&prev_sigs, &curr_sigs, act_w, false, &|d, step, trim_out| {
         let trim = 2u32.min((act_w.saturating_sub(d)) / 8);
         let ov_w = act_w.saturating_sub(d).saturating_sub(trim * 2).max(12);
         sad_h(prev, fw, ax0 + d + trim, curr, fw, ax0 + trim, ov_w, ay0, ay1, step, trim_out)
@@ -284,7 +284,7 @@ pub(crate) fn build_clean_sidebar_row(
 fn mean_line_diffs(mut diffs: Vec<f32>, trim_outliers: bool) -> f32 {
     if diffs.is_empty() { return 255.0; }
     if trim_outliers && diffs.len() >= 32 {
-        diffs.sort_by(|a, b| a.total_cmp(b));
+        diffs.sort_unstable_by(f32::total_cmp);
         let drop = (diffs.len() / 16).min(20);
         diffs.truncate(diffs.len() - drop);
     }

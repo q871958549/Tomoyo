@@ -1,9 +1,10 @@
 //! Subprocess CLI runner for `--merge-spec`, `--merge-preview`, and `--merge-inspect`.
 
-use crate::export::{copy_bgra_to_clipboard, default_save_dir, save_bgra_by_path};
+use crate::export::{
+    copy_bgra_to_clipboard, default_save_dir, local_timestamp_compact, save_bgra_by_path,
+};
 use crate::image_merge::{compose_merged_image, ComposedImage, MergeSpec, SlotPlan};
 use base64::Engine;
-use serde::Deserialize;
 use serde_json::json;
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
@@ -12,11 +13,6 @@ use tomoyo_core::image_decode::{
 };
 use tomoyo_core::pixel_contract::THUMB_MAX_EDGE;
 use tomoyo_core::reveal_file_in_file_manager;
-
-#[derive(Deserialize)]
-struct InspectReq {
-    paths: Vec<String>,
-}
 
 fn encode_bgra_png_bytes(width: u32, height: u32, bgra: &[u8], preserve_alpha: bool) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
@@ -46,11 +42,11 @@ fn build_merge_output_path(spec: &MergeSpec) -> PathBuf {
     };
     let dir = default_save_dir(&spec.save_dir).join("Merged");
     let _ = std::fs::create_dir_all(&dir);
-    let ts = chrono::Local::now().format("%Y%m%d_%H%M%S");
+    let ts = local_timestamp_compact(false);
     let mut cand = dir.join(format!("Tomoyo_Merge_{ts}.{ext}"));
     if cand.exists() {
-        let ms = chrono::Local::now().format("%3f");
-        cand = dir.join(format!("Tomoyo_Merge_{ts}_{ms}.{ext}"));
+        let ts_ms = local_timestamp_compact(true);
+        cand = dir.join(format!("Tomoyo_Merge_{ts_ms}.{ext}"));
     }
     cand
 }
@@ -58,7 +54,7 @@ fn build_merge_output_path(spec: &MergeSpec) -> PathBuf {
 fn run_merge_spec(spec_path: &Path) -> serde_json::Value {
     let res = (|| -> Result<serde_json::Value, String> {
         let raw = std::fs::read_to_string(spec_path).map_err(|e| format!("读取配置失败: {e}"))?;
-        let spec: MergeSpec = serde_json::from_str(&raw).map_err(|e| format!("解析拼图参数失败: {e}"))?;
+        let spec = MergeSpec::from_json_str(&raw).map_err(|e| format!("解析拼图参数失败: {e}"))?;
         let composed = compose_merged_image(&spec)?;
 
         let mut saved_path: Option<PathBuf> = None;
@@ -108,7 +104,7 @@ fn run_merge_spec(spec_path: &Path) -> serde_json::Value {
 fn run_merge_preview(spec_path: &Path) -> serde_json::Value {
     let res = (|| -> Result<serde_json::Value, String> {
         let raw = std::fs::read_to_string(spec_path).map_err(|e| format!("读取配置失败: {e}"))?;
-        let mut spec: MergeSpec = serde_json::from_str(&raw).map_err(|e| format!("解析参数失败: {e}"))?;
+        let mut spec = MergeSpec::from_json_str(&raw).map_err(|e| format!("解析参数失败: {e}"))?;
         spec.max_dim = Some(spec.max_dim.unwrap_or(1120).min(1280));
         let composed = compose_merged_image(&spec)?;
         let png_bytes = encode_bgra_png_bytes(composed.width, composed.height, &composed.bgra, true)?;
@@ -139,10 +135,11 @@ fn encode_rgba_png_data_url(w: u32, h: u32, rgba: &[u8]) -> Option<String> {
 fn run_merge_inspect(req_path: &Path) -> serde_json::Value {
     let res = (|| -> Result<serde_json::Value, String> {
         let raw = std::fs::read_to_string(req_path).map_err(|e| format!("读取列表失败: {e}"))?;
-        let req: InspectReq = serde_json::from_str(&raw).map_err(|e| format!("解析列表失败: {e}"))?;
+        let val: serde_json::Value = serde_json::from_str(&raw).map_err(|e| format!("解析列表失败: {e}"))?;
+        let arr = val.get("paths").and_then(|v| v.as_array()).ok_or("解析列表失败: missing paths")?;
         let mut items = Vec::new();
-        for p_str in req.paths.into_iter().take(36) {
-            let p = Path::new(&p_str);
+        for p_str in arr.iter().filter_map(|v| v.as_str()).take(36) {
+            let p = Path::new(p_str);
             if !p.is_file() || !is_supported_image_path(p) {
                 continue;
             }
@@ -156,7 +153,7 @@ fn run_merge_inspect(req_path: &Path) -> serde_json::Value {
             let name = p
                 .file_name()
                 .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| p_str.clone());
+                .unwrap_or_else(|| p_str.to_string());
             let (width, height) = probe_image_dimensions(p).unwrap_or((0, 0));
             let thumb = decode_image_rgba_bounded(p, THUMB_MAX_EDGE)
                 .ok()
@@ -254,6 +251,7 @@ pub(crate) fn blit_rgba_onto_bgra(canvas: &mut [u8], cw: u32, ch: u32, slot: &Sl
     }
 }
 
+#[inline(never)]
 pub fn try_run_merge_cli(args: &[String]) -> bool {
     if let Some(pos) = args.iter().position(|a| a == "--merge-spec")
         && let Some(p) = args.get(pos + 1)

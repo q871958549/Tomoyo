@@ -1,19 +1,53 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
-//! Image persistence (`PNG / JPEG / BMP`) & OCR / Screenshot-Translate handoff.
+//! Image persistence (`PNG / JPEG / BMP`), compact local wall-clock timestamps, & handoff re-exports.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use tomoyo_core::{data_dir, logs_dir, TomoyoConfig};
+use tomoyo_core::data_dir;
 
 #[cfg(windows)]
 pub use crate::export_clipboard::{
     copy_bgra_to_clipboard, copy_text_to_clipboard, read_clipboard_image_bgra,
 };
+#[cfg(any(windows, target_os = "linux"))]
+pub use crate::export_handoff::{handoff_ocr_copy_direct, handoff_to_ocr_or_translate};
+#[cfg(target_os = "linux")]
+pub use crate::export_handoff::handoff_text_to_translator;
+#[cfg(windows)]
+pub use crate::export_handoff::spawn_translate_hybrid_viewer;
 #[cfg(target_os = "linux")]
 pub use crate::linux_clip::{
     copy_bgra_to_clipboard, copy_text_to_clipboard, read_clipboard_image_bgra,
 };
+
+#[cfg(target_os = "linux")]
+pub(crate) fn local_timestamp_compact(with_ms: bool) -> String {
+    use std::ffi::{c_char, c_int};
+    unsafe extern "C" {
+        fn tomoyo_cap_local_timestamp(with_ms: c_int, out: *mut c_char, cap: usize) -> c_int;
+    }
+    let mut buf = [0u8; 32];
+    let n = unsafe {
+        tomoyo_cap_local_timestamp(c_int::from(with_ms), buf.as_mut_ptr().cast(), buf.len())
+    };
+    if n > 0 && (n as usize) < buf.len() {
+        return String::from_utf8_lossy(&buf[..n as usize]).into_owned();
+    }
+    "19700101_000000".into()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn local_timestamp_compact(with_ms: bool) -> String {
+    use chrono::{Datelike, Local, Timelike};
+    let n = Local::now();
+    let (y, m, d, hh, mm, ss) = (n.year(), n.month(), n.day(), n.hour(), n.minute(), n.second());
+    if with_ms {
+        format!("{y:04}{m:02}{d:02}_{hh:02}{mm:02}{ss:02}_{:03}", n.timestamp_subsec_millis() % 1000)
+    } else {
+        format!("{y:04}{m:02}{d:02}_{hh:02}{mm:02}{ss:02}")
+    }
+}
 
 pub fn default_save_dir(custom_dir: &str) -> PathBuf {
     let dir = if !custom_dir.trim().is_empty() && Path::new(custom_dir.trim()).is_dir() {
@@ -37,7 +71,7 @@ pub fn default_save_dir(custom_dir: &str) -> PathBuf {
 #[cfg_attr(windows, allow(dead_code))]
 pub fn default_save_path(custom_dir: &str) -> PathBuf {
     let dir = default_save_dir(custom_dir);
-    let ts = chrono::Local::now().format("%Y%m%d_%H%M%S");
+    let ts = local_timestamp_compact(false);
     dir.join(format!("Tomoyo_{ts}.png"))
 }
 
@@ -50,19 +84,12 @@ pub(crate) fn write_rgba_png_to(w: &mut dyn Write, width: u32, height: u32, rgba
 }
 
 pub(crate) fn write_bgra_png_to(
-    w: &mut dyn Write,
-    width: u32,
-    height: u32,
-    bgra: &[u8],
-    preserve_alpha: bool,
-    fast: bool,
+    w: &mut dyn Write, width: u32, height: u32, bgra: &[u8], preserve_alpha: bool, fast: bool,
 ) -> Result<(), String> {
     let mut enc = png::Encoder::new(w, width, height);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
-    if fast {
-        enc.set_compression(png::Compression::Fast);
-    }
+    if fast { enc.set_compression(png::Compression::Fast); }
     let mut writer = enc.write_header().map_err(|e| format!("png header: {e}"))?;
     let mut stream = writer.stream_writer().map_err(|e| format!("png stream: {e}"))?;
     let row_bytes = (width as usize) * 4;
@@ -70,10 +97,7 @@ pub(crate) fn write_bgra_png_to(
     for y in 0..(height as usize) {
         let src_row = &bgra[y * row_bytes..(y + 1) * row_bytes];
         for (src, dst) in src_row.as_chunks::<4>().0.iter().zip(row.as_chunks_mut::<4>().0.iter_mut()) {
-            dst[0] = src[2];
-            dst[1] = src[1];
-            dst[2] = src[0];
-            dst[3] = if preserve_alpha { src[3] } else { 255 };
+            *dst = [src[2], src[1], src[0], if preserve_alpha { src[3] } else { 255 }];
         }
         stream.write_all(&row).map_err(|e| format!("png row: {e}"))?;
     }
@@ -103,12 +127,7 @@ pub fn save_bgra_as_bmp(path: &Path, width: u32, height: u32, bgra: &[u8]) -> Re
     let file_size = 54 + img_bytes as u32;
     let mut out = Vec::with_capacity(file_size as usize);
     out.extend_from_slice(b"BM");
-    out.extend_from_slice(&file_size.to_le_bytes());
-    out.extend_from_slice(&[0u8; 4]);
-    out.extend_from_slice(&54u32.to_le_bytes());
-    out.extend_from_slice(&40u32.to_le_bytes());
-    out.extend_from_slice(&(width as i32).to_le_bytes());
-    out.extend_from_slice(&(height as i32).to_le_bytes());
+    for v in [file_size, 0, 54, 40, width, height] { out.extend_from_slice(&v.to_le_bytes()); }
     out.extend_from_slice(&1u16.to_le_bytes());
     out.extend_from_slice(&24u16.to_le_bytes());
     out.extend_from_slice(&[0u8; 4]);
@@ -128,50 +147,32 @@ pub fn save_bgra_as_bmp(path: &Path, width: u32, height: u32, bgra: &[u8]) -> Re
 
 /// Dispatches saving a BGRA buffer by destination path extension (`.jpg`/`.jpeg`, `.bmp`, or `.png`).
 pub fn save_bgra_by_path(path: &Path, width: u32, height: u32, bgra: &[u8]) -> Result<(), String> {
-    let ext = path
-        .extension()
-        .and_then(|s| s.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_default();
-    match ext.as_str() {
-        "jpg" | "jpeg" => {
-            #[cfg(windows)]
-            {
-                tomoyo_core::wic_encode::save_bgra_as_jpeg(path, width, height, bgra)
-            }
-            #[cfg(target_os = "linux")]
-            {
-                save_bgra_as_jpeg_linux(path, width, height, bgra)
-            }
-            #[cfg(not(any(windows, target_os = "linux")))]
-            {
-                save_bgra_as_png(path, width, height, bgra)
-            }
-        }
-        "bmp" => save_bgra_as_bmp(path, width, height, bgra),
-        _ => save_bgra_as_png(path, width, height, bgra),
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+    if ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg") {
+        #[cfg(windows)]
+        return tomoyo_core::wic_encode::save_bgra_as_jpeg(path, width, height, bgra);
+        #[cfg(target_os = "linux")]
+        return save_bgra_as_jpeg_linux(path, width, height, bgra);
+        #[cfg(not(any(windows, target_os = "linux")))]
+        return save_bgra_as_png(path, width, height, bgra);
     }
+    if ext.eq_ignore_ascii_case("bmp") {
+        return save_bgra_as_bmp(path, width, height, bgra);
+    }
+    save_bgra_as_png(path, width, height, bgra)
 }
 
 #[cfg(target_os = "linux")]
 fn save_bgra_as_jpeg_linux(path: &Path, width: u32, height: u32, bgra: &[u8]) -> Result<(), String> {
     use std::ffi::{c_char, c_int, CString};
     unsafe extern "C" {
-        fn tomoyo_cap_save_jpeg(
-            path: *const c_char,
-            bgra: *const u8,
-            w: c_int,
-            h: c_int,
-            quality: c_int,
-        ) -> c_int;
+        fn tomoyo_cap_save_jpeg(path: *const c_char, bgra: *const u8, w: c_int, h: c_int, quality: c_int) -> c_int;
     }
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
     let cpath = CString::new(path.to_string_lossy().as_ref()).map_err(|e| format!("invalid path: {e}"))?;
-    let ok = unsafe {
-        tomoyo_cap_save_jpeg(cpath.as_ptr(), bgra.as_ptr(), width as c_int, height as c_int, 92)
-    };
+    let ok = unsafe { tomoyo_cap_save_jpeg(cpath.as_ptr(), bgra.as_ptr(), width as c_int, height as c_int, 92) };
     if ok != 0 {
         Ok(())
     } else {
@@ -190,219 +191,13 @@ pub fn load_png_as_bgra(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
     let (w, h) = (info.width, info.height);
     let mut bgra = Vec::with_capacity((w as usize) * (h as usize) * 4);
     match info.color_type {
-        png::ColorType::Rgba => {
-            for px in buf[..info.buffer_size()].as_chunks::<4>().0 {
-                bgra.extend_from_slice(&[px[2], px[1], px[0], 255]);
-            }
-        }
-        png::ColorType::Rgb => {
-            for px in buf[..info.buffer_size()].as_chunks::<3>().0 {
-                bgra.extend_from_slice(&[px[2], px[1], px[0], 255]);
-            }
-        }
-        png::ColorType::GrayscaleAlpha => {
-            for px in buf[..info.buffer_size()].as_chunks::<2>().0 {
-                bgra.extend_from_slice(&[px[0], px[0], px[0], 255]);
-            }
-        }
-        png::ColorType::Grayscale => {
-            for &g in &buf[..info.buffer_size()] {
-                bgra.extend_from_slice(&[g, g, g, 255]);
-            }
-        }
+        png::ColorType::Rgba => for px in buf[..info.buffer_size()].as_chunks::<4>().0 { bgra.extend_from_slice(&[px[2], px[1], px[0], 255]); },
+        png::ColorType::Rgb => for px in buf[..info.buffer_size()].as_chunks::<3>().0 { bgra.extend_from_slice(&[px[2], px[1], px[0], 255]); },
+        png::ColorType::GrayscaleAlpha => for px in buf[..info.buffer_size()].as_chunks::<2>().0 { bgra.extend_from_slice(&[px[0], px[0], px[0], 255]); },
+        png::ColorType::Grayscale => for &g in &buf[..info.buffer_size()] { bgra.extend_from_slice(&[g, g, g, 255]); },
         _ => return Err("Unsupported PNG color layout".into()),
     }
     Ok((w, h, bgra))
-}
-
-fn find_sibling_exe(name: &str) -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    let direct = dir.join(name);
-    if direct.is_file() {
-        return Some(direct);
-    }
-    let debug = dir.join("target").join("release").join(name);
-    if debug.is_file() {
-        return Some(debug);
-    }
-    None
-}
-
-#[cfg(any(windows, target_os = "linux"))]
-pub fn locate_plugin_ui(folder_name: &str) -> Option<PathBuf> {
-    let mut dirs = vec![data_dir().join("plugins")];
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        dirs.push(dir.join("plugins"));
-        if let Some(p) = dir.parent() {
-            dirs.push(p.join("share").join("tomoyo").join("plugins"));
-        }
-        if let Some(p) = dir.parent().and_then(|d| d.parent()) {
-            dirs.push(p.join("plugins"));
-        }
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        dirs.push(cwd.join("plugins"));
-    }
-    #[cfg(target_os = "linux")]
-    dirs.push(PathBuf::from("/usr/share/tomoyo/plugins"));
-    for root in dirs {
-        let ui = root.join(folder_name).join("ui").join("index.html");
-        if ui.is_file() {
-            return Some(ui);
-        }
-    }
-    None
-}
-
-#[cfg(any(windows, target_os = "linux"))]
-fn save_capture_png(width: u32, height: u32, bgra: &[u8]) -> Result<PathBuf, String> {
-    let img_dir = data_dir().join("clipboard-images");
-    let _ = std::fs::create_dir_all(&img_dir);
-    let ts = chrono::Local::now().format("%Y%m%d_%H%M%S_%3f");
-    let img_path = img_dir.join(format!("capture_{ts}.png"));
-    save_bgra_as_png(&img_path, width, height, bgra)?;
-    Ok(img_path)
-}
-
-#[cfg(any(windows, target_os = "linux"))]
-pub fn spawn_translate_hybrid_viewer(text: &str) -> Result<(), String> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Ok(());
-    }
-    let cfg = TomoyoConfig::load_or_create();
-    let req_dir = logs_dir();
-    let _ = std::fs::create_dir_all(&req_dir);
-    let payload = serde_json::json!({ "text": trimmed, "target_lang": cfg.translate.target_lang });
-    let _ = std::fs::write(req_dir.join("last_translate_req.json"), payload.to_string());
-    let ui_entry = locate_plugin_ui("official-translate")
-        .ok_or("未安装官方翻译插件（请在设置中心→插件市场安装「多源对照翻译」）")?;
-    let host_name = if cfg!(windows) { "tomoyo-webview-host.exe" } else { "tomoyo-webview-host" };
-    let host_exe = find_sibling_exe(host_name).ok_or_else(|| format!("未找到 {host_name}"))?;
-    let mut cmd = std::process::Command::new(host_exe);
-    cmd.args([
-        "--plugin-id", "dev.tomoyo.translate",
-        "--entry", &ui_entry.to_string_lossy(),
-        "--title", "Tomoyo 多源翻译",
-        "--theme", &cfg.theme,
-        "--width", "820",
-        "--height", "620",
-    ]);
-    if trimmed.chars().count() <= 2000 {
-        cmd.args(["--query", trimmed]);
-    }
-    cmd.spawn().map_err(|e| format!("拉起翻译窗口失败: {e}"))?;
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-pub fn handoff_text_to_translator(text: &str) {
-    let _ = spawn_translate_hybrid_viewer(text);
-}
-
-#[cfg(any(windows, target_os = "linux"))]
-fn run_offline_ocr_json(width: u32, height: u32, bgra: &[u8]) -> Result<(PathBuf, serde_json::Value), String> {
-    #[cfg(windows)]
-    use std::os::windows::process::CommandExt;
-
-    let img_path = save_capture_png(width, height, bgra)?;
-    let ocr_name = if cfg!(windows) { "tomoyo-plugin-ocr.exe" } else { "tomoyo-plugin-ocr" };
-    let ocr_exe = find_sibling_exe(ocr_name).ok_or_else(|| format!("未找到 {ocr_name}"))?;
-    let mut cmd = std::process::Command::new(&ocr_exe);
-    cmd.args(["--recognize", &img_path.to_string_lossy(), "--json"]);
-    if let Some(s) = TomoyoConfig::load_or_create().plugin_settings.get("dev.tomoyo.ocr") {
-        if let Some(eng) = s.get("engine").and_then(|v| v.as_str()).filter(|v| !v.is_empty()) {
-            cmd.args(["--engine", eng]);
-        }
-        if let Some(lang) = s.get("default_lang").and_then(|v| v.as_str()).filter(|v| !v.is_empty()) {
-            cmd.args(["--lang", lang]);
-        }
-        if s.get("raw_output").and_then(|v| v.as_bool()).unwrap_or(false) {
-            cmd.arg("--raw");
-        }
-    }
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let out = cmd.output().map_err(|e| format!("运行 OCR 失败: {e}"))?;
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let parsed = serde_json::from_str::<serde_json::Value>(stdout.trim()).unwrap_or_else(|_| {
-        let fallback = stdout
-            .lines()
-            .skip_while(|l| l.trim_start().starts_with("[OCR "))
-            .collect::<Vec<_>>()
-            .join("\r\n");
-        serde_json::json!({
-            "image_path": img_path.to_string_lossy(),
-            "text": fallback.trim(),
-            "raw_text": fallback.trim(),
-            "lang_tag": "WinRT",
-            "src_dims": [width, height],
-            "proc_dims": [width, height],
-            "elapsed_ms": 0,
-        })
-    });
-    let _ = std::fs::write(logs_dir().join("last_ocr.json"), parsed.to_string());
-    Ok((img_path, parsed))
-}
-
-#[cfg(any(windows, target_os = "linux"))]
-fn spawn_ocr_hybrid_viewer(theme: &str, img_path: &Path, recognize_now: bool) -> Result<(), String> {
-    let ui_entry = locate_plugin_ui("builtin-ocr")
-        .ok_or_else(|| "未检测到离线 OCR 插件前端（请在设置中心「插件市场」安装离线 OCR 插件）".to_string())?;
-    let host_name = if cfg!(windows) { "tomoyo-webview-host.exe" } else { "tomoyo-webview-host" };
-    let host_exe = find_sibling_exe(host_name).ok_or_else(|| format!("未找到 {host_name}"))?;
-    let query = if recognize_now {
-        format!("recognize:{}", img_path.display())
-    } else {
-        img_path.to_string_lossy().into_owned()
-    };
-    std::process::Command::new(host_exe)
-        .args([
-            "--plugin-id", "dev.tomoyo.ocr",
-            "--entry", &ui_entry.to_string_lossy(),
-            "--title", "Tomoyo OCR 审校",
-            "--theme", theme,
-            "--query", &query,
-            "--width", "1080",
-            "--height", "680",
-        ])
-        .spawn()
-        .map_err(|e| format!("拉起 OCR 审校窗口失败: {e}"))?;
-    Ok(())
-}
-
-#[cfg(any(windows, target_os = "linux"))]
-pub fn handoff_ocr_copy_direct(width: u32, height: u32, bgra: &[u8]) -> Result<(), String> {
-    let (img_path, parsed) = run_offline_ocr_json(width, height, bgra)?;
-    let text = parsed.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
-    if !text.is_empty() {
-        copy_text_to_clipboard(text);
-        return Ok(());
-    }
-    let cfg = TomoyoConfig::load_or_create();
-    spawn_ocr_hybrid_viewer(&cfg.theme, &img_path, false)
-}
-
-#[cfg(any(windows, target_os = "linux"))]
-pub fn handoff_to_ocr_or_translate(width: u32, height: u32, bgra: &[u8], translate: bool) -> Result<(), String> {
-    let cfg = TomoyoConfig::load_or_create();
-    if !translate {
-        let img_path = save_capture_png(width, height, bgra)?;
-        return spawn_ocr_hybrid_viewer(&cfg.theme, &img_path, true);
-    }
-    let (img_path, parsed) = run_offline_ocr_json(width, height, bgra)?;
-    let recognized = parsed.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
-    if recognized.is_empty() {
-        spawn_ocr_hybrid_viewer(&cfg.theme, &img_path, false)
-    } else {
-        spawn_translate_hybrid_viewer(recognized)
-    }
 }
 
 #[cfg(test)]
@@ -410,7 +205,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn saves_png_bmp_and_jpeg_cleanly() {
+    fn saves_png_bmp_and_jpeg_cleanly_and_formats_timestamps() {
+        let ts = local_timestamp_compact(false);
+        let ts_ms = local_timestamp_compact(true);
+        assert_eq!(ts.len(), 15);
+        assert_eq!(ts_ms.len(), 19);
+
         let _gui_guard = crate::PROCESS_GUI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("tomoyo_exp_fmt_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);

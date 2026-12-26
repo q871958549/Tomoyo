@@ -3,7 +3,6 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use crate::screen::ScreenRect;
-use serde_json::json;
 use std::path::{Path, PathBuf};
 
 fn last_region_path() -> PathBuf {
@@ -25,15 +24,11 @@ pub fn save_last_region_to(path: &Path, origin_x: i32, origin_y: i32, sel: Scree
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let payload = json!({
-        "origin_x": origin_x,
-        "origin_y": origin_y,
-        "x": sel.x,
-        "y": sel.y,
-        "w": sel.w,
-        "h": sel.h,
-    });
-    let _ = std::fs::write(path, payload.to_string());
+    let payload = format!(
+        r#"{{"origin_x":{origin_x},"origin_y":{origin_y},"x":{},"y":{},"w":{},"h":{}}}"#,
+        sel.x, sel.y, sel.w, sel.h
+    );
+    let _ = std::fs::write(path, payload);
 }
 
 pub fn load_last_region_from(path: &Path) -> Option<(i32, i32, ScreenRect)> {

@@ -1,7 +1,7 @@
 //! Floating Wayland layer-shell / X11 recording control & completion toast HUD.
 
 use crate::annotate::AnnotColor;
-use crate::export::default_save_dir;
+use crate::export::{default_save_dir, local_timestamp_compact};
 use crate::linux_clip::copy_file_uri_to_clipboard;
 use crate::linux_record::{concat_and_export_recording, RecFormat, RecordRequest, SharedRecState};
 use crate::overlay_icons::{draw_capsule, fill_circle_aa, fill_rounded_rect_aa, stroke_rounded_rect_aa};
@@ -127,7 +127,7 @@ impl HudState {
         let fps = self.req.fps;
         let _ = std::thread::Builder::new().name("tomoyo-rec-export".into()).spawn(move || {
             if let Some(h) = pump { let _ = h.join(); }
-            let ts = chrono::Local::now().format("%Y%m%d_%H%M%S");
+            let ts = local_timestamp_compact(false);
             let ext = if is_gif { "gif" } else { "mp4" };
             let final_path = default_save_dir(&save_dir).join(format!("Tomoyo_{ts}.{ext}"));
             let segs = segs_lock.lock().map(|g| g.clone()).unwrap_or_default();

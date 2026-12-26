@@ -1,4 +1,6 @@
 #include <gtk/gtk.h>
+#include <gdk/gdkwayland.h>
+#include <wayland-client.h>
 #include <cairo.h>
 #include <pango/pangocairo.h>
 #include <X11/Xlib.h>
@@ -216,6 +218,36 @@ static gboolean on_cap_scr(GtkWidget *w, GdkEventScroll *ev, gpointer ud) {
     if (c && c->on_mouse) c->on_mouse(c->ctx, 6, (int)ev->x, (int)ev->y, d, (int)ev->state);
     return TRUE;
 }
+static void sync_wl_fullscreen_opaque_region(cap_win_t *c, int w_hint, int h_hint) {
+    if (!c || !c->fullscreen || !c->win) return;
+    GdkWindow *gdk_win = gtk_widget_get_window(c->win);
+    if (!gdk_win || !GDK_IS_WAYLAND_WINDOW(gdk_win)) return;
+    GdkDisplay *disp = gdk_window_get_display(gdk_win);
+    if (!disp || !GDK_IS_WAYLAND_DISPLAY(disp)) return;
+    struct wl_compositor *comp = gdk_wayland_display_get_wl_compositor(disp);
+    struct wl_surface *wl_surf = gdk_wayland_window_get_wl_surface(gdk_win);
+    if (!comp || !wl_surf) return;
+    int width = w_hint > 0 ? w_hint : gtk_widget_get_allocated_width(c->win);
+    int height = h_hint > 0 ? h_hint : gtk_widget_get_allocated_height(c->win);
+    if (width <= 0) width = gdk_window_get_width(gdk_win);
+    if (height <= 0) height = gdk_window_get_height(gdk_win);
+    if (width <= 0 || height <= 0) return;
+    struct wl_region *reg = wl_compositor_create_region(comp);
+    if (!reg) return;
+    wl_region_add(reg, 0, 0, width, height);
+    wl_surface_set_opaque_region(wl_surf, reg);
+    wl_region_destroy(reg);
+}
+static void on_cap_realize(GtkWidget *w, gpointer ud) {
+    (void)w; sync_wl_fullscreen_opaque_region((cap_win_t *)ud, 0, 0);
+}
+static gboolean on_cap_configure(GtkWidget *w, GdkEventConfigure *ev, gpointer ud) {
+    (void)w; sync_wl_fullscreen_opaque_region((cap_win_t *)ud, ev ? ev->width : 0, ev ? ev->height : 0);
+    return FALSE;
+}
+static void on_cap_size_alloc(GtkWidget *w, GdkRectangle *alloc, gpointer ud) {
+    (void)w; sync_wl_fullscreen_opaque_region((cap_win_t *)ud, alloc ? alloc->width : 0, alloc ? alloc->height : 0);
+}
 void *tomoyo_cap_win_run(
     int w, int h, int fullscreen, int x, int y, void *ctx,
     cap_draw_cb on_draw, cap_key_cb on_key, cap_mouse_cb on_mouse
@@ -224,6 +256,11 @@ void *tomoyo_cap_win_run(
     cap_win_t *c = (cap_win_t *)calloc(1, sizeof(cap_win_t));
     c->ctx = ctx; c->fullscreen = fullscreen; c->on_draw = on_draw; c->on_key = on_key; c->on_mouse = on_mouse;
     c->win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    if (fullscreen) {
+        g_signal_connect_after(c->win, "realize", G_CALLBACK(on_cap_realize), c);
+        g_signal_connect(c->win, "configure-event", G_CALLBACK(on_cap_configure), c);
+        g_signal_connect_after(c->win, "size-allocate", G_CALLBACK(on_cap_size_alloc), c);
+    }
     void *wl_ovl = fullscreen ? tomoyo_cap_attach_fullscreen_overlay(c->win) : NULL;
     if (!wl_ovl) {
         GtkWidget *zero_hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
@@ -251,6 +288,7 @@ void *tomoyo_cap_win_run(
     g_signal_connect(c->win, "delete-event", G_CALLBACK(on_cap_delete), NULL);
     gtk_widget_show_all(c->win);
     if (fullscreen) {
+        sync_wl_fullscreen_opaque_region(c, 0, 0);
         GdkCursor *cur = gdk_cursor_new_for_display(gdk_display_get_default(), GDK_CROSSHAIR);
         if (cur) {
             if (gtk_widget_get_window(c->win)) gdk_window_set_cursor(gtk_widget_get_window(c->win), cur);

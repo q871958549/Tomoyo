@@ -2,7 +2,7 @@
 
 //! Native OS multi-format Save-As dialog (`PNG / JPEG / BMP`) for screenshots & Pin windows.
 
-use crate::export::default_save_dir;
+use crate::export::{default_save_dir, local_timestamp_compact};
 use std::path::{Path, PathBuf};
 
 fn last_save_dir_file() -> PathBuf {
@@ -78,7 +78,7 @@ pub fn prompt_save_image_path(
     };
 
     let init_dir = preferred_save_dir(configured_dir);
-    let default_name = format!("Tomoyo_{}.png", chrono::Local::now().format("%Y%m%d_%H%M%S"));
+    let default_name = format!("Tomoyo_{}.png", local_timestamp_compact(false));
 
     unsafe {
         let _com = ComApartmentGuard(CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok());
@@ -132,7 +132,7 @@ pub fn prompt_save_image_path(configured_dir: &str) -> Option<PathBuf> {
 
     let init_dir = preferred_save_dir(configured_dir);
     let _ = std::fs::create_dir_all(&init_dir);
-    let default_name = format!("Tomoyo_{}.png", chrono::Local::now().format("%Y%m%d_%H%M%S"));
+    let default_name = format!("Tomoyo_{}.png", local_timestamp_compact(false));
     let c_dir = CString::new(init_dir.to_string_lossy().as_ref()).ok()?;
     let c_name = CString::new(default_name).ok()?;
     let mut filter_idx: c_int = 1;

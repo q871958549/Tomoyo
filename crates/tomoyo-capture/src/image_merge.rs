@@ -1,7 +1,7 @@
 //! Native multi-image layout planner and streaming RGBA->BGRA compositor (vertical, horizontal, grid).
 
 use crate::image_merge_cli::{blit_rgba_onto_bgra, natural_cmp, parse_bg_bgra};
-use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 use std::path::PathBuf;
 use tomoyo_core::image_decode::{
     decode_image_rgba_bounded, is_supported_image_path, probe_image_dimensions,
@@ -11,31 +11,59 @@ use tomoyo_core::pixel_contract::{MAX_MASTER_PIXELS, PROBE_MAX_EDGE, audit_maste
 
 const MAX_MERGE_INPUTS: usize = 36;
 
-fn def_layout() -> String { "vertical".into() }
-fn def_align() -> String { "fit".into() }
-fn def_sort() -> String { "input".into() }
-fn def_bg() -> String { "#FFFFFF".into() }
-fn def_fmt() -> String { "png".into() }
-fn def_true() -> bool { true }
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct MergeSpec {
     pub paths: Vec<String>,
-    #[serde(default = "def_layout")] pub layout: String,
-    #[serde(default = "def_align")] pub align: String,
-    #[serde(default = "def_sort")] pub sort: String,
-    #[serde(default)] pub cols: u32,
-    #[serde(default)] pub gap: u32,
-    #[serde(default)] pub padding: u32,
-    #[serde(default)] pub radius: u32,
-    #[serde(default = "def_bg")] pub bg: String,
-    #[serde(default = "def_fmt")] pub format: String,
-    #[serde(default)] pub max_dim: Option<u32>,
-    #[serde(default = "def_true")] pub copy: bool,
-    #[serde(default = "def_true")] pub save: bool,
-    #[serde(default)] pub pin: bool,
-    #[serde(default)] pub reveal: bool,
-    #[serde(default)] pub save_dir: String,
+    pub layout: String,
+    pub align: String,
+    pub sort: String,
+    pub cols: u32,
+    pub gap: u32,
+    pub padding: u32,
+    pub radius: u32,
+    pub bg: String,
+    pub format: String,
+    pub max_dim: Option<u32>,
+    pub copy: bool,
+    pub save: bool,
+    pub pin: bool,
+    pub reveal: bool,
+    pub save_dir: String,
+}
+
+impl MergeSpec {
+    pub fn from_json_str(raw: &str) -> Result<Self, String> {
+        let v: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+        let obj = v.as_object().ok_or_else(|| "expected JSON object".to_string())?;
+        let paths = obj
+            .get("paths")
+            .and_then(|x| x.as_array())
+            .ok_or_else(|| "missing `paths` array".to_string())?
+            .iter()
+            .filter_map(|x| x.as_str().map(String::from))
+            .collect();
+        let gs = |k: &str, def: &str| obj.get(k).and_then(|x| x.as_str()).unwrap_or(def).to_string();
+        let gu = |k: &str| obj.get(k).and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+        let gb = |k: &str, def: bool| obj.get(k).and_then(|x| x.as_bool()).unwrap_or(def);
+        Ok(Self {
+            paths,
+            layout: gs("layout", "vertical"),
+            align: gs("align", "fit"),
+            sort: gs("sort", "input"),
+            cols: gu("cols"),
+            gap: gu("gap"),
+            padding: gu("padding"),
+            radius: gu("radius"),
+            bg: gs("bg", "#FFFFFF"),
+            format: gs("format", "png"),
+            max_dim: obj.get("max_dim").and_then(|x| x.as_u64()).map(|n| n as u32),
+            copy: gb("copy", true),
+            save: gb("save", true),
+            pin: gb("pin", false),
+            reveal: gb("reveal", false),
+            save_dir: gs("save_dir", ""),
+        })
+    }
 }
 
 pub struct ComposedImage {
@@ -60,10 +88,20 @@ pub(crate) struct SlotPlan {
     pub h: u32,
 }
 
+fn stable_sort_small_by<T>(items: &mut [T], mut cmp: impl FnMut(&T, &T) -> Ordering) {
+    for i in 1..items.len() {
+        let mut j = i;
+        while j > 0 && cmp(&items[j - 1], &items[j]) == Ordering::Greater {
+            items.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+}
+
 fn median_u32(vals: &[u32], ceiling: u32) -> u32 {
     if vals.is_empty() { return 1; }
     let mut sorted = vals.to_vec();
-    sorted.sort_unstable();
+    stable_sort_small_by(&mut sorted, u32::cmp);
     sorted[sorted.len() / 2].clamp(1, ceiling)
 }
 
@@ -79,14 +117,17 @@ fn collect_sorted_inputs(spec: &MergeSpec) -> Result<Vec<(PathBuf, u32, u32)>, S
         return Err("至少需要 2 张有效图片才能合并".into());
     }
     match spec.sort.as_str() {
-        "natural" => paths.sort_by(|a, b| {
+        "natural" => stable_sort_small_by(&mut paths, |a, b| {
             let fa = a.file_name().map(|s| s.to_string_lossy()).unwrap_or_default();
             let fb = b.file_name().map(|s| s.to_string_lossy()).unwrap_or_default();
             natural_cmp(&fa, &fb)
         }),
-        "mtime" => paths.sort_by_key(|p| {
-            std::fs::metadata(p).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH)
-        }),
+        "mtime" => {
+            let mtime = |p: &PathBuf| {
+                std::fs::metadata(p).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH)
+            };
+            stable_sort_small_by(&mut paths, |a, b| mtime(a).cmp(&mtime(b)));
+        }
         _ => {}
     }
     let mut out = Vec::with_capacity(paths.len());
@@ -295,6 +336,9 @@ mod tests {
         spec.layout = "grid".into();
         let g = compose_merged_image(&spec).unwrap();
         assert_eq!((g.width, g.height, g.count), (420, 110, 2));
+
+        let parsed = MergeSpec::from_json_str(r#"{"paths":["a.png","b.png"],"max_dim":960}"#).unwrap();
+        assert_eq!((parsed.layout.as_str(), parsed.copy, parsed.save, parsed.max_dim), ("vertical", true, true, Some(960)));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
