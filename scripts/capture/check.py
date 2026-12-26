@@ -167,13 +167,13 @@ def capture(kind, browser, expected, first_page):
             # Undo a good step, jump out of overlap, then return and continue.
             x('windowfocus', browser, 'key', 'j')
             sleep(.45)
-            x('mousemove', hx+358, hy+20, 'click', 1)
+            x('mousemove', hx+205, hy+46, 'click', 1)
             sleep(.25)
             for key in ('0', '3', 'j', 'k'):
                 x('windowfocus', browser, 'key', key)
                 sleep(.45)
         if kind in ('auto', 'text', 'translate'):
-            x('mousemove', hx+272, hy+20, 'click', 1)
+            x('mousemove', hx+95, hy+46, 'click', 1)
         else:
             x('mousemove', X0+330, Y0+160)
             sleep(.27)
@@ -190,8 +190,8 @@ def capture(kind, browser, expected, first_page):
             print(kind, 'wheel offsets', offsets)
         until(at_end, 20)
         sleep(.55)
-        button = {'text': 444, 'translate': 487}.get(kind, 570)
-        x('mousemove', hx+button, hy+22, 'click', 1)
+        button = {'text': 352, 'translate': 401}.get(kind, 472)
+        x('mousemove', hx+button, hy+46, 'click', 1)
         until(lambda: process_ready(cap), 25)
         assert cap.wait(timeout=5) == 0
         sleep(.2)
