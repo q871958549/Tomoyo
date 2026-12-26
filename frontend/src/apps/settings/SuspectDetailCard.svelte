@@ -48,9 +48,7 @@
   </div>
 
   <p class="sus-rem">
-    {suspect.remediation || (isEn
-      ? `Open ${suspect.process_name} settings to unbind ${spec}, then rescan.`
-      : `请在 ${suspect.process_name} 的设置中关闭或修改 ${spec} 快捷键，再点击「重新扫描热键」。`)}
+    {suspect.remediation || (isEn ? `Unbind ${spec} in ${suspect.process_name} settings, then rescan.` : `请在 ${suspect.process_name} 设置中修改 ${spec}，再重新扫描。`)}
   </p>
 
   {#if suspect.exe_path}
@@ -60,20 +58,13 @@
   <div class="sus-acts">
     {#if suspect.exe_path}
       <Button variant="secondary" size="sm" onclick={() => postHost({ cmd: 'reveal_path', path: suspect.exe_path })}>
-        <Icon name="FolderOpen" size={13} />
-        {isEn ? 'Reveal Program' : '定位程序所在目录'}
+        <Icon name="FolderOpen" size={13} />{isEn ? 'Reveal' : '定位目录'}
       </Button>
     {/if}
     {#if suspect.can_terminate}
       <Button variant={confirmKill ? 'danger' : 'secondary'} size="sm" disabled={killing} onclick={onKillClick}>
         <Icon name="PowerOff" size={13} />
-        {#if killing}
-          {isEn ? 'Terminating…' : '正在结束并重扫…'}
-        {:else if confirmKill}
-          {isEn ? `Confirm Terminate ${suspect.process_name}` : `再次点击确认结束 ${suspect.process_name}`}
-        {:else}
-          {isEn ? 'Terminate Process' : '结束占用进程'}
-        {/if}
+        {killing ? (isEn ? 'Stopping…' : '结束中…') : confirmKill ? (isEn ? `Confirm Stop ${suspect.process_name}` : `确认结束 ${suspect.process_name}`) : (isEn ? 'Stop Process' : '结束进程')}
       </Button>
     {/if}
   </div>

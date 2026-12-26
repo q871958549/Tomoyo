@@ -112,11 +112,27 @@
   }
 </script>
 
+{#snippet plugMeta(p: PluginEntry, lg: boolean)}
+  {@const iconSrc = resolveIcon(p)}
+  {@const mTag = modeBadge(p)}
+  <div class="plug-avatar {lg ? 'lg' : ''}">
+    {#if iconSrc}<img src={iconSrc} alt={p.id} width={lg ? 40 : 32} height={lg ? 40 : 32} />{:else}<span>{p.name.slice(0, 1)}</span>{/if}
+  </div>
+  <div class="mod-info" style="flex:1">
+    <div class="mod-top">
+      <span class="t-label" style={lg ? 'font-size:15px' : undefined}>{p.name}</span>
+      {#if (p.keywords || []).length > 0}<span class="t-pill">{p.keywords.join(' / ')}</span>{/if}
+      {#if mTag}<span class="t-pill">{mTag}</span>{/if}
+      <span class="t-pill">{localizeRuntime(p.runtime, isEn)} · {p.max_memory_mb} MB</span>
+      <span class="plug-id">{p.id} · v{p.version}</span>
+    </div>
+    {#if p.description}<div class="t-desc">{p.description}</div>{/if}
+  </div>
+{/snippet}
+
 {#if selectedPlugin}
   {@const p = selectedPlugin}
   {@const enabled = isPluginEnabled(cfg, p.id)}
-  {@const iconSrc = resolveIcon(p)}
-  {@const mTag = modeBadge(p)}
   <div class="plug-detail-wrap" data-plugin-detail={p.id}>
     <div class="t-card mod-card plug-hero">
       <div class="plug-nav">
@@ -141,29 +157,13 @@
       </div>
 
       <div class="mod-row {enabled ? '' : 'is-off'}" style="padding:2px 0">
-        <div class="plug-avatar lg">
-          {#if iconSrc}
-            <img src={iconSrc} alt={p.id} width="40" height="40" />
-          {:else}
-            <span>{p.name.slice(0, 1)}</span>
-          {/if}
-        </div>
-        <div class="mod-info" style="flex:1">
-          <div class="mod-top">
-            <span class="t-label" style="font-size:15px">{p.name}</span>
-            {#if (p.keywords || []).length > 0}<span class="t-pill">{p.keywords.join(' / ')}</span>{/if}
-            {#if mTag}<span class="t-pill">{mTag}</span>{/if}
-            <span class="t-pill">{localizeRuntime(p.runtime, isEn)} · {p.max_memory_mb} MB</span>
-            <span class="plug-id">{p.id} · v{p.version}</span>
-          </div>
-          {#if p.description}<div class="t-desc">{p.description}</div>{/if}
-        </div>
+        {@render plugMeta(p, true)}
       </div>
 
       {#if !enabled}
         <div class="plug-off-note">
           <Icon name="PowerOff" size={13} />
-          <span>{isEn ? 'This plugin is currently disabled. Turn on the switch above to re-enable it.' : '该插件当前已停用；开启右上角开关即可立即恢复使用，参数调整仍会正常保存。'}</span>
+          <span>{isEn ? 'Plugin is disabled. Turn on the switch above to re-enable.' : '该插件已停用；开启右上角开关即可恢复使用。'}</span>
         </div>
       {/if}
     </div>
@@ -249,40 +249,20 @@
   <div class="t-card mod-card">
     <div class="sec-head">
       <Icon name="Layers" size={14} class="sec-ico" />
-      <span>{isEn ? `Installed Plugins (${filteredPlugins.length}) — Zero Built-In Bloat · Unified Protocol v3` : `已安装插件（${filteredPlugins.length}）— 官方与第三方平等运行 · 按需启停`}</span>
+      <span>{isEn ? `Installed Plugins (${filteredPlugins.length})` : `已安装插件（${filteredPlugins.length}）`}</span>
     </div>
 
     {#if filteredPlugins.length === 0}
       <div class="empty-plug">
-        {isEn
-          ? 'No plugins installed or matching filter. Switch to Plugin Catalog (or Starter Packs) to install on demand.'
-          : '当前无匹配已安装插件（纯净微内核模式）。可在上方「插件市场」按需一键安装官方或社区插件。'}
+        {isEn ? 'No matching installed plugins. Switch to Plugin Catalog to install.' : '无匹配插件，可在上方「插件市场」按需安装。'}
       </div>
     {:else}
       {#each filteredPlugins as p}
         {@const enabled = isPluginEnabled(cfg, p.id)}
         {@const configurable = hasDrawer(p)}
-        {@const iconSrc = resolveIcon(p)}
-        {@const mTag = modeBadge(p)}
         <div class="mod-item">
           <div class="mod-row {enabled ? '' : 'is-off'}">
-            <div class="plug-avatar">
-              {#if iconSrc}
-                <img src={iconSrc} alt={p.id} width="32" height="32" />
-              {:else}
-                <span>{p.name.slice(0, 1)}</span>
-              {/if}
-            </div>
-            <div class="mod-info" style="flex:1">
-              <div class="mod-top">
-                <span class="t-label">{p.name}</span>
-                {#if (p.keywords || []).length > 0}<span class="t-pill">{p.keywords.join(' / ')}</span>{/if}
-                {#if mTag}<span class="t-pill">{mTag}</span>{/if}
-                <span class="t-pill">{localizeRuntime(p.runtime, isEn)} · {p.max_memory_mb} MB</span>
-                <span class="plug-id">{p.id} · v{p.version}</span>
-              </div>
-              {#if p.description}<div class="t-desc">{p.description}</div>{/if}
-            </div>
+            {@render plugMeta(p, false)}
             <div class="mod-acts">
               {#if p.update_available && p.update_source && p.update_sha256}
                 <button type="button" class="cfg-pill upd-btn" onclick={() => postHost({ cmd: 'install_plugin', plugin_id: p.id, source: p.update_source!, sha256: p.update_sha256! })}>

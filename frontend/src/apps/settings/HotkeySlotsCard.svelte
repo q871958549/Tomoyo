@@ -49,7 +49,7 @@
 <div class="t-card sec-card">
   <div class="sec-title">
     <Icon name="ShieldAlert" size={14} />
-    <span>{isEn ? 'Tomoyo Core Hotkeys · Direct Edit, Auto-Rescue & Free Replacements' : 'Tomoyo 核心热键管理 · 点击直接修改、自动接管与一键换空闲键'}</span>
+    <span>{isEn ? 'Main Launcher & Conflict Auto-Rescue' : '主启动器快捷键与冲突自动接管'}</span>
   </div>
 
   {#each slots as s}
@@ -70,24 +70,15 @@
               <span class="pill is-ok"><Icon name="CheckCircle2" size={11} /> {tr(lang, 'hk_ok')}</span>
             {/if}
           </div>
-          <div class="t-desc">
-            {isEn
-              ? 'Click the key box to press any shortcut directly, or choose from presets.'
-              : '点击右侧热键框直接按键录入，或从快捷预设切换常用组合键。'}
-          </div>
+          <div class="t-desc">{isEn ? 'Click key box to press a shortcut or pick a preset.' : '点击右侧热键框直接按键录入，或从预设切换。'}</div>
         </div>
 
         <div class="slot-ctrl">
           <HotkeyRecorder
+            {lang}
             value={s.spec}
             presets={s.presets}
             allowDisable={s.id !== 'main'}
-            presetPlaceholder={tr(lang, 'preset_opt')}
-            disabledLabel={tr(lang, 'hk_off')}
-            okLabel={tr(lang, 'hk_ok')}
-            conflictLabel={tr(lang, 'hk_conflict')}
-            recordPrompt={tr(lang, 'rec_prompt')}
-            needModPrompt={tr(lang, 'rec_need_mod')}
             onchange={(next) => onApplyFreeKey(s.id, next)}
           />
         </div>
@@ -125,7 +116,7 @@
               {/if}
               <Button variant="secondary" size="sm" disabled={!!probingSpec} onclick={() => onProbe(s.spec)}>
                 <Icon name="Crosshair" size={13} />
-                {probingSpec === s.spec ? (isEn ? 'Probing…' : '基线探测中…') : (isEn ? 'Catch Owner' : '抓现行')}
+                {probingSpec === s.spec ? (isEn ? 'Checking…' : '检测中…') : (isEn ? 'Check Owner' : '查占用')}
               </Button>
             </div>
           {/if}

@@ -121,8 +121,19 @@
   </div>
   <div class="t-row col-row">
     <div class="tp-box" style:font-family={previewFont}>
-      <div class="tp-r is-on"><span class="tp-i">T</span><div class="tp-m"><div style:font-weight={typo.title_weight} style:font-size="{typo.title_size}px"><mark>Tomoyo</mark> {t('启动器 · 排版预览', 'Launcher · Preview')}</div><div class="tp-s" style:font-weight={typo.subtitle_weight} style:font-size="{Math.max(11, typo.title_size - 3)}px">{t('系统应用 · 次像素', 'App · Subpixel')}</div></div><span class="t-kbd">Enter</span></div>
-      <div class="tp-r"><span class="tp-i" style:background="#dc2626">PDF</span><div class="tp-m"><div style:font-weight={typo.title_weight} style:font-size="{typo.title_size}px">{t('2026 体验方案.pdf', 'Architecture.pdf')}</div><div class="tp-s" style:font-weight={typo.subtitle_weight} style:font-size="{Math.max(11, typo.title_size - 3)}px">D:\Docs · 2.4 MB</div></div><span class="t-kbd">Alt+2</span></div>
+      {#each [
+        [true, 'T', '', t('启动器 · 排版预览', 'Launcher · Preview'), t('系统应用 · 次像素', 'App · Subpixel'), 'Enter'],
+        [false, 'PDF', '#dc2626', t('2026 体验方案.pdf', 'Architecture.pdf'), 'D:\\Docs · 2.4 MB', 'Alt+2'],
+      ] as [on, badge, bg, title, sub, kbd]}
+        <div class="tp-r {on ? 'is-on' : ''}">
+          <span class="tp-i" style:background={(bg as string) || undefined}>{badge}</span>
+          <div class="tp-m">
+            <div style:font-weight={typo.title_weight} style:font-size="{typo.title_size}px">{#if on}<mark>Tomoyo</mark> {/if}{title}</div>
+            <div class="tp-s" style:font-weight={typo.subtitle_weight} style:font-size="{Math.max(11, typo.title_size - 3)}px">{sub}</div>
+          </div>
+          <span class="t-kbd">{kbd}</span>
+        </div>
+      {/each}
     </div>
   </div>
   <div class="t-row col-row">
@@ -150,14 +161,22 @@
     <div><div class="t-label">{t('字体选择', 'Font Family')}</div><div class="t-desc">{t('可搜索本机已装字体', 'Search installed fonts')}</div></div>
     <Select value={typo.font_family} options={fontOpts} searchable={true} align="right" minWidth="248px" onchange={(v) => setTypo({ font_family: v })} />
   </div>
-  <div class="t-row"><div class="t-label">{t('标题粗细', 'Title Weight')}</div><Segmented options={wOpts} value={String(typo.title_weight)} onchange={(v) => setTypo({ title_weight: Number(v) })} /></div>
-  <div class="t-row"><div class="t-label">{t('副标题粗细', 'Subtitle Weight')}</div><Segmented options={wOpts.slice(0, 4)} value={String(typo.subtitle_weight)} onchange={(v) => setTypo({ subtitle_weight: Number(v) })} /></div>
-  <div class="t-row"><div class="t-label">{t('标题字号', 'Title Size')}</div><Segmented options={sOpts} value={String(typo.title_size)} onchange={(v) => setTypo({ title_size: Number(v) })} /></div>
+  {#each [
+    [t('标题粗细', 'Title Weight'), wOpts, String(typo.title_weight), (v: string) => setTypo({ title_weight: Number(v) })],
+    [t('副标题粗细', 'Subtitle Weight'), wOpts.slice(0, 4), String(typo.subtitle_weight), (v: string) => setTypo({ subtitle_weight: Number(v) })],
+    [t('标题字号', 'Title Size'), sOpts, String(typo.title_size), (v: string) => setTypo({ title_size: Number(v) })],
+  ] as [lbl, opts, val, fn]}
+    <div class="t-row"><div class="t-label">{lbl}</div><Segmented options={opts as { value: string; label: string }[]} value={val as string} onchange={fn as (v: string) => void} /></div>
+  {/each}
 </div>
 
 <div class="t-card" style="margin-top:14px">
-  <div class="t-row"><div><div class="t-label">{tr(lang, 'lbl_width')}</div><div class="t-desc">{tr(lang, 'desc_width')}</div></div><Slider value={cfg.window.width_dip} min={520} max={1600} step={20} format={(v) => `${v} px`} oninput={(v) => { cfg.window.width_dip = v; onSave(120); }} /></div>
-  <div class="t-row"><div><div class="t-label">{tr(lang, 'lbl_rows')}</div><div class="t-desc">{tr(lang, 'desc_rows')}</div></div><Slider value={cfg.window.max_visible_rows} min={4} max={18} step={1} format={(v) => (lang === 'en' ? `${v}` : `${v} 行`)} oninput={(v) => { cfg.window.max_visible_rows = v; cfg.window.custom_height_dip = null; onSave(120); }} /></div>
-  <div class="t-row"><div><div class="t-label">{tr(lang, 'lbl_preview_w')}</div><div class="t-desc">{tr(lang, 'desc_preview_w')}</div></div><Slider value={cfg.window.preview_width_dip} min={220} max={620} step={10} format={(v) => `${v} px`} oninput={(v) => { cfg.window.preview_width_dip = v; onSave(120); }} /></div>
+  {#each [
+    ['lbl_width', 'desc_width', cfg.window.width_dip, 520, 1600, 20, (v: number) => `${v} px`, (v: number) => { cfg.window.width_dip = v; onSave(120); }],
+    ['lbl_rows', 'desc_rows', cfg.window.max_visible_rows, 4, 18, 1, (v: number) => (lang === 'en' ? `${v}` : `${v} 行`), (v: number) => { cfg.window.max_visible_rows = v; cfg.window.custom_height_dip = null; onSave(120); }],
+    ['lbl_preview_w', 'desc_preview_w', cfg.window.preview_width_dip, 220, 620, 10, (v: number) => `${v} px`, (v: number) => { cfg.window.preview_width_dip = v; onSave(120); }],
+  ] as [lk, dk, val, mn, mx, stp, fmt, fn]}
+    <div class="t-row"><div><div class="t-label">{tr(lang, lk as string)}</div><div class="t-desc">{tr(lang, dk as string)}</div></div><Slider value={val as number} min={mn as number} max={mx as number} step={stp as number} format={fmt as (v: number) => string} oninput={fn as (v: number) => void} /></div>
+  {/each}
   <div class="t-row"><div><div class="t-label">{tr(lang, 'lbl_pos')}</div><div class="t-desc">{cfg.window.custom_x !== null ? posText : tr(lang, 'pos_auto')}</div></div><Button size="sm" disabled={cfg.window.custom_x === null && (cfg.window.custom_height_dip ?? null) === null} onclick={() => { cfg.window.custom_x = null; cfg.window.custom_y = null; cfg.window.custom_height_dip = null; onSave(0); }}>{tr(lang, 'btn_reset_pos')}</Button></div>
 </div>

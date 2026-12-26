@@ -93,56 +93,29 @@
       <div class="t-desc">{tr(lang, 'desc_hotkey')}</div>
     </div>
     <HotkeyRecorder
+      {lang}
       value={cfg.hotkey}
       presets={mainPresets}
       status={hotkeyStatus}
-      presetPlaceholder={tr(lang, 'preset_opt')}
-      okLabel={tr(lang, 'hk_ok')}
-      conflictLabel={tr(lang, 'hk_conflict')}
-      recordPrompt={tr(lang, 'rec_prompt')}
-      needModPrompt={tr(lang, 'rec_need_mod')}
       {onJumpDoctor}
       onchange={(v) => { cfg.hotkey = v; onSave(0); }}
     />
   </div>
 
-  <div class="t-row">
-    <div>
-      <div class="t-label">{tr(lang, 'lbl_autostart')}</div>
-      <div class="t-desc">{tr(lang, 'desc_autostart')}</div>
+  {#each [
+    ['lbl_autostart', 'desc_autostart', autostart, (v: boolean) => onAutostartChange(v)],
+    ['lbl_autopreview', 'desc_autopreview', cfg.auto_preview, (v: boolean) => { cfg.auto_preview = v; onSave(0); }],
+    ['lbl_filter_bar', 'desc_filter_bar', cfg.show_filter_bar, (v: boolean) => { cfg.show_filter_bar = v; onSave(0); }],
+  ] as [lk, dk, val, fn]}
+    <div class="t-row">
+      <div><div class="t-label">{tr(lang, lk as string)}</div><div class="t-desc">{tr(lang, dk as string)}</div></div>
+      <Switch checked={val as boolean} onchange={fn as (v: boolean) => void} />
     </div>
-    <Switch checked={autostart} onchange={(v) => onAutostartChange(v)} />
-  </div>
+  {/each}
 
   <div class="t-row">
-    <div>
-      <div class="t-label">{tr(lang, 'lbl_hibernate')}</div>
-      <div class="t-desc">{tr(lang, 'desc_hibernate')}</div>
-    </div>
-    <Slider
-      value={cfg.hibernate_delay_secs}
-      min={5}
-      max={120}
-      step={5}
-      format={(v) => `${v} s`}
-      oninput={(v) => { cfg.hibernate_delay_secs = v; onSave(180); }}
-    />
-  </div>
-
-  <div class="t-row">
-    <div>
-      <div class="t-label">{tr(lang, 'lbl_autopreview')}</div>
-      <div class="t-desc">{tr(lang, 'desc_autopreview')}</div>
-    </div>
-    <Switch checked={cfg.auto_preview} onchange={(v) => { cfg.auto_preview = v; onSave(0); }} />
-  </div>
-
-  <div class="t-row">
-    <div>
-      <div class="t-label">{tr(lang, 'lbl_filter_bar')}</div>
-      <div class="t-desc">{tr(lang, 'desc_filter_bar')}</div>
-    </div>
-    <Switch checked={cfg.show_filter_bar} onchange={(v) => { cfg.show_filter_bar = v; onSave(0); }} />
+    <div><div class="t-label">{tr(lang, 'lbl_hibernate')}</div><div class="t-desc">{tr(lang, 'desc_hibernate')}</div></div>
+    <Slider value={cfg.hibernate_delay_secs} min={5} max={120} step={5} format={(v) => `${v} s`} oninput={(v) => { cfg.hibernate_delay_secs = v; onSave(180); }} />
   </div>
 </div>
 
@@ -157,11 +130,11 @@
       <div class="t-desc">
         {isLinux
           ? (isEn
-              ? 'Zero-WebView cursor popup summoned via global shortcut or system tray; reads highlighted selection (PRIMARY) or recently copied text (Ctrl+C) for instant inline translation.'
-              : '零 WebView 原生光标浮层面板：在 Linux Wayland/X11 下通过全局快捷键或托盘菜单唤起，自动读取鼠标选中内容或近期复制文本（Ctrl+C）并直出内联译文。')
+              ? 'Cursor popup summoned via global shortcut or tray; translates highlighted or copied text instantly.'
+              : '通过全局快捷键或托盘唤起光标浮层面板，自动读取选中或复制文本并即刻翻译。')
           : (isEn
-              ? 'Zero-WebView cursor popup that losslessly detects selected text/files and streams instant translations; auto-yields in fullscreen & remote desktop.'
-              : '零 WebView 原生光标浮层面板：无痕读取选中文本/文件并直出内联译文，自动遵循全屏与远程桌面避让名单。')}
+              ? 'Cursor popup that detects selected text/files and translates instantly; auto-yields in fullscreen & remote desktop.'
+              : '在光标旁无痕读取选中文本/文件并即刻翻译，自动遵循全屏与远程桌面避让。')}
       </div>
     </div>
     <Switch checked={sp.enabled} onchange={(v) => patchSp({ enabled: v })} />
@@ -175,13 +148,9 @@
           <div class="t-desc">{isEn ? 'Triggers the native popup near your cursor via KDE KGlobalAccel / Portal (also available from the system tray).' : '通过 KDE 全局快捷键在光标附近即时呼出（也可从系统托盘菜单打开）。'}</div>
         </div>
         <HotkeyRecorder
+          {lang}
           value={sp.hotkey || 'Alt+Q'}
           presets={spPresets}
-          presetPlaceholder={tr(lang, 'preset_opt')}
-          okLabel={tr(lang, 'hk_ok')}
-          conflictLabel={tr(lang, 'hk_conflict')}
-          recordPrompt={tr(lang, 'rec_prompt')}
-          needModPrompt={tr(lang, 'rec_need_mod')}
           onchange={(v) => patchSp({ hotkey: v })}
         />
       </div>
@@ -236,8 +205,8 @@
       <div class="t-label">{isEn ? 'Zero-Account Local Sync Folder (OneDrive / Nutstore / Git)' : '免账号本地同步目录（OneDrive / 坚果云 / Git）'}</div>
       <div class="t-desc">
         {syncDir
-          ? (isEn ? `Active sync root: ${syncDir} (DPAPI keys & clipboard DB stay local)` : `当前同步目录：${syncDir}（API 密钥与剪贴板库严格留在本机）`)
-          : (isEn ? 'Store config.toml, snippets.toml & notes/ in any local sync folder for instant multi-PC sync.' : '将 config.toml、snippets.toml 与备忘录目录托管至本地网盘/Git 文件夹，无账号跨机同步。')}
+          ? (isEn ? `Active sync root: ${syncDir} (API keys & clipboard DB stay local)` : `当前同步目录：${syncDir}（API 密钥与剪贴板库留在本机）`)
+          : (isEn ? 'Sync config.toml, snippets.toml & notes/ via any local cloud/Git folder.' : '将配置、短语与备忘录目录托管至本地网盘或 Git 文件夹跨机同步。')}
       </div>
     </div>
     <div class="bak-acts">
@@ -258,8 +227,8 @@
       <div class="t-label">{isEn ? 'Desensitized Config Backup & Migration' : '脱敏配置备份与一键换机迁移'}</div>
       <div class="t-desc">
         {isEn
-          ? 'Exports config.toml & snippets.toml as a single JSON (DPAPI API keys are stripped). Imports run full sanitization.'
-          : '单文件 JSON 导出 config.toml 与 snippets.toml（自动剥离本机 DPAPI API 密钥），导入经安全校验后即时生效。'}
+          ? 'Exports config & snippets as a single JSON (encrypted API keys stripped).'
+          : '单文件 JSON 导出配置与短语（自动剥离本机加密保存的 API 密钥），导入即时生效。'}
       </div>
     </div>
     <div class="bak-acts">

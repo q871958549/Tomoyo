@@ -2,11 +2,10 @@
   import Icon from '../../lib/ui/Icon.svelte';
   import type { IconName } from '../../lib/ui/iconNodes';
   import tomoyoLogo from '../../assets/tomoyo-logo.png';
-  import { searchSettingsEntries, type SettingSearchEntry } from '../../lib/settingsSearch';
+  import type { SettingsTabId as TabId } from '../../lib/settings_search';
   import { tr, type Lang } from '../../lib/i18n';
-  import Input from '../../lib/ui/Input.svelte';
 
-  export type SettingsTabId = 'core' | 'search' | 'hotkeys' | 'flows' | 'plugins' | 'system';
+  export type SettingsTabId = TabId;
 
   interface Props {
     lang: Lang;
@@ -14,12 +13,9 @@
     conflictCount: number;
     pluginUpdateCount?: number;
     onSelectTab: (tab: SettingsTabId) => void;
-    onApplyHit: (hit: SettingSearchEntry) => void;
   }
 
-  let { lang, activeTab, conflictCount, pluginUpdateCount = 0, onSelectTab, onApplyHit }: Props = $props();
-  let quickQuery = $state('');
-  let searchHits = $derived(searchSettingsEntries(quickQuery));
+  let { lang, activeTab, conflictCount, pluginUpdateCount = 0, onSelectTab }: Props = $props();
 
   const navItems: { id: SettingsTabId; key: string; icon: IconName }[] = [
     { id: 'core', key: 'nav_core', icon: 'SlidersHorizontal' },
@@ -29,11 +25,6 @@
     { id: 'plugins', key: 'nav_plugins', icon: 'Package' },
     { id: 'system', key: 'nav_system', icon: 'RefreshCw' },
   ];
-
-  function pickHit(hit: SettingSearchEntry) {
-    quickQuery = '';
-    onApplyHit(hit);
-  }
 </script>
 
 <aside class="sidebar">
@@ -43,19 +34,6 @@
       <div class="brand-name">Tomoyo</div>
       <div class="brand-sub">{tr(lang, 'brand_sub')}</div>
     </div>
-  </div>
-
-  <div class="side-search">
-    <Input bind:value={quickQuery} type="search" size="sm" placeholder={tr(lang, 'search_settings_ph')} />
-    {#if searchHits.length > 0}
-      <div class="hit-pop">
-        {#each searchHits as hit}
-          <button type="button" class="hit-item" onclick={() => pickHit(hit)}>
-            {lang === 'en' ? hit.en : hit.zh}
-          </button>
-        {/each}
-      </div>
-    {/if}
   </div>
 
   <nav class="nav">
@@ -74,4 +52,3 @@
 
   <div class="side-foot">{tr(lang, 'sidebar_foot')}</div>
 </aside>
-

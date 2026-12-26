@@ -28,13 +28,10 @@
     onRefresh,
   }: Props = $props();
 
-  let srcOptions = $derived([
-    { value: 'tomoyo.log', label: tr(lang, 'log_main') },
-    { value: 'webview.log', label: tr(lang, 'log_wv') },
-    { value: 'update.log', label: tr(lang, 'log_upd') },
-    { value: 'inno_setup.log', label: tr(lang, 'log_inno') },
-    { value: 'last_crash.txt', label: tr(lang, 'log_crash') },
-  ]);
+  let srcOptions = $derived(
+    'tomoyo.log:log_main|webview.log:log_wv|update.log:log_upd|inno_setup.log:log_inno|last_crash.txt:log_crash'
+      .split('|').map((s) => { const [value, k] = s.split(':'); return { value, label: tr(lang, k) }; }),
+  );
 </script>
 
 <div class="tab-head-bar">

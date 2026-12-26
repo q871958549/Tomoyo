@@ -118,12 +118,12 @@
   <div class="v2-sec">
     <div class="v2-sec-title">
       <Icon name="AppWindow" size={13} />
-      <span>{isEn ? 'Presentation Mode (Inline vs Independent Window)' : '窗口呈现形式（搜索内嵌预览 vs 独立窗口分离）'}</span>
+      <span>{isEn ? 'Presentation Mode' : '窗口呈现形式'}</span>
     </div>
     <div class="v2-row" style="border-top:0;padding-top:2px">
       <div class="v2-meta">
-        <div class="v2-lbl">{isEn ? 'Launch & View Placement' : '运行显示位置'}</div>
-        <div class="v2-desc">{isEn ? 'Inline docks inside Tomoyo preview pane; Window detaches with its own logo' : '内嵌在搜索结果右侧展示（可随时点右上角分离）；独立窗带专属 Logo 图标'}</div>
+        <div class="v2-lbl">{isEn ? 'Display Placement' : '运行显示位置'}</div>
+        <div class="v2-desc">{isEn ? 'Inline docks inside preview pane; Window opens standalone' : '内嵌在搜索结果右侧展示，或以独立窗口打开'}</div>
       </div>
       <Segmented
         value={curMode}
@@ -141,7 +141,7 @@
     <div class="v2-sec">
       <div class="v2-sec-title">
         <Icon name="Keyboard" size={13} />
-        <span>{isEn ? 'Declarative Global Hotkeys (Governed by Tomoyo)' : '声明式全局热键（由 Tomoyo 内核统一治理与避让）'}</span>
+        <span>{isEn ? 'Global Shortcuts' : '插件全局快捷键'}</span>
       </div>
       {#each hotkeys as hk}
         <div class="v2-row">
@@ -149,20 +149,20 @@
             <div class="v2-lbl">{hk.label}</div>
             <div class="v2-desc">
               {#if hk.trigger_query}
-                {isEn ? `Opens launcher with "${hk.trigger_query}"` : `按下即呼出搜索框并预填「${hk.trigger_query.trim()}」`}
+                {isEn ? `Prefills "${hk.trigger_query}"` : `呼出搜索框并预填「${hk.trigger_query.trim()}」`}
               {:else if hk.capture_selection}
-                {isEn ? 'Captures foreground selection losslessly & dispatches hotkey_triggered' : '无痕读取当前选中文本并触发插件热键事件（需 SelectionRead 权限）'}
+                {isEn ? 'Reads current selection & triggers plugin' : '读取当前选中文本并触发插件动作'}
               {:else}
-                {isEn ? 'Dispatches Protocol v3 hotkey_triggered event directly' : '直接触发插件热键事件（可无搜索框直拉插件窗）'}
+                {isEn ? 'Triggers plugin action directly' : '直接触发插件动作'}
               {/if}
             </div>
           </div>
           <HotkeyRecorder
+            {lang}
             value={currentHotkey(hk)}
             presets={HK_PRESETS}
             allowDisable={true}
             status={pluginHotkeyHealth[hotkeySlotKey(hk)]}
-            presetPlaceholder={isEn ? 'Preset' : '预设'}
             disabledLabel={isEn ? 'Unbound' : '未绑定'}
             {onJumpDoctor}
             onchange={(spec) => onChangeHotkey(hotkeySlotKey(hk), spec)}
@@ -176,7 +176,7 @@
     <div class="v2-sec">
       <div class="v2-sec-title">
         <Icon name="SlidersHorizontal" size={13} />
-        <span>{isEn ? 'Plugin Parameters (Protocol v3 Declarative Schema)' : '插件运行参数（Protocol v3 声明式 Schema 自动生成）'}</span>
+        <span>{isEn ? 'Plugin Parameters' : '插件参数'}</span>
       </div>
       {#each visibleFields as f, idx}
         {@const prevSection = idx > 0 ? (visibleFields[idx - 1]?.section || '') : ''}
@@ -207,10 +207,10 @@
               <Select size="sm" align="right" minWidth="168px" value={String(val)} options={f.options || []} onchange={(v) => onChangeSetting(pidLow, f.key, v)} />
             {:else if f.type === 'hotkey'}
               <HotkeyRecorder
+                {lang}
                 value={String(val)}
                 presets={fieldHotkeyPresets(f)}
                 allowDisable={true}
-                presetPlaceholder={isEn ? 'Preset' : '预设'}
                 disabledLabel={isEn ? 'Unbound' : '未绑定'}
                 onchange={(spec) => onChangeSetting(pidLow, f.key, spec)}
               />

@@ -2,6 +2,7 @@
   import { onDestroy } from 'svelte';
   import Icon from './Icon.svelte';
   import { buildComboFromEvent } from '../hotkeys';
+  import { tr, type Lang } from '../i18n';
   import { postHost, subscribeHost } from '../ipc';
   import type { HotkeySlotStatus, SelectOption } from '../types';
   import Select from './Select.svelte';
@@ -9,6 +10,7 @@
   interface Props {
     value: string;
     presets: SelectOption[];
+    lang?: Lang;
     allowDisable?: boolean;
     status?: HotkeySlotStatus;
     presetPlaceholder?: string;
@@ -24,17 +26,25 @@
   let {
     value,
     presets,
+    lang = 'zh',
     allowDisable = false,
     status = undefined,
-    presetPlaceholder = '预设',
-    disabledLabel = '已停用',
-    okLabel = '已生效',
-    conflictLabel = '已被其他软件占用',
-    recordPrompt = '独占捕获中，请按键…',
-    needModPrompt = '普通键需加修饰键（F1–F12 / PrintScreen 可单键）',
+    presetPlaceholder = undefined,
+    disabledLabel = undefined,
+    okLabel = undefined,
+    conflictLabel = undefined,
+    recordPrompt = undefined,
+    needModPrompt = undefined,
     onchange,
     onJumpDoctor = undefined,
   }: Props = $props();
+
+  let effPresetPh = $derived(presetPlaceholder ?? tr(lang, 'preset_opt'));
+  let effDisabledLbl = $derived(disabledLabel ?? tr(lang, 'hk_off'));
+  let effOkLbl = $derived(okLabel ?? tr(lang, 'hk_ok'));
+  let effConflictLbl = $derived(conflictLabel ?? tr(lang, 'hk_conflict'));
+  let effRecPrompt = $derived(recordPrompt ?? tr(lang, 'rec_prompt'));
+  let effNeedMod = $derived(needModPrompt ?? tr(lang, 'rec_need_mod'));
 
   let recording = $state(false);
   let promptMsg = $state('');
@@ -46,7 +56,7 @@
 
   let presetOptions = $derived.by(() => {
     const base = [...presets];
-    if (allowDisable) base.push({ value: '__off__', label: disabledLabel });
+    if (allowDisable) base.push({ value: '__off__', label: effDisabledLbl });
     return base;
   });
 
@@ -61,7 +71,7 @@
   function startRecording() {
     if (recording) return;
     recording = true;
-    promptMsg = recordPrompt;
+    promptMsg = effRecPrompt;
     recEl?.focus();
     unsubHost?.();
     unsubHost = subscribeHost((data) => {
@@ -69,7 +79,7 @@
       if (data.cancelled) {
         stopRecording();
       } else if (data.need_mod) {
-        promptMsg = needModPrompt;
+        promptMsg = effNeedMod;
       } else if (typeof data.combo === 'string' && data.combo) {
         const picked = data.combo;
         stopRecording();
@@ -114,7 +124,7 @@
     }
     const res = buildComboFromEvent(e);
     if (res.needMod) {
-      promptMsg = needModPrompt;
+      promptMsg = effNeedMod;
       return;
     }
     if (res.combo) {
@@ -159,7 +169,7 @@
             {/each}
           </span>
         {:else}
-          <span class="t-hk-off">{disabledLabel}</span>
+          <span class="t-hk-off">{effDisabledLbl}</span>
         {/if}
       {/if}
 
@@ -167,7 +177,7 @@
         <button
           type="button"
           class="t-hk-clr"
-          title={disabledLabel}
+          title={effDisabledLbl}
           onclick={(e) => { e.stopPropagation(); onchange(''); }}
         >
           <Icon name="X" size={12} />
@@ -178,7 +188,7 @@
     <Select
       value=""
       options={presetOptions}
-      placeholder={presetPlaceholder}
+      placeholder={effPresetPh}
       align="right"
       minWidth="106px"
       onchange={pickPreset}
@@ -187,9 +197,9 @@
 
   {#if showConflict}
     <div class="t-hk-status-line">
-      <div class="t-hk-badge is-conflict" title={status?.reason || conflictLabel}>
+      <div class="t-hk-badge is-conflict" title={status?.reason || effConflictLbl}>
         <Icon name="AlertTriangle" size={12} />
-        <span>{status?.reason || conflictLabel}</span>
+        <span>{status?.reason || effConflictLbl}</span>
       </div>
       {#if onJumpDoctor}
         <button type="button" class="t-hk-jump" onclick={onJumpDoctor}>定位真凶 →</button>
@@ -203,7 +213,7 @@
   {:else if showOk}
     <div class="t-hk-badge is-ok">
       <Icon name="CheckCircle2" size={12} />
-      <span>{okLabel}</span>
+      <span>{effOkLbl}</span>
     </div>
   {/if}
 </div>

@@ -37,7 +37,7 @@
   let { lang, items, installedIds = [], meta, statusText, loading, detail = null, detailLoading = false, installingIds = [], installErrors = {}, onQuery, onInspectDetail, onCloseDetail, onInstall, onInstallManual, onPickLocalZip, onDismissError }: Props = $props();
   let isEn = $derived(lang === 'en'), busyTxt = $derived(lang === 'en' ? 'Installing…' : '安装中…');
   let catalogById = $state<Record<string, StoreItem>>({});
-  let showUrlInstall = $state(false), manualUrl = $state(''), manualSha = $state('');
+  let manualUrl = $state(''), manualSha = $state('');
 
   $effect(() => {
     if (items.length === 0) return;
@@ -48,10 +48,8 @@
 
   let query = $state(''), category = $state('all'), runtime = $state('all'), sort = $state('default');
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-  const CATS = [
-    ['all', '全部', 'All'], ['productivity', '效率', 'Productivity'], ['docs', '文档笔记', 'Docs'],
-    ['dev', '开发调试', 'Dev'], ['ai', 'AI 与识字', 'AI & OCR'], ['media', '图像媒体', 'Media'], ['system', '系统', 'System'],
-  ] as const;
+  const CATS = 'all:全部:All|productivity:效率:Productivity|docs:文档笔记:Docs|dev:开发调试:Dev|ai:AI 与识字:AI & OCR|media:图像媒体:Media|system:系统:System'
+    .split('|').map((s) => s.split(':') as [string, string, string]);
 
   let uninstallArmedId = $state('');
 
@@ -79,6 +77,12 @@
     else postHost({ cmd: 'install_plugin', plugin_id: '', source: u, sha256: manualSha.trim() });
   }
 </script>
+
+{#snippet storeLogo(p: StoreItem)}
+  <div class="store-logo" style="background:{p.icon_url ? 'transparent' : `hsl(${seedHue(p.id)}, 62%, 48%)`}">
+    {#if p.icon_url}<img src={p.icon_url} alt={p.id} width="36" height="36" />{:else}<span>{p.name.slice(0, 1).toUpperCase()}</span>{/if}
+  </div>
+{/snippet}
 
 {#snippet errBox(errKey: string, retry: () => void)}
   {#if installErrors[errKey]}
@@ -117,33 +121,14 @@
 <div class="tab-head-bar">
   <div>
     <h2>{tr(lang, 'h_store')}</h2>
-    <p class="tab-lead">{isEn ? `Sharded catalog (${meta.catalogTotal || items.length} indexed)` : `分片索引 + 离线/远程直装（已索引 ${meta.catalogTotal || items.length} 款）`}</p>
+    <p class="tab-lead">{isEn ? `Browse & install extensions on demand (${meta.catalogTotal || items.length} available)` : `按需一键安装官方与社区扩展（已收录 ${meta.catalogTotal || items.length} 款）`}</p>
   </div>
   <div class="store-head-acts">
-    <button type="button" class="cfg-pill store-import-btn" onclick={() => (onPickLocalZip ? onPickLocalZip() : postHost({ cmd: 'pick_plugin_package' }))}>
-      <Icon name="Upload" size={12} />{isEn ? 'Import .zip' : '导入 .zip'}
-    </button>
-    <button type="button" class="cfg-pill store-url-btn" class:is-open={showUrlInstall} onclick={() => (showUrlInstall = !showUrlInstall)}>
-      <Icon name="Download" size={12} />{isEn ? 'From URL' : 'URL 安装'}
-    </button>
     <button type="button" class="cfg-pill" disabled={loading} onclick={() => emitQuery(meta.page, true)}>
       <Icon name="RefreshCw" size={12} />{tr(lang, 'btn_refresh_store')}
     </button>
   </div>
 </div>
-
-{#if showUrlInstall}
-  <div class="t-card store-url-bar">
-    <div class="store-url-row">
-      <div class="manual-url-in" style="flex:2;min-width:200px"><input class="s-inp" type="url" bind:value={manualUrl} placeholder="https://.../tomoyo-plugin.zip" /></div>
-      <div class="manual-sha-in" style="flex:1;min-width:140px"><input class="s-inp" type="text" bind:value={manualSha} placeholder={isEn ? 'Required SHA-256 hex' : '必填 SHA-256 摘要'} /></div>
-      <button type="button" class="cfg-pill is-pri store-url-submit" disabled={!manualUrl.trim() || isBusy('__manual__')} onclick={submitManual}>
-        {isBusy('__manual__') ? busyTxt : (isEn ? 'Download & Install' : '下载安装')}
-      </button>
-    </div>
-    {@render errBox('__manual__', submitManual)}
-  </div>
-{/if}
 
 <StarterPacksCard {lang} {catalogById} {installedIds} />
 
@@ -173,9 +158,7 @@
       <div class="t-skeleton" style="height:82px"></div>
     {:else if detail}
       <div class="detail-head">
-        <div class="store-logo" style="background:{detail.icon_url ? 'transparent' : `hsl(${seedHue(detail.id)}, 62%, 48%)`}">
-          {#if detail.icon_url}<img src={detail.icon_url} alt={detail.id} width="36" height="36" />{:else}<span>{detail.name.slice(0, 1).toUpperCase()}</span>{/if}
-        </div>
+        {@render storeLogo(detail)}
         <div style="flex:1;min-width:0">
           <div class="store-title">
             <span class="t-label">{detail.name}</span>
@@ -225,9 +208,7 @@
     {#each items as p}
       {@const mLabel = modeText(p.display_mode)}
       <div class="store-row" style="flex-wrap:wrap">
-        <div class="store-logo" style="background:{p.icon_url ? 'transparent' : `hsl(${seedHue(p.id)}, 62%, 48%)`}">
-          {#if p.icon_url}<img src={p.icon_url} alt={p.id} width="36" height="36" />{:else}<span>{p.name.slice(0, 1).toUpperCase()}</span>{/if}
-        </div>
+        {@render storeLogo(p)}
         <div class="store-info">
           <div class="store-title">
             <span class="t-label">{p.name}</span>
@@ -238,7 +219,7 @@
             {#if p.update_available}<span class="t-pill upd-pill">↑ {p.installed_version} → {p.version}</span>{/if}
           </div>
           <div class="t-desc">{p.description}</div>
-          <div class="store-meta"><span>{p.id}</span>{#if p.keywords?.length}<span>· {(p.keywords || []).join(', ')}</span>{/if}{#if p.sha256}<span>· SHA-256 {(p.sha256 || '').slice(0, 12)}…</span>{/if}</div>
+          <div class="store-meta"><span>{p.id}</span>{#if p.keywords?.length}<span>· {(p.keywords || []).join(', ')}</span>{/if}</div>
         </div>
         <div class="store-act">
           <button type="button" class="cfg-pill" onclick={() => onInspectDetail?.(p.id)}><Icon name="Info" size={12} />{isEn ? 'Details' : '详情'}</button>
@@ -261,3 +242,23 @@
     </div>
   {/if}
 </div>
+
+<details class="t-card adv-details" style="margin-top:12px" open={!!installErrors['__manual__']} data-store-dev>
+  <summary class="adv-sum">
+    <span class="adv-sum-left">{isEn ? 'Advanced / Developer Options' : '高级 / 开发者选项'}</span>
+    <span class="t-pill">{isEn ? 'Offline .zip / Custom URL' : '离线导入 / URL 安装'}</span>
+  </summary>
+  <div class="adv-body">
+    <div class="store-url-row">
+      <button type="button" class="cfg-pill store-import-btn" onclick={() => (onPickLocalZip ? onPickLocalZip() : postHost({ cmd: 'pick_plugin_package' }))}>
+        <Icon name="Upload" size={12} />{isEn ? 'Import Local .zip' : '导入本地 .zip 包'}
+      </button>
+      <div class="manual-url-in" style="flex:2;min-width:190px"><input class="s-inp" type="url" bind:value={manualUrl} placeholder="https://.../tomoyo-plugin.zip" /></div>
+      <div class="manual-sha-in" style="flex:1;min-width:130px"><input class="s-inp" type="text" bind:value={manualSha} placeholder={isEn ? 'SHA-256 hex' : 'SHA-256 校验值'} /></div>
+      <button type="button" class="cfg-pill is-pri store-url-submit" disabled={!manualUrl.trim() || isBusy('__manual__')} onclick={submitManual}>
+        {isBusy('__manual__') ? busyTxt : (isEn ? 'Download & Install' : '下载安装')}
+      </button>
+    </div>
+    {@render errBox('__manual__', submitManual)}
+  </div>
+</details>

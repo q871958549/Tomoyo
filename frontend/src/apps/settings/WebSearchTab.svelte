@@ -16,25 +16,21 @@
 
   const RESERVED = new Set(['f', 'ev', 'cb', 'tr', 'fy', 'cap', 'shot', 'jt', 'pin', 'jtocr', 'jtfy', 'w', 'kill', 'ps', 'snip', '=', 'b64', 'b64d']);
 
-  const PRESETS: Record<string, WebSearchEngine> = {
-    bing: { keyword: 'bing', name: 'Bing Search', url: 'https://www.bing.com/search?q={q}' },
-    wiki: { keyword: 'wiki', name: 'Wikipedia', url: 'https://en.wikipedia.org/wiki/Special:Search?search={q}' },
-    bili: { keyword: 'bili', name: 'Bilibili', url: 'https://search.bilibili.com/all?keyword={q}' },
-    npm: { keyword: 'npm', name: 'npm Packages', url: 'https://www.npmjs.com/search?q={q}' },
-    pypi: { keyword: 'pypi', name: 'PyPI Python', url: 'https://pypi.org/search/?q={q}' },
-    so: { keyword: 'so', name: 'StackOverflow', url: 'https://stackoverflow.com/search?q={q}' },
-    custom: { keyword: 'my', name: 'Custom Search', url: 'https://example.com/search?q={q}' },
-  };
-
-  const presetOptions = [
-    { value: 'bing', label: 'Bing (bing)' },
-    { value: 'wiki', label: 'Wikipedia (wiki)' },
-    { value: 'bili', label: 'Bilibili (bili)' },
-    { value: 'npm', label: 'npm (npm)' },
-    { value: 'pypi', label: 'PyPI (pypi)' },
-    { value: 'so', label: 'StackOverflow (so)' },
-    { value: 'custom', label: '自定义空白项…' },
-  ];
+  const PRESET_LIST = [
+    ['bing', 'Bing Search', 'https://www.bing.com/search?q={q}'],
+    ['wiki', 'Wikipedia', 'https://en.wikipedia.org/wiki/Special:Search?search={q}'],
+    ['bili', 'Bilibili', 'https://search.bilibili.com/all?keyword={q}'],
+    ['npm', 'npm', 'https://www.npmjs.com/search?q={q}'],
+    ['pypi', 'PyPI', 'https://pypi.org/search/?q={q}'],
+    ['so', 'StackOverflow', 'https://stackoverflow.com/search?q={q}'],
+    ['custom', 'Custom', 'https://example.com/search?q={q}'],
+  ] as const;
+  const PRESETS: Record<string, WebSearchEngine> = Object.fromEntries(
+    PRESET_LIST.map(([k, name, url]) => [k, { keyword: k === 'custom' ? 'my' : k, name, url }]),
+  );
+  const presetOptions = PRESET_LIST.map(([value, name]) => ({
+    value, label: value === 'custom' ? '自定义空白项…' : `${name} (${value})`,
+  }));
 
   function isValidKw(kw: string): boolean {
     const k = kw.trim().toLowerCase();

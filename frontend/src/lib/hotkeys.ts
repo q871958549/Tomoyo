@@ -1,4 +1,6 @@
 // Maps KeyboardEvent codes to Tomoyo hotkey spec names matching `tomoyo-core::parse_hotkey`.
+import { isPluginEnabled } from './defaults';
+import type { PluginEntry, PluginHotkeyDecl, TomoyoConfig } from './types';
 
 const CODE_MAP: Record<string, string> = {
   Space: 'Space',
@@ -104,4 +106,127 @@ export function assignCoreHotkeyWithSwap(
   }
   set(slot, nextKey);
   return swappedWith;
+}
+
+export interface PluginHotkeyLike extends PluginHotkeyDecl {
+  default?: string;
+}
+
+export interface UnifiedPluginHotkeyRow {
+  slotKey: string;
+  pluginId: string;
+  pluginName: string;
+  pluginEnabled: boolean;
+  hotkeyId: string;
+  label: string;
+  defaultSpec: string;
+  activeSpec: string;
+  overridden: boolean;
+}
+
+export function pluginHotkeySlotKey(pluginId: string, hotkeyId: string): string {
+  return `${pluginId.trim().toLowerCase()}:${hotkeyId.trim().toLowerCase()}`;
+}
+
+export function resolvePluginHotkey(
+  pluginHotkeys: Record<string, string> | undefined,
+  pluginId: string,
+  hk: { id: string; label?: string; default_hotkey?: string; default?: string },
+): string {
+  const key = pluginHotkeySlotKey(pluginId, hk.id);
+  if (pluginHotkeys) {
+    if (Object.prototype.hasOwnProperty.call(pluginHotkeys, key)) {
+      return String(pluginHotkeys[key] ?? '').trim();
+    }
+    for (const [k, v] of Object.entries(pluginHotkeys)) {
+      if (k.toLowerCase() === key) return String(v ?? '').trim();
+    }
+  }
+  return String(hk.default_hotkey ?? hk.default ?? '').trim();
+}
+
+export function setPluginHotkeyOverride(
+  pluginHotkeys: Record<string, string> | undefined,
+  pluginId: string,
+  hotkeyId: string,
+  spec: string,
+): Record<string, string> {
+  const key = pluginHotkeySlotKey(pluginId, hotkeyId);
+  const next: Record<string, string> = {};
+  for (const [k, v] of Object.entries(pluginHotkeys || {})) {
+    if (k.toLowerCase() !== key) next[k] = v;
+  }
+  next[key] = spec.trim();
+  return next;
+}
+
+export function resetPluginHotkeyOverride(
+  pluginHotkeys: Record<string, string> | undefined,
+  pluginId: string,
+  hotkeyId: string,
+): Record<string, string> {
+  const key = pluginHotkeySlotKey(pluginId, hotkeyId);
+  const next: Record<string, string> = {};
+  for (const [k, v] of Object.entries(pluginHotkeys || {})) {
+    if (k.toLowerCase() !== key) next[k] = v;
+  }
+  return next;
+}
+
+export function collectUnifiedPluginHotkeys(
+  plugins: Array<PluginEntry & { hotkeys?: PluginHotkeyLike[]; manifest?: { hotkeys?: PluginHotkeyLike[] } }>,
+  cfg: Pick<TomoyoConfig, 'plugin_hotkeys' | 'disabled_plugins'>,
+): UnifiedPluginHotkeyRow[] {
+  const rows: UnifiedPluginHotkeyRow[] = [];
+  for (const p of plugins) {
+    const decls: PluginHotkeyLike[] = p.declared_hotkeys || p.hotkeys || p.manifest?.hotkeys || [];
+    const pluginEnabled = isPluginEnabled(cfg, p.id);
+    for (const hk of decls) {
+      const slotKey = pluginHotkeySlotKey(p.id, hk.id);
+      const defaultSpec = String(hk.default_hotkey ?? hk.default ?? '').trim();
+      const activeSpec = resolvePluginHotkey(cfg.plugin_hotkeys, p.id, hk);
+      rows.push({
+        slotKey,
+        pluginId: p.id,
+        pluginName: p.name,
+        pluginEnabled,
+        hotkeyId: hk.id,
+        label: hk.label,
+        defaultSpec,
+        activeSpec,
+        overridden: activeSpec.toLowerCase() !== defaultSpec.toLowerCase(),
+      });
+    }
+  }
+  return rows;
+}
+
+/** Matches `CaptureToolHotkeys::normalize_key` in Rust (`A`–`Z`/`0`–`9` with optional `Ctrl`/`Alt`/`Shift`). */
+export function normalizeCaptureToolKey(raw: string): string | null {
+  const parts = raw.trim().split('+');
+  if (parts.length === 0) return null;
+  let ctrl = false, alt = false, shift = false, key = '';
+  for (const part of parts) {
+    const p = part.trim();
+    if (!p) return null;
+    const low = p.toLowerCase();
+    if (low === 'ctrl' || low === 'control') ctrl = true;
+    else if (low === 'alt') alt = true;
+    else if (low === 'shift') shift = true;
+    else if (/^[a-z0-9]$/i.test(p) && !key) key = p.toUpperCase();
+    else return null;
+  }
+  if (!key) return null;
+  return `${ctrl ? 'Ctrl+' : ''}${alt ? 'Alt+' : ''}${shift ? 'Shift+' : ''}${key}`;
+}
+
+export function captureToolComboFromEvent(e: KeyboardEvent): string | null {
+  if (e.metaKey) return null;
+  const code = e.code || '';
+  let ch = '';
+  if (code.startsWith('Key') && code.length === 4) ch = code.slice(3).toUpperCase();
+  else if (code.startsWith('Digit') && code.length === 6) ch = code.slice(5);
+  else if (/^[a-z0-9]$/i.test(e.key || '')) ch = e.key.toUpperCase();
+  if (!ch) return null;
+  return `${e.ctrlKey ? 'Ctrl+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${ch}`;
 }

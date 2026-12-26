@@ -52,21 +52,14 @@
   }
 </script>
 
-<div class="tab-head head-bar">
-  <div>
-    <h2>{isEn ? 'STDIO MCP Servers (mcp.toml)' : 'STDIO MCP 工具服务 (mcp.toml)'}</h2>
-    <p class="tab-lead">{isEn ? 'Zero idle RAM: external MCP tools spawn strictly on demand via `mcp` or `dev.tomoyo.ai` workbench.' : '严守 0 MB 常驻：仅在调用 `mcp` 指令或打开 AI 工作台时按需拉起外部工具并握手。'}</p>
-  </div>
-  {#if mcpPath}
-    <Button variant="secondary" size="sm" onclick={() => postHost({ cmd: 'reveal_path', path: mcpPath })}>
-      <Icon name="FolderOpen" size={13} />{isEn ? 'Reveal mcp.toml' : '定位 mcp.toml'}
-    </Button>
-  {/if}
+<div class="tab-head">
+  <h2>{isEn ? 'MCP Tool Services' : 'MCP 外部工具服务'}</h2>
+  <p class="tab-lead">{isEn ? 'Connect local file, Git, or database tools for AI workflows; started only on demand.' : '为 AI 助手连接本地文件、Git 或数据库等工具，仅在调用时按需启动。'}</p>
 </div>
 
 <div class="t-card mcp-list">
   {#if servers.length === 0}
-    <div class="empty-msg">{isEn ? 'No MCP servers configured yet. Add one below (e.g. npx @modelcontextprotocol/server-filesystem).' : '暂无 MCP 服务配置；可在下方添加（如 filesystem / github / sqlite 等 STDIO 服务）。'}</div>
+    <div class="empty-msg">{isEn ? 'No MCP servers configured yet.' : '暂无 MCP 服务，可在下方添加本地工具服务。'}</div>
   {:else}
     {#each servers as s (s.name)}
       <div class="mcp-item">
@@ -87,27 +80,17 @@
                   <span>{probeResult.message}</span>
                   {#if probeResult.elapsed_ms !== undefined}<span class="t-pill">{probeResult.elapsed_ms} ms</span>{/if}
                 </div>
-                {#if probeResult.tools && probeResult.tools.length > 0}
-                  <div class="tool-chips">
-                    {#each probeResult.tools as tool (tool.name)}
-                      <span class="t-pill mono" title={tool.description || ''}>{tool.name}</span>
-                    {/each}
-                  </div>
+                {#if probeResult.tools?.length}
+                  <div class="tool-chips">{#each probeResult.tools as tool (tool.name)}<span class="t-pill mono" title={tool.description || ''}>{tool.name}</span>{/each}</div>
                 {/if}
               </div>
             {/if}
           </div>
           <div class="mcp-ops">
-            <Button variant="secondary" size="sm" disabled={probingName === s.name} onclick={() => onProbeServer(s)} title={isEn ? 'Probe tools/list' : '实时握手探测 tools/list'}>
-              <Icon name="RefreshCw" size={13} />{probingName === s.name ? (isEn ? 'Probing…' : '探测中…') : (isEn ? 'Probe' : '测试连通')}
-            </Button>
-            <Button variant="ghost" size="sm" onclick={() => editServer(s)} title={isEn ? 'Edit' : '编辑'}>
-              <Icon name="Pencil" size={13} />
-            </Button>
+            <button type="button" class="cfg-pill" disabled={probingName === s.name} onclick={() => onProbeServer(s)}>{probingName === s.name ? '…' : (isEn ? 'Probe' : '测试连通')}</button>
+            <button type="button" class="hk-pill" onclick={() => editServer(s)}>{isEn ? 'Edit' : '编辑'}</button>
             <Switch checked={s.enabled} onchange={(v) => onSaveServers(servers.map((r) => (r.name === s.name ? { ...r, enabled: v } : r)))} />
-            <Button variant="danger" size="sm" onclick={() => onSaveServers(servers.filter((r) => r.name !== s.name))} title={isEn ? 'Delete' : '删除'}>
-              <Icon name="Trash2" size={13} />
-            </Button>
+            <button type="button" class="hk-pill" onclick={() => onSaveServers(servers.filter((r) => r.name !== s.name))}>×</button>
           </div>
         </div>
       </div>
@@ -116,14 +99,14 @@
 </div>
 
 <div class="t-card mcp-form" style="margin-top: 12px;">
-  <div class="form-title">{editing ? (isEn ? `Edit MCP Server: ${editing}` : `正在编辑服务：${editing}`) : (isEn ? 'Add STDIO MCP Server' : '新增 STDIO MCP 服务')}</div>
+  <div class="form-title">{editing ? (isEn ? `Edit: ${editing}` : `编辑服务：${editing}`) : (isEn ? 'Add MCP Tool Server' : '添加 MCP 工具服务')}</div>
   <div class="form-grid">
-    <Input size="sm" bind:value={name} placeholder={isEn ? 'Server name (e.g. filesystem)' : '服务名（如 filesystem / sqlite）'} />
-    <Input size="sm" mono bind:value={command} placeholder={isEn ? 'Executable (e.g. npx / uvx / python)' : '命令（如 npx / uvx / tomoyo-plugin-ai）'} />
+    <Input size="sm" bind:value={name} placeholder={isEn ? 'Name (filesystem)' : '服务名（如 filesystem）'} />
+    <Input size="sm" mono bind:value={command} placeholder={isEn ? 'Command (npx / uvx)' : '命令（如 npx / uvx）'} />
   </div>
   <div class="form-grid">
-    <Input size="sm" mono bind:value={argsStr} placeholder={isEn ? 'Args (space separated)' : '启动参数（空格分隔，如 -y @modelcontextprotocol/server-filesystem /docs）'} />
-    <Input size="sm" mono bind:value={envStr} placeholder={isEn ? 'Env KEY=VAL; KEY2=VAL2 (optional)' : '环境变量 KEY=VAL; KEY2=VAL2（可选）'} />
+    <Input size="sm" mono bind:value={argsStr} placeholder={isEn ? 'Args (space separated)' : '参数（空格分隔）'} />
+    <Input size="sm" mono bind:value={envStr} placeholder={isEn ? 'Env KEY=VAL; KEY2=VAL2' : '环境变量 KEY=VAL（可选）'} />
   </div>
   <div class="form-foot">
     <div>
@@ -136,4 +119,16 @@
     </Button>
   </div>
 </div>
+
+<details class="t-card adv-details" style="margin-top:12px" data-mcp-dev>
+  <summary class="adv-sum"><span class="adv-sum-left">{isEn ? 'Advanced / Developer Options' : '高级 / 开发者选项'}</span></summary>
+  <div class="adv-body slot-head">
+    <div class="t-desc">{isEn ? 'Uses STDIO JSON-RPC transport (0 MB idle); config stored in mcp.toml.' : '采用按需 STDIO JSON-RPC 通信（空闲零驻留），配置文件位于 mcp.toml。'}</div>
+    {#if mcpPath}
+      <Button variant="secondary" size="sm" onclick={() => postHost({ cmd: 'reveal_path', path: mcpPath })}>
+        <Icon name="FolderOpen" size={13} />{isEn ? 'Reveal mcp.toml' : '定位 mcp.toml'}
+      </Button>
+    {/if}
+  </div>
+</details>
 

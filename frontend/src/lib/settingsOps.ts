@@ -2,9 +2,44 @@ import { applyThemeClass, postHost } from './ipc';
 import type { Lang } from './i18n';
 import type { StoreItem, StorePageMeta, StoreQueryParams } from '../apps/settings/StoreTab.svelte';
 import type {
-  HotkeyAuditReport, HotkeyHealthReport, LiveProbeResult, McpProbeResult,
+  CaptureToolHotkeys, HotkeyAuditReport, HotkeyHealthReport, LiveProbeResult, McpProbeResult,
   McpServerEntry, PluginEntry, SecretsStatus, SnippetEntry, TomoyoConfig, UpdateStatus, WorkflowDef,
 } from './types';
+
+export function patchSuperPanelConfig(
+  cfg: TomoyoConfig,
+  patch: Partial<NonNullable<TomoyoConfig['super_panel']>>,
+): NonNullable<TomoyoConfig['super_panel']> {
+  const cur = cfg.super_panel ?? {
+    enabled: true, hotkey: 'Alt+Q', trigger_mode: 'right_hold',
+    hold_ms: 320, auto_translate_selection: true, excluded_apps: [],
+  };
+  return { ...cur, ...patch };
+}
+
+export function syncCaptureToolHotkeys(
+  cfg: TomoyoConfig,
+  nextTools: CaptureToolHotkeys,
+  resetPluginBag = false,
+): void {
+  cfg.capture.tool_hotkeys = { ...nextTools };
+  const bag = cfg.plugin_settings?.['dev.tomoyo.capture'];
+  if (bag) {
+    const nextBag = { ...bag };
+    for (const [k, v] of Object.entries(nextTools)) {
+      if (resetPluginBag) delete nextBag[`tool_${k}`];
+      else if (`tool_${k}` in nextBag) nextBag[`tool_${k}`] = v;
+    }
+    cfg.plugin_settings = { ...(cfg.plugin_settings || {}), 'dev.tomoyo.capture': nextBag };
+  }
+}
+
+export function isEditableKeyTarget(t: EventTarget | null): boolean {
+  const el = (t as HTMLElement | null) ?? (typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null);
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!el.isContentEditable || !!el.closest?.('.is-rec');
+}
 
 export function computeDisabledPlugins(current: string[] | undefined, id: string, enabled: boolean): string[] {
   const low = id.toLowerCase();

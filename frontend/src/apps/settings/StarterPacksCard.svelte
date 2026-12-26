@@ -7,10 +7,10 @@
   type PackRow = [string, string, string, string, string, string[]];
   const P = 'dev.tomoyo.';
   const PACKS: PackRow[] = [
-    ['pure-core', '纯净微内核', 'Pure Microkernel', '仅启动器、文件与计算，0 插件常驻', 'Core launcher only (0 plugins)', []],
-    ['productivity', '高频效率套件', 'Productivity Pack', '剪贴板 + 截图录屏 + 翻译 + 分屏', 'Clipboard, Capture, Translate & WinLayout', [`${P}clipboard`, `${P}capture`, `${P}translate`, `${P}winlayout`]],
-    ['writing-ocr', '写作识字套件', 'Writing & OCR Pack', '离线 OCR + 备忘录 + Quiet.md', 'Offline OCR, Notes & Quiet.md', [`${P}ocr`, `${P}notes`, `${P}markdown-editor`]],
-    ['full-suite', '官方全家桶', 'Full Official Suite', '9 款官方 STDIO/WASM 插件一键配齐', 'All 9 official STDIO & WASM plugins', [`${P}clipboard`, `${P}capture`, `${P}translate`, `${P}ocr`, `${P}notes`, `${P}markdown-editor`, `${P}winlayout`, `${P}devtools`, `${P}regex`]],
+    ['pure-core', '纯净微内核', 'Pure Core', '仅启动器与计算，0 插件常驻', 'Core launcher only (0 plugins)', []],
+    ['productivity', '高频效率套件', 'Productivity', '剪贴板 + 截图录屏 + 翻译 + 分屏', 'Clipboard, Capture, Translate & Layout', 'clipboard,capture,translate,winlayout'.split(',').map((s) => P + s)],
+    ['writing-ocr', '写作识字套件', 'Writing & OCR', '离线 OCR + 备忘录 + Quiet.md', 'Offline OCR, Notes & Quiet.md', 'ocr,notes,markdown-editor'.split(',').map((s) => P + s)],
+    ['full-suite', '官方全家桶', 'Full Suite', '9 款官方插件一键配齐', 'All 9 official plugins', 'clipboard,capture,translate,ocr,notes,markdown-editor,winlayout,devtools,regex'.split(',').map((s) => P + s)],
   ];
 
   let { lang, catalogById, installedIds }: { lang: Lang; catalogById: Record<string, StoreItem>; installedIds: string[] } = $props();
@@ -40,7 +40,7 @@
   <div class="packs-head">
     <div>
       <div class="t-label">{isEn ? 'Starter Packs (On-Demand Setup)' : '按需装机套件 (Starter Packs)'}</div>
-      <div class="t-desc">{isEn ? 'SHA-256 verified bundles, each individually removable.' : '核心保持纯净；按需一键 SHA-256 验签安装并可随时卸载。'}</div>
+      <div class="t-desc">{isEn ? 'Verified bundles, each individually removable.' : '核心零捆绑；按需一键安装并可随时卸载。'}</div>
     </div>
   </div>
   <div class="packs-grid">

@@ -20,17 +20,15 @@
   const BUILTINS = ['app:应用:Apps', 'plugin:插件:Plugins', 'folder:文件夹:Folders', 'pdf:PDF:PDF', 'excel:Excel:Excel', 'word:Word:Word', 'ppt:PPT:PPT', 'image:图片:Images', 'archive:压缩:Zip'].map((s) => {
     const [id, zh, en] = s.split(':'); return { id, zh, en };
   });
-  const PRESETS = [
-    ['code', '代码', 'Code', '@code', 'rs;ts;tsx;js;py;go;c;cpp;h;toml', ''],
-    ['video', '视频', 'Video', '@video', 'mp4;mkv;mov;avi;webm;flv', ''],
-    ['audio', '音频', 'Audio', '@audio', 'mp3;flac;wav;aac;m4a;ogg', ''],
-    ['markdown', 'Markdown', 'Markdown', '@md', 'md;markdown;txt', ''],
-    ['installer', '安装包', 'Installer', '@setup', 'exe;msi;msix;dmg;AppImage;deb', ''],
-    ['design', '设计稿', 'Design', '@design', 'psd;fig;sketch;ai;xd;blend', ''],
-    ['ebook', '电子书', 'eBook', '@book', 'epub;mobi;azw3;djvu', ''],
-    ['config', '配置', 'Config', '@cfg', 'json;yaml;yml;toml;ini;env', ''],
-    ['today', '今日', 'Today', '@today', '', 'dm:today'],
-  ] as const;
+  const PRESETS = `code|代码|Code|@code|rs;ts;tsx;js;py;go;c;cpp;h;toml|
+video|视频|Video|@video|mp4;mkv;mov;avi;webm;flv|
+audio|音频|Audio|@audio|mp3;flac;wav;aac;m4a;ogg|
+markdown|Markdown|Markdown|@md|md;markdown;txt|
+installer|安装包|Installer|@setup|exe;msi;msix;dmg;AppImage;deb|
+design|设计稿|Design|@design|psd;fig;sketch;ai;xd;blend|
+ebook|电子书|eBook|@book|epub;mobi;azw3;djvu|
+config|配置|Config|@cfg|json;yaml;yml;toml;ini;env|
+today|今日|Today|@today||dm:today`.split('\n').map((r) => r.split('|') as [string, string, string, string, string, string]);
 
   let customTabs = $derived(cfg.custom_filters || []);
   let hiddenSet = $derived(new Set((cfg.hidden_builtin_filters || []).map((s) => s.toLowerCase())));
@@ -156,10 +154,10 @@
             <span class="t-kbd">{tab.tag}</span>
             <span class="fc-rule mono" title={ruleText(tab)}>{ruleText(tab)}</span>
             <div class="fc-acts">
-              <Button size="sm" variant="ghost" disabled={index === 0} title={t('前移', 'Up')} onclick={() => moveCustom(index, -1)}>↑</Button>
-              <Button size="sm" variant="ghost" disabled={index >= customTabs.length - 1} title={t('后移', 'Down')} onclick={() => moveCustom(index, 1)}>↓</Button>
-              <Button size="sm" variant="ghost" onclick={() => openEdit(index)}>{t('编辑', 'Edit')}</Button>
-              <Button size="sm" variant="danger" onclick={() => removeCustom(index)}>{t('移除', 'Del')}</Button>
+              <button type="button" class="hk-pill" disabled={index === 0} onclick={() => moveCustom(index, -1)}>↑</button>
+              <button type="button" class="hk-pill" disabled={index >= customTabs.length - 1} onclick={() => moveCustom(index, 1)}>↓</button>
+              <button type="button" class="hk-pill" onclick={() => openEdit(index)}>{t('编辑', 'Edit')}</button>
+              <button type="button" class="hk-pill" onclick={() => removeCustom(index)}>{t('移除', 'Del')}</button>
             </div>
           </div>
         {/each}

@@ -4,6 +4,7 @@
   import { tr, type Lang } from '../../lib/i18n';
   import type { CustomFilterTab, TomoyoConfig } from '../../lib/types';
   import Button from '../../lib/ui/Button.svelte';
+  import Input from '../../lib/ui/Input.svelte';
   import Slider from '../../lib/ui/Slider.svelte';
   import Switch from '../../lib/ui/Switch.svelte';
   import FilterTabsCard from './FilterTabsCard.svelte';
@@ -19,13 +20,13 @@
   let { cfg, lang, folderErr, onUpdateFilters, onSave }: Props = $props();
 
   const evPresets = [
-    { tok: '!*.tmp', zh: '临时文件 (.tmp)', en: 'Temp (.tmp)' },
+    { tok: '!*.tmp', zh: '临时文件', en: 'Temp files' },
     { tok: '!node_modules', zh: 'node_modules', en: 'node_modules' },
-    { tok: '!.git', zh: '.git 目录', en: '.git' },
-    { tok: '!*.log', zh: '日志 (.log)', en: 'Logs (.log)' },
-    { tok: '!target', zh: 'Rust target', en: 'Rust target' },
-    { tok: '!dist', zh: '构建 dist', en: 'Build dist' },
-    { tok: '!*.bak', zh: '备份 (.bak)', en: 'Backups (.bak)' },
+    { tok: '!.git', zh: '.git 目录', en: '.git folder' },
+    { tok: '!*.log', zh: '日志文件', en: 'Log files' },
+    { tok: '!target', zh: 'Rust 编译缓存', en: 'Rust target' },
+    { tok: '!dist', zh: '构建产物 dist', en: 'Build dist' },
+    { tok: '!*.bak', zh: '备份文件', en: 'Backup files' },
   ];
 
   let activeEvTokens = $derived(
@@ -112,35 +113,15 @@
 
 <!-- Everything -->
 <div class="t-card" style="margin-top:14px">
-  <div class="t-row">
-    <div>
-      <div class="t-label">{tr(lang, 'lbl_ev_global')}</div>
-      <div class="t-desc">{tr(lang, 'desc_ev_global')}</div>
+  {#each [
+    ['lbl_ev_global', 'desc_ev_global', cfg.everything.max_global_results, 0, 10, 1, (v: number) => (v === 0 ? (lang === 'en' ? 'Off' : '关闭') : lang === 'en' ? `${v}` : `${v} 条`), (v: number) => { cfg.everything.max_global_results = v; onSave(160); }],
+    ['lbl_ev_ded', 'desc_ev_ded', cfg.everything.max_dedicated_results, 10, 50, 5, (v: number) => (lang === 'en' ? `${v}` : `${v} 条`), (v: number) => { cfg.everything.max_dedicated_results = v; onSave(160); }],
+  ] as [lk, dk, val, mn, mx, stp, fmt, fn]}
+    <div class="t-row">
+      <div><div class="t-label">{tr(lang, lk as string)}</div><div class="t-desc">{tr(lang, dk as string)}</div></div>
+      <Slider value={val as number} min={mn as number} max={mx as number} step={stp as number} format={fmt as (v: number) => string} oninput={fn as (v: number) => void} />
     </div>
-    <Slider
-      value={cfg.everything.max_global_results}
-      min={0}
-      max={10}
-      step={1}
-      format={(v) => (v === 0 ? (lang === 'en' ? 'Off' : '关闭') : lang === 'en' ? `${v}` : `${v} 条`)}
-      oninput={(v) => { cfg.everything.max_global_results = v; onSave(160); }}
-    />
-  </div>
-
-  <div class="t-row">
-    <div>
-      <div class="t-label">{tr(lang, 'lbl_ev_ded')}</div>
-      <div class="t-desc">{tr(lang, 'desc_ev_ded')}</div>
-    </div>
-    <Slider
-      value={cfg.everything.max_dedicated_results}
-      min={10}
-      max={50}
-      step={5}
-      format={(v) => (lang === 'en' ? `${v}` : `${v} 条`)}
-      oninput={(v) => { cfg.everything.max_dedicated_results = v; onSave(160); }}
-    />
-  </div>
+  {/each}
 
   <div class="t-row col-row">
     <div>
@@ -158,9 +139,28 @@
         </button>
       {/each}
     </div>
-    <div class="t-desc">
-      {cfg.everything.extra_filter ? `${lang === 'en' ? 'Active:' : '当前过滤：'} ${cfg.everything.extra_filter}` : tr(lang, 'ev_filter_none')}
-    </div>
+    <details class="adv-sub" data-ev-advanced>
+      <summary class="adv-sum">
+        <span class="adv-sum-left">{lang === 'en' ? 'Advanced Custom Filter Syntax' : '高级自定义过滤语法'}</span>
+        {#if cfg.everything.extra_filter.trim()}
+          <span class="t-pill">{lang === 'en' ? 'Active' : '已启用'}</span>
+        {/if}
+      </summary>
+      <div class="adv-body">
+        <Input
+          size="sm"
+          mono
+          value={cfg.everything.extra_filter}
+          placeholder={lang === 'en' ? 'e.g. !*.tmp !node_modules (space-separated)' : '例如 !*.tmp !node_modules（空格分隔排除规则）'}
+          oninput={(v) => { cfg.everything.extra_filter = v; onSave(180); }}
+        />
+        <div class="t-desc" style="margin-top:6px">
+          {cfg.everything.extra_filter.trim()
+            ? (lang === 'en' ? 'Prefix with ! to exclude matching files or folders.' : '以 ! 开头表示排除匹配的文件或文件夹，多条规则以空格分隔。')
+            : tr(lang, 'ev_filter_none')}
+        </div>
+      </div>
+    </details>
   </div>
 </div>
 

@@ -4,11 +4,14 @@
   import { normalizeExcludedAppToken } from '../../lib/defaults';
   import { tr, type Lang } from '../../lib/i18n';
   import type {
+    CaptureToolHotkeys,
     HotkeyAuditReport,
     HotkeyHealthReport,
     LiveProbeResult,
+    PluginEntry,
     SuspectProcess,
     TomoyoConfig,
+    WorkflowDef,
   } from '../../lib/types';
   import Button from '../../lib/ui/Button.svelte';
   import Combobox from '../../lib/ui/Combobox.svelte';
@@ -17,10 +20,14 @@
   import HotkeyProbeBar from './HotkeyProbeBar.svelte';
   import HotkeySlotsCard from './HotkeySlotsCard.svelte';
   import SuspectDetailCard from './SuspectDetailCard.svelte';
+  import UnifiedHotkeysCard from './UnifiedHotkeysCard.svelte';
 
   interface Props {
     cfg: TomoyoConfig;
     lang: Lang;
+    platform?: string;
+    plugins?: PluginEntry[];
+    flows?: WorkflowDef[];
     runningApps: string[];
     health: HotkeyHealthReport;
     audit: HotkeyAuditReport | null;
@@ -32,36 +39,39 @@
     onApplyFreeKey: (slot: 'main' | 'clipboard' | 'translate' | 'capture' | 'pin' | 'ocr' | 'record', key: string) => void;
     onToggleOverride: (v: boolean) => void;
     onUpdateAvoidance: (fullscreen: boolean, excluded: string[], localToggle?: string, taskbarRestore?: boolean) => void;
+    onUpdateSuperPanel?: (patch: Partial<NonNullable<TomoyoConfig['super_panel']>>) => void;
+    onUpdatePluginConfig?: (
+      hotkeys: Record<string, string>,
+      settings: Record<string, Record<string, string | number | boolean>>,
+      displayModes?: Record<string, string>,
+    ) => void;
+    onSaveFlows?: (next: WorkflowDef[]) => void;
+    onUpdateCaptureTools?: (next: CaptureToolHotkeys, resetPluginBag?: boolean) => void;
+    onJumpFlows?: () => void;
   }
 
   let {
-    cfg, lang, runningApps, health, audit, auditing, probingSpec, probeResult,
+    cfg, lang, platform = '', plugins = [], flows = [], runningApps, health, audit, auditing, probingSpec, probeResult,
     onRunAudit, onProbe, onApplyFreeKey, onToggleOverride, onUpdateAvoidance,
+    onUpdateSuperPanel = () => {}, onUpdatePluginConfig = () => {}, onSaveFlows = () => {},
+    onUpdateCaptureTools = () => {}, onJumpFlows = () => {},
   }: Props = $props();
 
-  const isLinux = typeof navigator !== 'undefined' && /linux/i.test(navigator.platform || navigator.userAgent);
-  const hostTogglePresets = ['Ctrl+Alt+Space', 'Pause', 'ScrollLock', 'Alt+Shift+Space', 'F12', ''];
+  let isLinux = $derived(
+    platform ? platform === 'linux' : (typeof navigator !== 'undefined' && /linux/i.test(navigator.platform || navigator.userAgent)),
+  );
+  let isEn = $derived(lang === 'en');
+  let filter = $state('all');
+  let selectedSuspect = $state<{ spec: string; suspect: SuspectProcess } | null>(null);
 
   function normalizeApp(raw: string): string | null {
     return normalizeExcludedAppToken(raw, isLinux);
   }
 
-  let filter = $state('all');
-  let selectedSuspect = $state<{ spec: string; suspect: SuspectProcess } | null>(null);
-  let isEn = $derived(lang === 'en');
-
-  const slotPresets = {
-    main: [{ value: 'Alt+Space', label: 'Alt+Space' }, { value: 'Ctrl+Space', label: 'Ctrl+Space' }, { value: 'Ctrl+Shift+Space', label: 'Ctrl+Shift+Space' }, { value: 'Alt+Q', label: 'Alt+Q' }],
-    clipboard: [{ value: 'Alt+V', label: 'Alt+V' }, { value: 'Ctrl+Shift+V', label: 'Ctrl+Shift+V' }, { value: 'Alt+`', label: 'Alt+`' }, { value: 'Ctrl+Alt+V', label: 'Ctrl+Alt+V' }],
-    translate: [{ value: 'Alt+T', label: 'Alt+T' }, { value: 'Ctrl+Shift+T', label: 'Ctrl+Shift+T' }, { value: 'Alt+Q', label: 'Alt+Q' }, { value: 'F4', label: 'F4' }],
-    capture: [{ value: 'F1', label: 'F1' }, { value: 'Alt+S', label: 'Alt+S' }, { value: 'Alt+A', label: 'Alt+A' }, { value: 'Ctrl+Shift+A', label: 'Ctrl+Shift+A' }, { value: 'PrintScreen', label: 'PrintScreen' }],
-    pin: [{ value: 'F3', label: 'F3' }, { value: 'Alt+3', label: 'Alt+3' }, { value: 'Alt+P', label: 'Alt+P' }, { value: 'Ctrl+Shift+P', label: 'Ctrl+Shift+P' }],
-    ocr: [{ value: 'Alt+Shift+C', label: 'Alt+Shift+C' }, { value: 'Ctrl+Shift+O', label: 'Ctrl+Shift+O' }, { value: 'F4', label: 'F4' }, { value: 'Alt+O', label: 'Alt+O' }],
-    record: [{ value: 'Alt+Shift+R', label: 'Alt+Shift+R' }, { value: 'Ctrl+Shift+R', label: 'Ctrl+Shift+R' }, { value: 'Alt+R', label: 'Alt+R' }, { value: 'F9', label: 'F9' }],
-  };
+  const mainPresets = ['Alt+Space', 'Ctrl+Space', 'Ctrl+Shift+Space', 'Alt+Q'].map((v) => ({ value: v, label: v }));
 
   let slots = $derived([
-    { id: 'main' as const, label: isEn ? 'Main Launcher' : '主启动器唤起', spec: cfg.hotkey, st: health.main, on: true, presets: slotPresets.main },
+    { id: 'main' as const, label: isEn ? 'Main Launcher' : '主启动器唤起', spec: cfg.hotkey, st: health.main, on: true, presets: mainPresets },
   ]);
 
   let pluginConflicts = $derived(
@@ -69,6 +79,10 @@
       .filter(([, st]) => st && !st.disabled && !st.ok && st.spec)
       .map(([slot, st]) => ({ slot, st })),
   );
+
+  let hasAutoOpenConflicts = $derived((audit?.conflicts ?? 0) > 0 || pluginConflicts.length > 0);
+  let manualDiagOpen = $state<boolean | null>(null);
+  let diagOpen = $derived(manualDiagOpen ?? (hasAutoOpenConflicts || !!probeResult));
 
   let filteredMatrix = $derived.by(() => {
     const list = audit?.items || [];
@@ -79,22 +93,13 @@
 
   function statusLabel(st: string): string {
     if (isEn) {
-      if (st === 'conflict') return 'Conflict';
-      if (st === 'overridden') return 'Rescued';
-      if (st === 'occupied_external') return 'Occupied';
-      if (st === 'tomoyo') return 'Tomoyo';
-      return 'Free';
+      return st === 'conflict' ? 'Conflict' : st === 'overridden' ? 'Rescued' : st === 'occupied_external' ? 'Occupied' : st === 'tomoyo' ? 'Tomoyo' : 'Free';
     }
-    if (st === 'conflict') return '冲突被占';
-    if (st === 'overridden') return '已强行接管';
-    if (st === 'occupied_external') return '外部占用';
-    if (st === 'tomoyo') return 'Tomoyo 已占';
-    return '当前空闲';
+    return st === 'conflict' ? '冲突被占' : st === 'overridden' ? '已自动接管' : st === 'occupied_external' ? '其他程序占用' : st === 'tomoyo' ? 'Tomoyo 使用中' : '空闲可用';
   }
 
   function formatTomoyoSlot(slot: string): string {
-    if (slot === 'main') return isEn ? 'Main Launcher' : '主启动器唤起';
-    return slot;
+    return slot === 'main' ? (isEn ? 'Main Launcher' : '主启动器') : slot;
   }
 </script>
 
@@ -105,15 +110,15 @@
   </div>
   <Button variant="primary" disabled={auditing} onclick={onRunAudit}>
     <Icon name="RefreshCw" size={13} />
-    {auditing ? (isEn ? 'Scanning…' : '正在探测…') : (isEn ? 'Scan Now' : '重新扫描热键')}
+    {auditing ? (isEn ? 'Scanning…' : '正在扫描…') : (isEn ? 'Scan Now' : '重新扫描热键')}
   </Button>
 </div>
 
 {#if audit}
   <div class="kpi-strip">
-    <div class="kpi-pill"><span>{isEn ? 'Probed' : '已扫描'}</span><strong>{audit.total_probed}</strong></div>
-    <div class="kpi-pill"><span>{isEn ? 'External' : '外部占用'}</span><strong>{audit.external_occupied}</strong></div>
-    <div class="kpi-pill is-ov"><span>{isEn ? 'Rescued' : '高优接管'}</span><strong>{audit.overridden || 0}</strong></div>
+    <div class="kpi-pill"><span>{isEn ? 'Scanned' : '已扫描'}</span><strong>{audit.total_probed}</strong></div>
+    <div class="kpi-pill"><span>{isEn ? 'External' : '其他占用'}</span><strong>{audit.external_occupied}</strong></div>
+    <div class="kpi-pill is-ov"><span>{isEn ? 'Rescued' : '已接管'}</span><strong>{audit.overridden || 0}</strong></div>
     <div class="kpi-pill {audit.conflicts > 0 ? 'is-bad' : 'is-ok'}">
       <span>{isEn ? 'Conflicts' : '未解决冲突'}</span><strong>{audit.conflicts}</strong>
     </div>
@@ -129,214 +134,202 @@
   {onApplyFreeKey}
   {onProbe}
   {onToggleOverride}
-  onSelectSuspect={(spec, suspect) => (selectedSuspect = { spec, suspect })}
+  onSelectSuspect={(spec, suspect) => { manualDiagOpen = true; selectedSuspect = { spec, suspect }; }}
 />
 
-{#if pluginConflicts.length > 0}
-  <div class="t-card sec-card" style="margin-top:14px;border-color:color-mix(in srgb, var(--err, #ef4444) 45%, var(--border))">
-    <div class="t-label" style="color:var(--err, #ef4444)">
-      {isEn ? `Plugin Global Hotkey Conflicts (${pluginConflicts.length})` : `插件全局热键冲突（${pluginConflicts.length} 项）`}
-    </div>
-    {#each pluginConflicts as pc}
-      <div class="t-row" style="padding:6px 0;border-bottom:1px solid var(--border)">
-        <div>
-          <div class="t-label">{pc.slot} · <code>{pc.st.spec}</code></div>
-          <div class="t-desc">{pc.st.reason || (isEn ? 'Shortcut occupied by another app' : '快捷键已被其他软件占用')}</div>
-        </div>
-        <Button variant="secondary" size="sm" disabled={probingSpec === pc.st.spec} onclick={() => onProbe(pc.st.spec)}>
-          {isEn ? 'Probe Owner' : '探测占用'}
-        </Button>
-      </div>
-    {/each}
-  </div>
-{/if}
+<UnifiedHotkeysCard
+  {cfg}
+  {lang}
+  {plugins}
+  {flows}
+  {health}
+  {onUpdateSuperPanel}
+  onUpdateHostToggle={(v) => onUpdateAvoidance(cfg.suspend_hotkeys_in_fullscreen !== false, cfg.hotkey_excluded_apps || [], v, undefined)}
+  {onUpdatePluginConfig}
+  {onSaveFlows}
+  {onUpdateCaptureTools}
+  {onJumpFlows}
+/>
 
-<!-- Fullscreen & Remote-Desktop Zero-Polling Hotkey Avoidance -->
+<!-- Fullscreen & Remote-Desktop Hotkey Avoidance -->
 <div class="t-card sec-card" style="margin-top:14px">
-  <div class="avoid-row">
-    <div>
-      <div class="t-label">{isEn ? 'Auto-Yield Hotkeys in Fullscreen Games / Videos' : '全屏游戏与全屏视频时自动避让热键'}</div>
-      <div class="t-desc">
-        {isEn
-          ? 'Zero-polling check only on keypress; passes keys straight through during D3D or borderless fullscreen.'
-          : '零后台轮询，仅在按键瞬间放行全屏游戏/播放器，杜绝误呼出打断。'}
-      </div>
+  {#each [
+    [
+      isEn ? 'Auto-Yield Hotkeys in Fullscreen Games & Videos' : '全屏游戏与全屏视频时自动避让热键',
+      isEn ? 'Checks on keypress and yields shortcuts while fullscreen games or videos run.' : '全屏游戏或视频播放期间自动放行快捷键，避免误触打断。',
+      cfg.suspend_hotkeys_in_fullscreen !== false,
+      (v: boolean) => onUpdateAvoidance(v, cfg.hotkey_excluded_apps || []),
+    ],
+    [
+      isLinux
+        ? (isEn ? 'Auto-Restore Local Hotkeys Outside Remote Session' : '移出远控画面或点面板时自动切回本机热键')
+        : (isEn ? 'Auto-Restore Local Hotkeys on Taskbar / Outside Click' : '点任务栏或移出远控画面时自动切回本机热键'),
+      isLinux
+        ? (isEn ? 'Forwards shortcuts inside remote windows; clicking desktop/panel restores local keys.' : '远控窗口内透传给远端；点击桌面或面板自动恢复本机快捷键。')
+        : (isEn ? 'Forwards shortcuts inside remote sessions; clicking taskbar/desktop restores local keys.' : '远控画面内透传给远端；点击任务栏或桌面自动恢复本机快捷键。'),
+      cfg.hotkey_yield_taskbar_restore !== false,
+      (v: boolean) => onUpdateAvoidance(cfg.suspend_hotkeys_in_fullscreen !== false, cfg.hotkey_excluded_apps || [], undefined, v),
+    ],
+  ] as [lbl, dsc, chk, fn], i}
+    <div class="avoid-row" style={i ? 'margin-top:10px' : undefined}>
+      <div><div class="t-label">{lbl}</div><div class="t-desc">{dsc}</div></div>
+      <Switch checked={chk as boolean} onchange={fn as (v: boolean) => void} />
     </div>
-    <Switch
-      checked={cfg.suspend_hotkeys_in_fullscreen !== false}
-      onchange={(v) => onUpdateAvoidance(v, cfg.hotkey_excluded_apps || [])}
-    />
-  </div>
-  <div class="avoid-row" style="margin-top:10px">
-    <div>
-      <div class="t-label">{isEn ? 'Auto-Restore Host Hotkeys on Taskbar / Outside Click' : '点任务栏 / 移出远控画布自动切回本机热键'}</div>
-      <div class="t-desc">
-        {isEn
-          ? 'Keep remote hotkeys active inside the remote session canvas; clicking taskbar/desktop or dwelling on the dock temporarily restores local hotkeys.'
-          : '在远控画面内操作时透传远端；点任务栏/桌面或停靠底栏时自动切回本机（如 F1 直接截远控画面）。'}
-      </div>
-    </div>
-    <Switch
-      checked={cfg.hotkey_yield_taskbar_restore !== false}
-      onchange={(v) => onUpdateAvoidance(cfg.suspend_hotkeys_in_fullscreen !== false, cfg.hotkey_excluded_apps || [], undefined, v)}
-    />
-  </div>
-  <div class="avoid-row" style="margin-top:10px">
-    <div>
-      <div class="t-label">{isEn ? 'Host Toggle Key (Non-Yieldable)' : '远控时一键切换本机/远端热键'}</div>
-      <div class="t-desc">
-        {isEn
-          ? 'Always stays active on the host so you can flip back to local hotkeys even inside fullscreen remote desktop.'
-          : '永不让权，全屏远控挡住任务栏时也可一键切回本机热键（再按一次或切窗后自动还原）。'}
-      </div>
-    </div>
-    <select
-      aria-label={isEn ? 'Host toggle hotkey' : '远控本机切换键'}
-      value={cfg.hotkey_local_toggle ?? 'Ctrl+Alt+Space'}
-      style="padding:5px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card-bg, transparent);color:var(--fg);font-size:12.5px"
-      onchange={(e) => onUpdateAvoidance(cfg.suspend_hotkeys_in_fullscreen !== false, cfg.hotkey_excluded_apps || [], (e.currentTarget as HTMLSelectElement).value, undefined)}
-    >
-      {#each hostTogglePresets as preset}
-        <option value={preset}>{preset || (isEn ? 'Disabled' : '禁用')}</option>
-      {/each}
-      {#if cfg.hotkey_local_toggle && !hostTogglePresets.includes(cfg.hotkey_local_toggle)}
-        <option value={cfg.hotkey_local_toggle}>{cfg.hotkey_local_toggle}</option>
-      {/if}
-    </select>
-  </div>
+  {/each}
   <div class="avoid-col">
     <div>
-      <div class="t-label">{isEn ? 'Remote Desktop & App Hotkey Yield List' : '远程桌面与指定前台应用避让名单'}</div>
-      <div class="t-desc">
-        {isEn
-          ? 'When any process below is active, Tomoyo yields all shortcuts & override hooks directly to it.'
-          : '当前台窗口命中以下进程（如 RustDesk 会话 / 远程桌面）时，热键与接管钩子全部直接透传给对方。'}
-      </div>
+      <div class="t-label">{isEn ? 'Remote Desktop & App Hotkey Yield List' : '远程桌面与指定应用避让名单'}</div>
+      <div class="t-desc">{isEn ? 'Passes all shortcuts directly to focused apps below.' : '前台命中以下应用（如 RustDesk）时，快捷键直接透传给对方。'}</div>
     </div>
     <Combobox
       selected={cfg.hotkey_excluded_apps || []}
       suggestions={runningApps}
       placeholder={isLinux
-        ? (isEn ? 'Search running apps or type process name (e.g. rustdesk)…' : '搜索运行中程序或输入进程名（如 rustdesk）…')
-        : (isEn ? 'Search running apps or type .exe (e.g. raylink.exe)…' : '搜索运行中程序或输入进程名（如 raylink.exe）…')}
-      emptyText={isEn ? 'No apps excluded' : '尚未配置热键避让应用'}
+        ? (isEn ? 'Search or type process name (e.g. rustdesk)…' : '搜索或输入进程名（如 rustdesk）…')
+        : (isEn ? 'Search or type .exe (e.g. rustdesk.exe)…' : '搜索或输入进程名（如 rustdesk.exe）…')}
+      emptyText={isEn ? 'No apps excluded' : '尚未配置避让应用'}
       normalize={normalizeApp}
-      invalidMessage={isLinux
-        ? (isEn ? 'Enter a valid process name' : '请输入合法的进程名')
-        : (isEn ? 'Enter a valid .exe filename' : '请输入合法的 .exe 进程名')}
+      invalidMessage={isLinux ? (isEn ? 'Invalid process name' : '请输入合法进程名') : (isEn ? 'Invalid .exe name' : '请输入合法 .exe 名')}
       onchange={(next) => onUpdateAvoidance(cfg.suspend_hotkeys_in_fullscreen !== false, next)}
     />
   </div>
 </div>
 
-{#if probeResult}
-  <div class="t-card probe-card {probeResult.is_free ? 'is-free-hit' : probeResult.found ? 'is-hit' : ''}">
-    <div class="probe-head">
-      <div class="probe-title">
-        <strong>{isEn ? 'Differential Probe:' : '差分「抓现行」结果：'}</strong>
-        <kbd class="t-kbd">{probeResult.spec}</kbd>
-        {#if probeResult.is_free}
-          <span class="pill is-ok">{isEn ? 'Verified Free' : '实测空闲'}</span>
-        {:else if probeResult.confidence === 'confirmed'}
-          <span class="pill is-tomoyo">{isEn ? 'Confirmed Owner' : '实锤窗口捕获'}</span>
-        {:else if probeResult.confidence === 'likely'}
-          <span class="pill is-occupied_external">{isEn ? 'CPU Spike Suspect' : '基线差分唤醒嫌疑'}</span>
-        {:else}
-          <span class="pill is-override">{isEn ? 'Silent / Driver Hold' : '静默底层占位'}</span>
-        {/if}
-      </div>
-      {#if probeResult.found && probeResult.exe_path}
-        <Button variant="secondary" size="sm" onclick={() => postHost({ cmd: 'reveal_path', path: probeResult.exe_path })}>
-          <Icon name="FolderOpen" size={13} />
-          {isEn ? 'Locate Exe' : '定位程序目录'}
-        </Button>
-      {/if}
-    </div>
-    <div class="probe-body">
-      <div>{probeResult.detail}</div>
-      {#if probeResult.window_title}
-        <div class="probe-meta">{isEn ? 'Window:' : '响应窗口：'} {probeResult.window_title}</div>
-      {/if}
-      {#if probeResult.exe_path}
-        <div class="probe-meta mono">{probeResult.exe_path}</div>
-      {/if}
-    </div>
-  </div>
-{/if}
-
-<div class="t-card sec-card" style="margin-top:14px">
-  <div class="mat-bar">
-    <div>
-      <div class="t-label">{isEn ? 'System Shortcut Occupancy Matrix' : '系统高频热键全景占用矩阵'}</div>
-      <div class="t-desc">
-        {isEn
-          ? 'Side-effect-free Win32 probe + 3-stage baseline-calibrated culprit finder (filters out live wallpapers & OS daemons).'
-          : '零副作用扫描 + 三阶段基线校准抓现行（自动过滤动态壁纸与系统服务噪音）。'}
-      </div>
-    </div>
-    <Segmented
-      value={filter}
-      options={[
-        { value: 'all', label: isEn ? 'All' : '全部' },
-        { value: 'busy', label: isEn ? 'Occupied' : '已占用' },
-        { value: 'free', label: isEn ? 'Free' : '空闲' },
-      ]}
-      onchange={(v) => (filter = v)}
-    />
-  </div>
-
-  <HotkeyProbeBar {lang} {probingSpec} {onProbe} />
-
-  {#if selectedSuspect}
-    <SuspectDetailCard
-      spec={selectedSuspect.spec}
-      suspect={selectedSuspect.suspect}
-      {isEn}
-      onClose={() => (selectedSuspect = null)}
-    />
-  {/if}
-
-  {#if auditing && !audit}
-    <div class="t-skeleton" style="height:120px"></div>
-  {:else}
-    <div class="mat-list">
-      {#each filteredMatrix as item}
-        <div class="mat-row">
-          <div class="mat-key"><kbd class="t-kbd">{item.spec}</kbd></div>
-          <div><span class="pill is-{item.status}">{statusLabel(item.status)}</span></div>
-          <div class="mat-sus">
-            {#if item.suspects.length > 0}
-              {#each item.suspects as sus}
-                <button
-                  type="button"
-                  class="sus-tag"
-                  title={isEn ? 'Click to view remediation & process actions' : '点击查看解除冲突指引、定位程序或结束进程'}
-                  onclick={() => (selectedSuspect = { spec: item.spec, suspect: sus })}
-                >
-                  {sus.process_name} · {sus.reason}
-                </button>
-              {/each}
-            {:else if item.status === 'overridden'}
-              <span class="t-desc">{isEn ? `Tomoyo (${formatTomoyoSlot(item.tomoyo_slot || '')}) rescued over silent external hold` : `Tomoyo (${formatTomoyoSlot(item.tomoyo_slot || '')}) 已自动高优接管 · 可点右侧「探测」追踪外部占位`}</span>
-            {:else if item.status === 'conflict' || item.status === 'occupied_external'}
-              <span class="t-desc">{isEn ? 'Silent external hold — click Probe' : '外部程序占用 · 可点右侧「探测」抓现行'}</span>
-            {:else if item.tomoyo_slot}
-              <span class="t-desc">Tomoyo ({formatTomoyoSlot(item.tomoyo_slot)})</span>
-            {:else}
-              <span class="t-desc">{isEn ? 'Available for binding' : '空闲，可直接绑定'}</span>
-            {/if}
-          </div>
-          <div class="mat-act">
-            {#if item.status === 'conflict' || item.status === 'occupied_external' || item.status === 'overridden'}
-              <Button variant="ghost" size="sm" disabled={!!probingSpec} onclick={() => onProbe(item.spec)}>
-                <Icon name="Crosshair" size={12} />
-                {probingSpec === item.spec ? '…' : (isEn ? 'Probe' : '探测')}
-              </Button>
-            {/if}
-          </div>
+<!-- Progressive Disclosure: Advanced Hotkey Conflict Diagnostics & Occupancy Matrix -->
+<details class="t-card adv-details" style="margin-top:14px" open={diagOpen} data-hotkey-diagnostics>
+  <summary class="adv-sum" onclick={(e) => { e.preventDefault(); manualDiagOpen = !diagOpen; }}>
+    <span class="adv-sum-left">
+      <Icon name="ShieldAlert" size={14} />
+      <span>{isEn ? 'Advanced Hotkey Conflict Diagnostics & Occupancy Matrix' : '高级热键冲突诊断与占用矩阵'}</span>
+    </span>
+    {#if hasAutoOpenConflicts}
+      <span class="pill is-bad">{isEn ? `${(audit?.conflicts ?? 0) + pluginConflicts.length} conflict(s)` : `${(audit?.conflicts ?? 0) + pluginConflicts.length} 项冲突`}</span>
+    {:else}
+      <span class="pill is-ok">{isEn ? '0 conflicts' : '无冲突'}</span>
+    {/if}
+  </summary>
+  <div class="adv-body">
+    {#if pluginConflicts.length > 0}
+      <div class="t-card sec-card" style="margin-bottom:12px;border-color:color-mix(in srgb, var(--danger) 40%, var(--border))">
+        <div class="t-label" style="color:var(--danger)">
+          {isEn ? `Plugin Shortcut Conflicts (${pluginConflicts.length})` : `插件快捷键冲突（${pluginConflicts.length} 项）`}
         </div>
-      {/each}
-    </div>
-  {/if}
-</div>
+        {#each pluginConflicts as pc}
+          <div class="t-row" style="padding:6px 0">
+            <div>
+              <div class="t-label">{pc.slot} · <code>{pc.st.spec}</code></div>
+              <div class="t-desc">{pc.st.reason || (isEn ? 'Occupied by another app' : '已被其他软件占用')}</div>
+            </div>
+            <Button variant="secondary" size="sm" disabled={probingSpec === pc.st.spec} onclick={() => onProbe(pc.st.spec)}>
+              {isEn ? 'Check Owner' : '查占用'}
+            </Button>
+          </div>
+        {/each}
+      </div>
+    {/if}
 
+    {#if probeResult}
+      <div class="t-card probe-card {probeResult.is_free ? 'is-free-hit' : probeResult.found ? 'is-hit' : ''}" style="margin:0 0 12px">
+        <div class="probe-head">
+          <div class="probe-title">
+            <strong>{isEn ? 'Owner Check:' : '占用检测结果：'}</strong>
+            <kbd class="t-kbd">{probeResult.spec}</kbd>
+            {#if probeResult.is_free}
+              <span class="pill is-ok">{isEn ? 'Free' : '空闲可用'}</span>
+            {:else if probeResult.confidence === 'confirmed'}
+              <span class="pill is-tomoyo">{isEn ? 'Owner Found' : '已定位占用窗口'}</span>
+            {:else if probeResult.confidence === 'likely'}
+              <span class="pill is-occupied_external">{isEn ? 'Likely Holder' : '疑似响应程序'}</span>
+            {:else}
+              <span class="pill is-override">{isEn ? 'Background / OS Hold' : '后台或系统占用'}</span>
+            {/if}
+          </div>
+          {#if probeResult.found && probeResult.exe_path}
+            <Button variant="secondary" size="sm" onclick={() => postHost({ cmd: 'reveal_path', path: probeResult.exe_path })}>
+              <Icon name="FolderOpen" size={13} />
+              {isEn ? 'Reveal App' : '定位程序目录'}
+            </Button>
+          {/if}
+        </div>
+        <div class="probe-body">
+          <div>{probeResult.detail}</div>
+          {#if probeResult.window_title}
+            <div class="probe-meta">{isEn ? 'Window:' : '响应窗口：'} {probeResult.window_title}</div>
+          {/if}
+          {#if probeResult.exe_path}
+            <div class="probe-meta mono">{probeResult.exe_path}</div>
+          {/if}
+        </div>
+      </div>
+    {/if}
+
+    <div class="mat-bar">
+      <div>
+        <div class="t-label">{isEn ? 'Common System Shortcuts Status' : '常用快捷键占用列表'}</div>
+        <div class="t-desc">{isEn ? 'Test any shortcut below or browse available free keys.' : '可按键实测某个快捷键被谁占用，或筛选当前空闲组合键。'}</div>
+      </div>
+      <Segmented
+        value={filter}
+        options={[
+          { value: 'all', label: isEn ? 'All' : '全部' },
+          { value: 'busy', label: isEn ? 'Occupied' : '已占用' },
+          { value: 'free', label: isEn ? 'Free' : '空闲' },
+        ]}
+        onchange={(v) => (filter = v)}
+      />
+    </div>
+
+    <HotkeyProbeBar {lang} {probingSpec} {onProbe} />
+
+    {#if selectedSuspect}
+      <SuspectDetailCard
+        spec={selectedSuspect.spec}
+        suspect={selectedSuspect.suspect}
+        {isEn}
+        onClose={() => (selectedSuspect = null)}
+      />
+    {/if}
+
+    {#if auditing && !audit}
+      <div class="t-skeleton" style="height:100px"></div>
+    {:else}
+      <div class="mat-list">
+        {#each filteredMatrix as item}
+          <div class="mat-row">
+            <div class="mat-key"><kbd class="t-kbd">{item.spec}</kbd></div>
+            <div><span class="pill is-{item.status}">{statusLabel(item.status)}</span></div>
+            <div class="mat-sus">
+              {#if item.suspects.length > 0}
+                {#each item.suspects as sus}
+                  <button
+                    type="button"
+                    class="sus-tag"
+                    onclick={() => (selectedSuspect = { spec: item.spec, suspect: sus })}
+                  >
+                    {sus.process_name} · {sus.reason}
+                  </button>
+                {/each}
+              {:else if item.status === 'overridden'}
+                <span class="t-desc">{isEn ? `Tomoyo (${formatTomoyoSlot(item.tomoyo_slot || '')}) active` : `Tomoyo (${formatTomoyoSlot(item.tomoyo_slot || '')}) 已优先接管`}</span>
+              {:else if item.status === 'conflict' || item.status === 'occupied_external'}
+                <span class="t-desc">{isEn ? 'Held by another app — click Check' : '其他程序占用 · 可点右侧「查占用」定位'}</span>
+              {:else if item.tomoyo_slot}
+                <span class="t-desc">Tomoyo ({formatTomoyoSlot(item.tomoyo_slot)})</span>
+              {:else}
+                <span class="t-desc">{isEn ? 'Available' : '空闲可绑定'}</span>
+              {/if}
+            </div>
+            <div class="mat-act">
+              {#if item.status === 'conflict' || item.status === 'occupied_external' || item.status === 'overridden'}
+                <Button variant="ghost" size="sm" disabled={!!probingSpec} onclick={() => onProbe(item.spec)}>
+                  <Icon name="Crosshair" size={12} />
+                  {probingSpec === item.spec ? '…' : (isEn ? 'Check' : '查占用')}
+                </Button>
+              {/if}
+            </div>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  </div>
+</details>

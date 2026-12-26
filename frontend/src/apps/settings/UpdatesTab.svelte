@@ -159,9 +159,7 @@
         </div>
         {#if !rel.download_url}
           <div class="t-desc" style="margin-top:8px;color:var(--warn)">
-            {lang === 'en'
-              ? 'No prebuilt package for this OS was found in this GitHub Release yet; open Release Page to inspect assets.'
-              : '该 Release 暂未包含当前系统的预编译更新包（仅找到其他平台安装包），请点击右侧「前往下载」查看或等待本平台产物发布。'}
+            {lang === 'en' ? 'No prebuilt package for this OS in this release yet.' : '该版本暂未包含当前系统的预编译安装包，可点击「前往下载」查看。'}
           </div>
         {/if}
         {#if installProgress}
@@ -192,21 +190,15 @@
 </div>
 
 <div class="t-card" style="margin-top:14px">
-  <div class="t-row">
-    <div>
-      <div class="t-label">{tr(lang, 'lbl_upd_auto')}</div>
-      <div class="t-desc">{tr(lang, 'desc_upd_auto')}</div>
+  {#each [
+    [tr(lang, 'lbl_upd_auto'), tr(lang, 'desc_upd_auto'), cfg.update.auto_check, (v: boolean) => { cfg.update.auto_check = v; onSave(0); }],
+    [lang === 'en' ? 'Auto-update & restart on new release' : '发现新版本时自动更新并重启', lang === 'en' ? 'Downloads, verifies SHA-256, installs & restarts.' : '后台自动下载、校验 SHA-256 并替换重启。', !!cfg.update.auto_install, (v: boolean) => { cfg.update.auto_install = v; onSave(0); }],
+  ] as [lbl, dsc, val, fn]}
+    <div class="t-row">
+      <div><div class="t-label">{lbl}</div><div class="t-desc">{dsc}</div></div>
+      <Switch checked={val as boolean} onchange={fn as (v: boolean) => void} />
     </div>
-    <Switch checked={cfg.update.auto_check} onchange={(v) => { cfg.update.auto_check = v; onSave(0); }} />
-  </div>
-
-  <div class="t-row">
-    <div>
-      <div class="t-label">{lang === 'en' ? 'Auto-download, verify & restart on new release' : '检测到新版本时自动更新并重启应用'}</div>
-      <div class="t-desc">{lang === 'en' ? 'Automatically downloads the current OS package, verifies SHA-256, replaces binaries, and relaunches Tomoyo.' : '发现包含当前平台安装包的更新后，自动下载、校验 SHA-256、替换安装并重启 Tomoyo。'}</div>
-    </div>
-    <Switch checked={!!cfg.update.auto_install} onchange={(v) => { cfg.update.auto_install = v; onSave(0); }} />
-  </div>
+  {/each}
 
   <div class="t-row">
     <div>
