@@ -197,6 +197,17 @@ impl AppShell {
         read_active_inline_hwnd(self.inter.inline_dock_pid).is_some_and(|(h, _)| h == target)
     }
 
+    pub(super) fn take_inline_dock_plugin_and_close(&mut self) -> Option<String> {
+        let pid = self.inter.inline_dock_pid?;
+        let plugin_id = std::fs::read_to_string(inline_marker_path())
+            .ok()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .filter(|v| v.get("pid").and_then(|x| x.as_u64()) == Some(pid as u64))
+            .and_then(|v| v.get("plugin_id").and_then(|x| x.as_str()).map(str::to_string));
+        self.close_inline_dock();
+        plugin_id
+    }
+
     pub(super) fn close_inline_dock(&mut self) {
         let pid = self.inter.inline_dock_pid.take();
         if let Some(p) = pid

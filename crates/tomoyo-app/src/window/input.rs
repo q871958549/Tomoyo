@@ -47,15 +47,23 @@ impl AppShell {
             return;
         }
 
-        if ctrl_down && shift_down && vk == b'P' as u16
-            && self.trigger_selected_action_by_id("pin") {
-                return;
-            }
+        if ctrl_down && shift_down && !alt_down && vk == b'P' as u16
+            && (self.trigger_selected_action_by_id("pin") || self.trigger_selected_action_by_id("toggle_pin"))
+        {
+            return;
+        }
 
-        if ctrl_down && vk == b'E' as u16 {
-            if !self.trigger_selected_action_by_id("edit_workbench") {
-                self.open_clipboard_plugin_ui_if_installed();
+        if ctrl_down && !shift_down && !alt_down && vk == b'K' as u16 {
+            if self.results.get(self.selected).is_some_and(|i| !i.actions.is_empty()) {
+                self.action_menu_open = !self.action_menu_open;
+                self.selected_action = 0;
+                self.invalidate();
             }
+            return;
+        }
+
+        if ctrl_down && !shift_down && !alt_down && vk == b'E' as u16 {
+            self.open_selected_or_clipboard_workbench();
             return;
         }
 

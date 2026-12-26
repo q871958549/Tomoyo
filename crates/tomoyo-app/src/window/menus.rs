@@ -136,7 +136,7 @@ impl AppShell {
             vec![
                 PopupEntry::item(CMD_MODE_ALL, l.pick("全部混合搜索", "All Unified Search"), None, !has_query && self.active_filter == SearchFilter::All),
                 PopupEntry::Separator,
-                PopupEntry::item(CMD_MODE_EV, l.pick("Everything 文件检索", "Everything Files"), Some("f "), low.starts_with("f ") || low.starts_with("ev ")),
+                PopupEntry::item(CMD_MODE_EV, l.pick("文件检索", "File Search"), Some("f "), low.starts_with("f ") || low.starts_with("ev ")),
                 PopupEntry::item(CMD_MODE_CB, l.pick("剪贴板历史", "Clipboard History"), Some("cb"), low == "cb" || low.starts_with("cb ")),
                 PopupEntry::item(CMD_MODE_WIN, l.pick("窗口快速切换", "Window Switcher"), Some("w"), low == "w" || low.starts_with("w ")),
                 PopupEntry::item(CMD_MODE_KILL, l.pick("进程管理与结束", "Process Manager"), Some("kill"), low == "kill" || low.starts_with("kill ")),

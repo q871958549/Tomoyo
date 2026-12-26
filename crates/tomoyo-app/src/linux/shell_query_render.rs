@@ -84,6 +84,7 @@ impl AppCore {
             preview_width_dip: self.preview_width_dip,
             action_menu_open: self.action_menu_open,
             selected_action: self.selected_action,
+            inline_dock_active: false,
             preview: self.cached_preview.as_ref(),
             everything_status: Some(if self.everything_ok {
                 "fd / plocate 就绪"

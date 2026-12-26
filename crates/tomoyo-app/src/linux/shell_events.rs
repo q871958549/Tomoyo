@@ -141,7 +141,7 @@ pub unsafe extern "C" fn on_key_cb(ctx: *mut c_void, keyval: u32, state: u32) ->
     let alt = (state & (1 << 3)) != 0;
 
     if ctrl && keyval == 0x002C { st.open_settings_center(); return 1; }
-    if ctrl && shift && matches!(keyval, 0x0070 | 0x0050) && st.trigger_selected_action_by_id("pin") { return 1; }
+    if ctrl && shift && !alt && matches!(keyval, 0x0070 | 0x0050) && (st.trigger_selected_action_by_id("pin") || st.trigger_selected_action_by_id("toggle_pin")) { return 1; }
     if ctrl && !shift && matches!(keyval, 0x0070 | 0x0050) {
         st.preview_enabled = !st.preview_enabled;
         st.cached_preview_id = None;
@@ -151,7 +151,7 @@ pub unsafe extern "C" fn on_key_cb(ctx: *mut c_void, keyval: u32, state: u32) ->
         return 1;
     }
     if ctrl && !shift && !alt && matches!(keyval, 0x0065 | 0x0045) {
-        if !st.trigger_selected_action_by_id("edit_workbench") { st.open_clipboard_plugin_ui_if_installed(); }
+        st.open_selected_or_clipboard_workbench();
         return 1;
     }
     if ctrl && !shift && !alt && matches!(keyval, 0x0064 | 0x0044) && st.trigger_selected_action_by_id("delete") { return 1; }
@@ -164,8 +164,8 @@ pub unsafe extern "C" fn on_key_cb(ctx: *mut c_void, keyval: u32, state: u32) ->
         }
         return 1;
     }
-    if ctrl && matches!(keyval, 0x006B | 0x004B) {
-        if !st.results.is_empty() { st.action_menu_open = !st.action_menu_open; st.selected_action = 0; st.invalidate(); }
+    if ctrl && !shift && !alt && matches!(keyval, 0x006B | 0x004B) {
+        if st.results.get(st.selected).is_some_and(|i| !i.actions.is_empty()) { st.action_menu_open = !st.action_menu_open; st.selected_action = 0; st.invalidate(); }
         return 1;
     }
     if ctrl && keyval == 0xFF09 {
@@ -211,11 +211,7 @@ pub unsafe extern "C" fn on_key_cb(ctx: *mut c_void, keyval: u32, state: u32) ->
             1
         }
         0xFF09 => {
-            if !st.results.is_empty() {
-                st.action_menu_open = !st.action_menu_open;
-                st.selected_action = 0;
-                st.invalidate();
-            }
+            if st.results.get(st.selected).is_some_and(|i| !i.actions.is_empty()) { st.action_menu_open = !st.action_menu_open; st.selected_action = 0; st.invalidate(); }
             1
         }
         0xFF0D | 0xFF8D => {

@@ -41,6 +41,7 @@ const CMD_RELOAD: u32 = 110;
 const CMD_GC: u32 = 111;
 const CMD_CONFIG: u32 = 112;
 const CMD_QUIT: u32 = 113;
+const CMD_UPDATE: u32 = 114;
 const CMD_FILTER_BAR: u32 = 115;
 
 #[repr(C)]
@@ -191,6 +192,7 @@ impl AppCore {
 
         m.sep(-1);
         let tools_p = m.submenu(l.pick("诊断与维护", "Diagnostics & Tools"), -1);
+        m.push(l.pick("检查更新 (:update)", "Check Updates (:update)"), CMD_UPDATE, tools_p, low == ":update", false);
         m.push(l.pick("内存与插件监控 (:stats)", "Memory & Plugins (:stats)"), CMD_STATS, tools_p, false, false);
         m.push(l.pick("热重载全部 (:reload)", "Hot-Reload All (:reload)"), CMD_RELOAD, tools_p, false, false);
         m.push(l.pick("立即休眠整理内存 (:gc)", "Hibernate & Trim (:gc)"), CMD_GC, tools_p, false, false);
@@ -268,6 +270,7 @@ impl AppCore {
                 self.invalidate();
             }
             CMD_RESET_WIN => self.reset_window_geometry(),
+            CMD_UPDATE => self.handle_tray_update_click(),
             CMD_STATS => self.set_query_text(":stats"),
             CMD_RELOAD => { self.router.reload_all(); self.dispatch_query(); self.show_toast("已热重载全部插件与索引"); }
             CMD_GC => { let _ = self.run_hibernate(); self.show_toast("已完成内存休眠整理"); }
@@ -294,39 +297,33 @@ impl AppCore {
         self.tray_plugin_actions = self.plugin_host.active_tray_actions();
         let l = self.lang;
         let paused = self.hotkeys.is_paused();
-        let hk_label = if paused {
-            l.pick("恢复全局快捷键（已停用）", "Resume Global Hotkeys (Paused)")
-        } else {
-            l.pick("停用全局快捷键", "Pause Global Hotkeys")
-        };
-        let upd_label = match self.updater.available_release() {
-            Some(r) if r.download_url.is_some() => match l {
-                Lang::Zh => format!("立即自动更新 v{} 并重启", r.version),
-                Lang::En => format!("Auto-Update to v{} & Restart", r.version),
-            },
-            Some(r) => match l {
-                Lang::Zh => format!("发现新版本 v{} (:update)", r.version),
-                Lang::En => format!("New Version v{} (:update)", r.version),
-            },
-            None => l.pick("检查更新 (:update)", "Check for Updates").into(),
-        };
-        let sp_label = self.config.read().ok().filter(|c| c.super_panel.enabled && !c.super_panel.hotkey.trim().is_empty()).map(|c| format!("{} ({})", l.pick("打开超级面板", "Open Super Panel"), c.super_panel.hotkey.trim())).unwrap_or_else(|| l.pick("打开超级面板", "Open Super Panel").into());
-        let mut raw: Vec<(String, u32, bool)> = vec![
-            (l.pick("显示 Tomoyo", "Show Tomoyo").into(), 1, false),
-            (sp_label, 5, false),
-            (l.pick("设置中心...", "Settings...").into(), 2, false),
-            (hk_label.into(), 3, paused),
-        ];
+        let hk_label = crate::renderer::format_tray_hotkey_toggle_label(l, paused);
+        let upd_info = self.updater.available_release().map(|r| (r.version, r.download_url.is_some()));
+        let upd_label = crate::renderer::format_tray_update_label(
+            l,
+            upd_info.as_ref().map(|(v, dl)| (v.as_str(), *dl)),
+        );
+        let main_lbl = self.config.read().ok().filter(|c| !paused && !c.hotkey.trim().is_empty())
+            .map(|c| format!("{} ({})", l.pick("显示 Tomoyo", "Show Tomoyo"), c.hotkey.trim()))
+            .unwrap_or_else(|| l.pick("显示 Tomoyo", "Show Tomoyo").into());
+        let sp_label = self.config.read().ok().filter(|c| c.super_panel.enabled && !c.super_panel.hotkey.trim().is_empty())
+            .map(|c| format!("{} ({})", l.pick("打开超级面板", "Open Super Panel"), c.super_panel.hotkey.trim()))
+            .unwrap_or_else(|| l.pick("打开超级面板", "Open Super Panel").into());
+        let mut raw: Vec<(String, u32, bool)> = vec![(main_lbl, 1, false), (sp_label, 5, false)];
         if !self.tray_plugin_actions.is_empty() {
             raw.push(("---".into(), 0, false));
             for (idx, act) in self.tray_plugin_actions.iter().enumerate() {
                 raw.push((act.label.clone(), 100 + idx as u32, false));
             }
         }
-        raw.push(("---".into(), 0, false));
-        raw.push((upd_label, 4, false));
-        raw.push(("---".into(), 0, false));
-        raw.push((l.pick("退出 Tomoyo", "Exit Tomoyo").into(), 9, false));
+        raw.extend([
+            ("---".into(), 0, false),
+            (hk_label.into(), 3, paused),
+            (l.pick("设置中心... (Ctrl+,)", "Settings... (Ctrl+,)").into(), 2, false),
+            (upd_label, 4, false),
+            ("---".into(), 0, false),
+            (l.pick("退出 Tomoyo", "Exit Tomoyo").into(), 9, false),
+        ]);
         let cstrs: Vec<CString> = raw.iter().map(|(s, _, _)| CString::new(s.as_str()).unwrap_or_default()).collect();
         let items: Vec<LinuxTrayMenuItem> = cstrs.iter().zip(raw.iter()).map(|(cs, (_, cmd, chk))| LinuxTrayMenuItem {
             label: cs.as_ptr(), cmd: *cmd, parent_idx: -1, checked: i32::from(*chk), disabled: i32::from(*cmd == 0),

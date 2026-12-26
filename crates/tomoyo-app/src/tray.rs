@@ -21,13 +21,10 @@ pub const WM_TRAY_CALLBACK: u32 = WM_APP + 10;
 
 pub const MENU_ID_SHOW: u32 = 2001;
 pub const MENU_ID_SETTINGS: u32 = 2002;
-pub const MENU_ID_TOGGLE_HOTKEYS: u32 = 2009;
-pub const MENU_ID_UPDATE: u32 = 2008;
-pub const MENU_ID_STATS: u32 = 2003;
-pub const MENU_ID_CONFIG: u32 = 2004;
-pub const MENU_ID_RELOAD: u32 = 2005;
-pub const MENU_ID_GC: u32 = 2006;
 pub const MENU_ID_QUIT: u32 = 2007;
+pub const MENU_ID_UPDATE: u32 = 2008;
+pub const MENU_ID_TOGGLE_HOTKEYS: u32 = 2009;
+pub const MENU_ID_SUPER_PANEL: u32 = 2010;
 pub const MENU_ID_PLUGIN_TRAY_BASE: u32 = 2200;
 
 pub struct TrayIcon {
@@ -101,30 +98,22 @@ impl TrayIcon {
         font_regular: &str,
         font_medium: &str,
         hotkeys_paused: bool,
-        update_version: Option<&str>,
+        super_panel_hotkey: Option<&str>,
+        update_info: Option<(&str, bool)>,
         plugin_actions: &[tomoyo_plugin_host::ActivePluginTrayAction],
     ) -> Option<u32> {
-        let hk_label = if hotkeys_paused {
-            lang.pick("恢复全局快捷键（已停用）", "Resume Global Hotkeys (Paused)")
-        } else {
-            lang.pick("停用全局快捷键", "Pause Global Hotkeys")
-        };
-        let upd_label = match update_version {
-            Some(v) => match lang {
-                Lang::Zh => format!("立即自动更新 v{v} 并重启"),
-                Lang::En => format!("Auto-Update to v{v} & Restart"),
-            },
-            None => lang.pick("检查更新 (:update)", "Check for Updates").into(),
-        };
+        let hk_label = crate::renderer::format_tray_hotkey_toggle_label(lang, hotkeys_paused);
+        let upd_label = crate::renderer::format_tray_update_label(lang, update_info);
+        let main_hk = (!hotkeys_paused && !self.hotkey_label.is_empty())
+            .then_some(self.hotkey_label.as_str());
         let mut entries = vec![
-            PopupEntry::item(MENU_ID_SHOW, lang.pick("显示 Tomoyo", "Show Tomoyo"), None, false),
+            PopupEntry::item(MENU_ID_SHOW, lang.pick("显示 Tomoyo", "Show Tomoyo"), main_hk, false),
             PopupEntry::item(
-                MENU_ID_SETTINGS,
-                lang.pick("设置中心...", "Settings..."),
-                Some("Ctrl+,"),
+                MENU_ID_SUPER_PANEL,
+                lang.pick("打开超级面板", "Open Super Panel"),
+                super_panel_hotkey,
                 false,
             ),
-            PopupEntry::item(MENU_ID_TOGGLE_HOTKEYS, hk_label, None, hotkeys_paused),
         ];
         if !plugin_actions.is_empty() {
             entries.push(PopupEntry::Separator);
@@ -139,31 +128,14 @@ impl TrayIcon {
         }
         entries.extend([
             PopupEntry::Separator,
+            PopupEntry::item(MENU_ID_TOGGLE_HOTKEYS, hk_label, None, hotkeys_paused),
+            PopupEntry::item(
+                MENU_ID_SETTINGS,
+                lang.pick("设置中心...", "Settings..."),
+                Some("Ctrl+,"),
+                false,
+            ),
             PopupEntry::item(MENU_ID_UPDATE, upd_label, None, false),
-            PopupEntry::item(
-                MENU_ID_STATS,
-                lang.pick("内存与插件监控 (:stats)", "Memory & Plugin Stats"),
-                None,
-                false,
-            ),
-            PopupEntry::item(
-                MENU_ID_CONFIG,
-                lang.pick("打开 config.toml", "Open config.toml"),
-                None,
-                false,
-            ),
-            PopupEntry::item(
-                MENU_ID_RELOAD,
-                lang.pick("热重载配置与应用 (:reload)", "Hot-Reload All"),
-                None,
-                false,
-            ),
-            PopupEntry::item(
-                MENU_ID_GC,
-                lang.pick("立即休眠整理内存 (:gc)", "Hibernate & Trim RAM"),
-                None,
-                false,
-            ),
             PopupEntry::Separator,
             PopupEntry::danger_item(MENU_ID_QUIT, lang.pick("退出 Tomoyo", "Exit Tomoyo"), None),
         ]);
