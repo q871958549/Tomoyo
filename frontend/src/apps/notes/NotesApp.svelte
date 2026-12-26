@@ -6,6 +6,10 @@
   import Button from '../../lib/ui/Button.svelte';
   import ContextMenu from '../../lib/ui/ContextMenu.svelte';
   import Input from '../../lib/ui/Input.svelte';
+  import WorkbenchFooter from '../clipboard/WorkbenchFooter.svelte';
+  import {
+    buildNotesShortcuts, resolveWorkbenchLang, wbPick, type WorkbenchLang,
+  } from '../clipboard/workbenchUx';
   import NotesEditor from './NotesEditor.svelte';
   import NotesList from './NotesList.svelte';
   import NotesSidebar from './NotesSidebar.svelte';
@@ -14,6 +18,9 @@
     handleNotesKeydown, relTime, type SaveSnapshot,
   } from './notesHelpers';
   import type { EditorViewMode, NoteFilter, NoteItem, NoteMutateRes, NotesListRes, TagCount } from './types';
+
+  let { lang: propLang }: { lang?: WorkbenchLang } = $props();
+  let lang = $derived(resolveWorkbenchLang(propLang));
 
   let notes = $state<NoteItem[]>([]);
   let tags = $state<TagCount[]>([]);
@@ -32,10 +39,11 @@
   let dirty = $state(false);
   let saving = $state(false);
   let deleteArmedFile = $state('');
+  let moreToolsOpen = $state(false);
   let viewMode = $state<EditorViewMode>('split');
   let topmostActive = $state(false);
   let closing = false;
-  let toast = $state('本地备忘录工作台就绪 · Ctrl+N 新建 · Ctrl+F 搜索 · Ctrl+S 保存');
+  let toast = $state('');
   let searchEl: HTMLInputElement | undefined = $state();
   let ctx = $state<{ open: boolean; x: number; y: number; item: NoteItem | null }>({ open: false, x: 0, y: 0, item: null });
 
@@ -43,6 +51,20 @@
   let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
   let current = $derived(notes.find((n) => n.file_name === selectedFile) ?? null);
+  let hasFilter = $derived(Boolean(query.trim() || activeTag || activeFilter !== 'all'));
+  let effectiveToast = $derived(
+    toast || wbPick(lang, '自动保存到本地纯文本，随时记录或贴回', 'Auto-saved locally as plain text — ready to write or paste back'),
+  );
+  let footerHints = $derived(
+    buildNotesShortcuts({
+      lang,
+      hasNote: current !== null,
+      dirty,
+      archived: Boolean(current?.archived),
+      hasFilter,
+      moreOpen: moreToolsOpen,
+    }),
+  );
 
   function syncDraftFrom(item: NoteItem | null) {
     titleDraft = item?.title ?? '';
@@ -70,10 +92,7 @@
     if (!window.tomoyo?.callPlugin) return;
     try {
       const res = await window.tomoyo.callPlugin<NotesListRes>('list', {
-        query: query.trim(),
-        filter: activeFilter,
-        tag: activeTag,
-        focus_file: focusFile ?? '',
+        query: query.trim(), filter: activeFilter, tag: activeTag, focus_file: focusFile ?? '',
       });
       notes = Array.isArray(res?.notes) ? res.notes : [];
       tags = Array.isArray(res?.tags) ? res.tags : [];
@@ -82,18 +101,11 @@
       pinnedCount = res?.pinned_count ?? 0;
       todoNotesCount = res?.todo_notes_count ?? 0;
       archivedCount = res?.archived_count ?? 0;
-
       const wanted = focusFile || selectedFile;
-      if (wanted && notes.some((n) => n.file_name === wanted)) {
-        selectedFile = wanted;
-      } else {
-        selectedFile = notes[0]?.file_name || '';
-      }
-      if (!dirty) {
-        syncDraftFrom(notes.find((n) => n.file_name === selectedFile) ?? null);
-      }
+      selectedFile = wanted && notes.some((n) => n.file_name === wanted) ? wanted : (notes[0]?.file_name || '');
+      if (!dirty) syncDraftFrom(notes.find((n) => n.file_name === selectedFile) ?? null);
     } catch (err) {
-      toast = `✗ 加载备忘录失败：${String(err)}`;
+      toast = `✗ ${wbPick(lang, '加载备忘录失败：', 'Load failed: ')}${String(err)}`;
     }
   }
 
@@ -109,10 +121,7 @@
   }
 
   async function flushSave(explicit?: SaveSnapshot) {
-    if (autoSaveTimer) {
-      clearTimeout(autoSaveTimer);
-      autoSaveTimer = null;
-    }
+    if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null; }
     const snap = explicit ?? snapshotCurrent();
     if (!window.tomoyo?.callPlugin || !snap) return;
     saving = true;
@@ -121,13 +130,11 @@
       if (selectedFile === snap.file_name && bodyDraft === snap.body && (titleDraft.trim() || '未命名备忘') === snap.title) {
         dirty = false;
       }
-      if (res?.note) {
-        notes = notes.map((n) => (n.file_name === res.note!.file_name ? res.note! : n));
-      }
-      toast = '✓ 已保存到本地 Markdown';
+      if (res?.note) notes = notes.map((n) => (n.file_name === res.note!.file_name ? res.note! : n));
+      toast = wbPick(lang, '✓ 已保存到本地 Markdown', '✓ Saved locally');
       void reloadList(selectedFile || snap.file_name);
     } catch (err) {
-      toast = `✗ 保存失败：${String(err)}`;
+      toast = `✗ ${wbPick(lang, '保存失败：', 'Save failed: ')}${String(err)}`;
     } finally {
       saving = false;
     }
@@ -138,17 +145,15 @@
     if (dirty) await flushSave();
     try {
       const res = await window.tomoyo.callPlugin<NoteMutateRes>('create', opts);
-      activeFilter = 'all';
-      activeTag = '';
-      query = '';
+      activeFilter = 'all'; activeTag = ''; query = '';
       if (res?.note) {
         selectedFile = res.note.file_name;
         await reloadList(res.note.file_name);
         syncDraftFrom(res.note);
-        toast = opts.daily ? '✓ 已打开今日速记' : '✓ 已新建本地备忘录';
+        toast = opts.daily ? wbPick(lang, '✓ 已打开今日速记', "✓ Opened today's note") : wbPick(lang, '✓ 已新建本地备忘录', '✓ Created new note');
       }
     } catch (err) {
-      toast = `✗ 新建失败：${String(err)}`;
+      toast = `✗ ${wbPick(lang, '新建失败：', 'Create failed: ')}${String(err)}`;
     }
   }
 
@@ -156,10 +161,10 @@
     if (!window.tomoyo?.callPlugin) return;
     try {
       const res = await window.tomoyo.callPlugin<NoteMutateRes>('toggle_pin', { file_name: fileName });
-      toast = res?.pinned ? '★ 已置顶收藏' : '已取消置顶';
+      toast = res?.pinned ? wbPick(lang, '★ 已置顶收藏', '★ Pinned note') : wbPick(lang, '已取消置顶', 'Unpinned note');
       await reloadList(fileName);
     } catch (err) {
-      toast = `✗ 置顶操作失败：${String(err)}`;
+      toast = `✗ ${wbPick(lang, '置顶操作失败：', 'Pin failed: ')}${String(err)}`;
     }
   }
 
@@ -167,29 +172,23 @@
     if (!window.tomoyo?.callPlugin || !current || current.archived) return;
     if (dirty) await flushSave();
     try {
-      const res = await window.tomoyo.callPlugin<NoteMutateRes>('toggle_todo', {
-        file_name: current.file_name,
-        line_idx: lineIdx,
-      });
-      if (res?.note) {
-        syncDraftFrom(res.note);
-      }
+      const res = await window.tomoyo.callPlugin<NoteMutateRes>('toggle_todo', { file_name: current.file_name, line_idx: lineIdx });
+      if (res?.note) syncDraftFrom(res.note);
       await reloadList(current.file_name);
     } catch (err) {
-      toast = `✗ 切换待办失败：${String(err)}`;
+      toast = `✗ ${wbPick(lang, '切换待办失败：', 'Toggle failed: ')}${String(err)}`;
     }
   }
 
   async function archiveOrRestore(item: NoteItem) {
     if (!window.tomoyo?.callPlugin) return;
-    const method = item.archived ? 'restore' : 'archive';
     try {
-      await window.tomoyo.callPlugin(method, { file_name: item.file_name });
+      await window.tomoyo.callPlugin(item.archived ? 'restore' : 'archive', { file_name: item.file_name });
       dirty = false;
-      toast = item.archived ? '✓ 已从归档恢复' : '✓ 已移入 .archive/ 归档箱';
+      toast = item.archived ? wbPick(lang, '✓ 已从归档恢复', '✓ Restored note') : wbPick(lang, '✓ 已移入归档箱', '✓ Archived note');
       await reloadList();
     } catch (err) {
-      toast = `✗ 操作失败：${String(err)}`;
+      toast = `✗ ${wbPick(lang, '操作失败：', 'Action failed: ')}${String(err)}`;
     }
   }
 
@@ -197,7 +196,7 @@
     if (!window.tomoyo?.callPlugin) return;
     if (deleteArmedFile !== item.file_name) {
       deleteArmedFile = item.file_name;
-      toast = '再次点击删除以确认（3.5 秒后自动取消）';
+      toast = wbPick(lang, '再次点击或按 Del 确认删除', 'Press Del or click again to confirm delete');
       setTimeout(() => { if (deleteArmedFile === item.file_name) deleteArmedFile = ''; }, 3500);
       return;
     }
@@ -205,19 +204,17 @@
     try {
       await window.tomoyo.callPlugin('delete', { file_name: item.file_name, archived: item.archived });
       dirty = false;
-      toast = '✓ 已永久删除本地备忘文件';
+      toast = wbPick(lang, '✓ 已永久删除本地备忘文件', '✓ Deleted note');
       await reloadList();
     } catch (err) {
-      toast = `✗ 删除失败：${String(err)}`;
+      toast = `✗ ${wbPick(lang, '删除失败：', 'Delete failed: ')}${String(err)}`;
     }
   }
 
   async function requestClose() {
     if (closing) return;
     closing = true;
-    if (dirty && current && !current.archived) {
-      await flushSave();
-    }
+    if (dirty && current && !current.archived) await flushSave();
     postHost({ cmd: 'close' });
   }
 
@@ -225,20 +222,12 @@
     const clean = target.trim();
     if (!clean) return;
     const allHit = findNoteByTarget(notes, clean);
-    if (allHit) {
-      selectNote(allHit.file_name);
-      return;
-    }
-    if (activeFilter !== 'all' || activeTag || query) {
-      activeFilter = 'all';
-      activeTag = '';
-      query = '';
+    if (allHit) { selectNote(allHit.file_name); return; }
+    if (hasFilter) {
+      activeFilter = 'all'; activeTag = ''; query = '';
       await reloadList();
       const refreshedHit = findNoteByTarget(notes, clean);
-      if (refreshedHit) {
-        selectNote(refreshedHit.file_name);
-        return;
-      }
+      if (refreshedHit) { selectNote(refreshedHit.file_name); return; }
     }
     await createNote({ title: clean, body: '' });
   }
@@ -248,22 +237,13 @@
     try {
       const res = await window.tomoyo.callPlugin<NoteMutateRes>('export_all', {});
       postHost({ cmd: 'copy_text', text: String(res?.json || '[]') });
-      toast = '✓ 全部活跃备忘 JSON 备份已复制到剪贴板';
+      toast = wbPick(lang, '✓ 全部活跃备忘 JSON 备份已复制到剪贴板', '✓ Exported notes JSON to clipboard');
     } catch (err) {
-      toast = `✗ 导出失败：${String(err)}`;
+      toast = `✗ ${wbPick(lang, '导出失败：', 'Export failed: ')}${String(err)}`;
     }
   }
 
-  let ctxItems = $derived.by<ContextMenuItem[]>(() => buildNoteContextMenu(ctx.item, deleteArmedFile));
-
-  function onCtxSelect(id: string) {
-    dispatchNoteCtxAction(id, ctx.item, {
-      onToast: (m) => (toast = m),
-      onTogglePin: (f) => { void togglePin(f); },
-      onArchiveOrRestore: (it) => { void archiveOrRestore(it); },
-      onDelete: (it) => { void deleteNote(it); },
-    });
-  }
+  let ctxItems = $derived.by<ContextMenuItem[]>(() => buildNoteContextMenu(ctx.item, deleteArmedFile, lang));
 
   onMount(() => {
     installErrorTelemetry('notes_workbench');
@@ -277,8 +257,17 @@
       focusSearch: () => { searchEl?.focus(); searchEl?.select(); },
       onCreate: () => { void createNote({}); },
       onSave: () => { void flushSave(); },
+      onPasteBack: current ? () => { postHost({ cmd: 'copy_and_paste', text: bodyDraft }); toast = wbPick(lang, '✓ 已贴回原窗口', '✓ Pasted back'); } : undefined,
+      onDelete: current ? () => { void deleteNote(current); } : undefined,
       onToggleTopmost: () => { topmostActive = !topmostActive; postHost({ cmd: 'toggle_pin_topmost' }); },
       onSelect: selectNote,
+      onUnpeel: () => {
+        if (ctx.open) { ctx.open = false; return true; }
+        if (moreToolsOpen) { moreToolsOpen = false; return true; }
+        if (hasFilter) { activeFilter = 'all'; activeTag = ''; query = ''; searchEl?.blur(); void reloadList(); return true; }
+        if (document.activeElement === searchEl) { searchEl?.blur(); return true; }
+        return false;
+      },
       onClose: () => { void requestClose(); },
     });
     window.addEventListener('keydown', onKey);
@@ -289,31 +278,25 @@
 <div class="wb-shell">
   <header class="wb-head">
     <div class="na-hl">
-      <strong>本地备忘录工作台</strong>
-      <span class="t-pill">{total} 条笔记</span>
-      {#if todoNotesCount > 0}<span class="t-pill" style="color:var(--warn)">{todoNotesCount} 待办</span>{/if}
+      <strong>{wbPick(lang, '本地备忘录工作台', 'Notes Workbench')}</strong>
+      <span class="t-pill">{total} {wbPick(lang, '条笔记', 'notes')}</span>
+      {#if todoNotesCount > 0}<span class="t-pill" style="color:var(--warn)">{todoNotesCount} {wbPick(lang, '待办', 'to-dos')}</span>{/if}
     </div>
     <div class="na-hr">
       <div style="width:240px">
-        <Input type="search" size="sm" bind:inputEl={searchEl} bind:value={query} placeholder="搜索标题、正文、#标签… (Ctrl+F)" oninput={onSearchInput} />
+        <Input type="search" size="sm" bind:inputEl={searchEl} bind:value={query} placeholder={wbPick(lang, '搜索标题、正文、#标签… (/ 或 Ctrl+F)', 'Search notes or #tags… (/ or Ctrl+F)')} oninput={onSearchInput} />
       </div>
-      <Button variant="primary" size="sm" onclick={() => void createNote({})}><Plus size={13.5} />新建</Button>
-      <Button variant="secondary" size="sm" onclick={() => void createNote({ daily: true })}><CalendarDays size={13.5} />今日速记</Button>
-      <Button variant="icon" size="sm" active={topmostActive} title="便签置顶 (Ctrl+Shift+T)" onclick={() => { topmostActive = !topmostActive; postHost({ cmd: 'toggle_pin_topmost' }); }}><Pin size={14} /></Button>
-      <Button variant="icon" size="sm" title="备忘录插件设置" onclick={() => postHost({ cmd: 'open_settings', target: 'plugins:dev.tomoyo.notes' })}><Settings size={14} /></Button>
-      <Button variant="icon" size="sm" title="关闭窗口" onclick={() => void requestClose()}><X size={14} /></Button>
+      <Button variant="primary" size="sm" onclick={() => void createNote({})}><Plus size={13.5} />{wbPick(lang, '新建', 'New')}</Button>
+      <Button variant="secondary" size="sm" onclick={() => void createNote({ daily: true })}><CalendarDays size={13.5} />{wbPick(lang, '今日速记', 'Today')}</Button>
+      <Button variant="icon" size="sm" active={topmostActive} title={wbPick(lang, '便签置顶 (Ctrl+Shift+T)', 'Pin on top (Ctrl+Shift+T)')} onclick={() => { topmostActive = !topmostActive; postHost({ cmd: 'toggle_pin_topmost' }); }}><Pin size={14} /></Button>
+      <Button variant="icon" size="sm" title={wbPick(lang, '备忘录插件设置', 'Notes settings')} onclick={() => postHost({ cmd: 'open_settings', target: 'plugins:dev.tomoyo.notes' })}><Settings size={14} /></Button>
+      <Button variant="icon" size="sm" title={wbPick(lang, '关闭窗口', 'Close')} onclick={() => void requestClose()}><X size={14} /></Button>
     </div>
   </header>
 
   <div class="na-main">
     <NotesSidebar
-      {activeFilter}
-      {activeTag}
-      {total}
-      {pinnedCount}
-      {todoNotesCount}
-      {archivedCount}
-      {tags}
+      {activeFilter} {activeTag} {total} {pinnedCount} {todoNotesCount} {archivedCount} {tags}
       onSelectFilter={(f) => { activeFilter = f; void reloadList(); }}
       onSelectTag={(t) => { activeTag = t; void reloadList(); }}
       onCreateNote={() => void createNote({})}
@@ -324,27 +307,20 @@
     />
 
     <NotesList
-      {notes}
-      {selectedFile}
-      {relTime}
+      {lang} {hasFilter} {notes} {selectedFile} {relTime}
       onSelectNote={selectNote}
       onContextMenu={(e, item) => { selectNote(item.file_name); ctx = { open: true, x: e.clientX, y: e.clientY, item }; }}
     />
 
     <NotesEditor
-      note={current}
-      {titleDraft}
-      {bodyDraft}
-      {tagsDraft}
-      {dirty}
-      {saving}
+      {lang} note={current} {titleDraft} {bodyDraft} {tagsDraft} {dirty} {saving}
       deleteArmed={Boolean(current && deleteArmedFile === current.file_name)}
-      {viewMode}
-      {topmostActive}
+      moreOpen={moreToolsOpen} {viewMode} {topmostActive}
       onChangeTitle={(v) => { titleDraft = v; scheduleSave(); }}
       onChangeBody={(v) => { bodyDraft = v; scheduleSave(); }}
       onChangeTags={(t) => { tagsDraft = t; scheduleSave(); }}
       onChangeView={(m) => (viewMode = m)}
+      onToggleMore={() => (moreToolsOpen = !moreToolsOpen)}
       onSaveNow={() => void flushSave()}
       onTogglePin={() => current && void togglePin(current.file_name)}
       onToggleTodo={(lineIdx) => void toggleTodo(lineIdx)}
@@ -359,13 +335,20 @@
     />
   </div>
 
-  <footer class="wb-foot">
-    <span class="wb-foot-toast">{toast}</span>
-    <span>Ctrl+N 新建 · Ctrl+S 立即落盘 · Ctrl+Shift+T 便签置顶 · Esc 关闭</span>
-  </footer>
+  <WorkbenchFooter workbench="notes" toast={effectiveToast} hints={footerHints} />
 </div>
 
-<ContextMenu open={ctx.open} x={ctx.x} y={ctx.y} items={ctxItems} onselect={onCtxSelect} onclose={() => (ctx.open = false)} />
+<ContextMenu
+  open={ctx.open} x={ctx.x} y={ctx.y} items={ctxItems}
+  onselect={(id) => dispatchNoteCtxAction(id, ctx.item, {
+    lang,
+    onToast: (m) => (toast = m),
+    onTogglePin: (f) => { void togglePin(f); },
+    onArchiveOrRestore: (it) => { void archiveOrRestore(it); },
+    onDelete: (it) => { void deleteNote(it); },
+  })}
+  onclose={() => (ctx.open = false)}
+/>
 
 <style>
   .na-hl, .na-hr { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }

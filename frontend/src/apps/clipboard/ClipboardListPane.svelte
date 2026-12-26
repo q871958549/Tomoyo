@@ -3,8 +3,10 @@
   import Button from '../../lib/ui/Button.svelte';
   import Input from '../../lib/ui/Input.svelte';
   import type { ClipItem } from './clipTypes';
+  import { wbPick, type WorkbenchLang } from './workbenchUx';
 
   interface Props {
+    lang?: WorkbenchLang;
     items: ClipItem[];
     selectedKey: string;
     hasFilters: boolean;
@@ -30,33 +32,53 @@
   }
 
   let {
+    lang = 'zh',
     items, selectedKey, hasFilters, pinnedOnly, typeFilter, timeFilter, appFilter, tagFilter,
     query = $bindable(), searchEl = $bindable(), previewCache, fmtTime,
     onSearchInput, onResetFilters, onClearPinnedOnly, onClearType, onClearTime,
     onClearApp, onClearTag, onSelectKey, onCopyItem, onContextMenu,
   }: Props = $props();
 
-  const TYPE_LABELS: Record<string, string> = {
+  const TYPE_LABELS_ZH: Record<string, string> = {
     '@text': '纯文本', '@img': '图片截图', '@link': '网址链接', '@file': '文件目录', '@code': '代码', '@color': '色值',
   };
-  const TIME_LABELS: Record<string, string> = { '@today': '今天', '@7d': '近 7 天', '@30d': '近 30 天' };
+  const TYPE_LABELS_EN: Record<string, string> = {
+    '@text': 'Text', '@img': 'Image', '@link': 'Link', '@file': 'Files', '@code': 'Code', '@color': 'Color',
+  };
+  const TIME_LABELS_ZH: Record<string, string> = { '@today': '今天', '@7d': '近 7 天', '@30d': '近 30 天' };
+  const TIME_LABELS_EN: Record<string, string> = { '@today': 'Today', '@7d': '7 days', '@30d': '30 days' };
 </script>
 
 <section class="cb-list-pane">
   <div class="cb-search">
-    <Input type="search" size="sm" bind:inputEl={searchEl} bind:value={query} placeholder="搜索内容、备注、#标签、@app:应用、@today…" oninput={onSearchInput} />
+    <Input
+      type="search"
+      size="sm"
+      bind:inputEl={searchEl}
+      bind:value={query}
+      placeholder={wbPick(lang, '搜索内容、备注或 #标签… (/ 或 Ctrl+F)', 'Search clips, notes, or #tags… (/ or Ctrl+F)')}
+      oninput={onSearchInput}
+    />
     {#if hasFilters}
       <div class="cb-chips">
-        {#if pinnedOnly}<button type="button" class="fchip" onclick={onClearPinnedOnly}>仅置顶 ×</button>{/if}
-        {#if typeFilter}<button type="button" class="fchip" onclick={onClearType}>{TYPE_LABELS[typeFilter] ?? typeFilter} ×</button>{/if}
-        {#if timeFilter}<button type="button" class="fchip" onclick={onClearTime}>{TIME_LABELS[timeFilter] ?? timeFilter} ×</button>{/if}
-        {#if appFilter}<button type="button" class="fchip" onclick={onClearApp}>来自 {appFilter} ×</button>{/if}
+        {#if pinnedOnly}<button type="button" class="fchip" onclick={onClearPinnedOnly}>{wbPick(lang, '仅置顶', 'Pinned')} ×</button>{/if}
+        {#if typeFilter}
+          <button type="button" class="fchip" onclick={onClearType}>
+            {(lang === 'en' ? TYPE_LABELS_EN : TYPE_LABELS_ZH)[typeFilter] ?? typeFilter} ×
+          </button>
+        {/if}
+        {#if timeFilter}
+          <button type="button" class="fchip" onclick={onClearTime}>
+            {(lang === 'en' ? TIME_LABELS_EN : TIME_LABELS_ZH)[timeFilter] ?? timeFilter} ×
+          </button>
+        {/if}
+        {#if appFilter}<button type="button" class="fchip" onclick={onClearApp}>{wbPick(lang, `来自 ${appFilter}`, `From ${appFilter}`)} ×</button>{/if}
         {#if tagFilter}<button type="button" class="fchip" onclick={onClearTag}>#{tagFilter} ×</button>{/if}
-        <button type="button" class="fchip reset" onclick={onResetFilters}><RotateCcw size={11} />重置</button>
+        <button type="button" class="fchip reset" onclick={onResetFilters}><RotateCcw size={11} />{wbPick(lang, '重置', 'Reset')}</button>
       </div>
     {/if}
   </div>
-  <div class="cb-scroll" role="listbox" aria-label="剪贴板历史列表">
+  <div class="cb-scroll" role="listbox" aria-label={wbPick(lang, '剪贴板历史列表', 'Clipboard history')}>
     {#each items as it}
       <div
         role="option"
@@ -84,10 +106,18 @@
         </div>
       </div>
     {:else}
-      <div class="wb-empty">
-        <div>当前筛选条件下无剪贴板记录</div>
+      <div class="wb-empty" data-wb-empty="clipboard-list">
+        <div>
+          {hasFilters
+            ? wbPick(lang, '没有匹配的记录，可尝试清空筛选条件。', 'No matching items — try clearing active filters.')
+            : wbPick(lang, '复制任意文本、图片或文件后将自动收录到这里。', 'Copied text, images, and files appear here automatically.')}
+        </div>
         {#if hasFilters}
-          <div style="margin-top:8px"><Button variant="secondary" size="sm" onclick={onResetFilters}>清空筛选条件</Button></div>
+          <div style="margin-top:8px">
+            <Button variant="secondary" size="sm" onclick={onResetFilters}>
+              {wbPick(lang, '清空筛选条件', 'Clear filters')}
+            </Button>
+          </div>
         {/if}
       </div>
     {/each}

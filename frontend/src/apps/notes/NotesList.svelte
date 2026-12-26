@@ -1,20 +1,23 @@
 <script lang="ts">
   import { Star } from '@lucide/svelte';
+  import { wbPick, type WorkbenchLang } from '../clipboard/workbenchUx';
   import type { NoteItem } from './types';
 
   interface Props {
+    lang?: WorkbenchLang;
+    hasFilter?: boolean;
     notes: NoteItem[];
     selectedFile: string;
-    relTime: (ts: number) => string;
+    relTime: (ts: number, lang?: WorkbenchLang) => string;
     onSelectNote: (fileName: string) => void;
     onContextMenu: (e: MouseEvent, item: NoteItem) => void;
   }
 
-  let { notes, selectedFile, relTime, onSelectNote, onContextMenu }: Props = $props();
+  let { lang = 'zh', hasFilter = false, notes, selectedFile, relTime, onSelectNote, onContextMenu }: Props = $props();
 </script>
 
 <section class="na-list">
-  <div class="na-scroll" role="listbox" aria-label="备忘录列表">
+  <div class="na-scroll" role="listbox" aria-label={wbPick(lang, '备忘录列表', 'Notes list')}>
     {#each notes as item}
       <div
         role="option"
@@ -31,7 +34,7 @@
             {#if item.pinned}<Star size={12} class="na-pin" />{/if}
             {item.title}
           </span>
-          <span class="na-cts">{relTime(item.modified_secs)}</span>
+          <span class="na-cts">{relTime(item.modified_secs, lang)}</span>
         </div>
         <div class="na-csnip">{item.snippet}</div>
         {#if item.tags.length > 0 || item.todo_open > 0 || item.todo_done > 0}
@@ -46,7 +49,11 @@
         {/if}
       </div>
     {:else}
-      <div class="wb-empty">当前筛选下暂无备忘录</div>
+      <div class="wb-empty" data-wb-empty="notes-list">
+        {hasFilter
+          ? wbPick(lang, '没有匹配的备忘录，按 Esc 清空筛选。', 'No matching notes — press Esc to clear filters.')
+          : wbPick(lang, '还没有备忘录，按 Ctrl+N 新建第一篇。', 'No notes yet — press Ctrl+N to create one.')}
+      </div>
     {/each}
   </div>
 </section>
