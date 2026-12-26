@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { Copy, ExternalLink, Languages, Save, Star, Trash2, WrapText } from '@lucide/svelte';
+  import { Copy, ExternalLink, Hash, Languages, Save, Star, Trash2, WrapText } from '@lucide/svelte';
   import { postHost } from '../../lib/ipc';
   import Button from '../../lib/ui/Button.svelte';
   import Input from '../../lib/ui/Input.svelte';
   import type { ClipItem } from './clipTypes';
+  import { wbPick, type WorkbenchLang } from './workbenchUx';
 
   interface Props {
+    lang?: WorkbenchLang;
     current: ClipItem | null;
     draftText: string;
     draftTag: string;
@@ -21,46 +23,67 @@
   }
 
   let {
+    lang = 'zh',
     current, draftText = $bindable(), draftTag = $bindable(), draftNote = $bindable(),
     deleteArmed, previewCache, fmtTime, onCopy, onTranslate, onTogglePin, onDelete, onSave,
   }: Props = $props();
+
+  let metaExpanded = $state(false);
+  let showMeta = $derived(
+    metaExpanded || Boolean(current?.tag || current?.note || draftTag.trim() || draftNote.trim()),
+  );
 </script>
 
 <section class="cb-detail">
   {#if !current}
-    <div class="wb-empty" style="margin:auto">选择左侧条目查看或编辑详情</div>
+    <div class="wb-empty" style="margin:auto" data-wb-empty="clipboard-detail">
+      {wbPick(lang, '从左侧选择一条记录即可预览、编辑或复制。', 'Select an item on the left to preview, edit, or copy.')}
+    </div>
   {:else}
     <div class="det-head">
       <div class="cb-head-l">
         <span class="t-pill">{current.subtype.toUpperCase()}</span>
-        <span class="t-desc">{current.source_app || '未知来源'} · {fmtTime(current.ts)}</span>
+        <span class="t-desc">{current.source_app || wbPick(lang, '未知来源', 'Unknown app')} · {fmtTime(current.ts)}</span>
+        {#if !showMeta}
+          <button type="button" class="meta-toggle" onclick={() => (metaExpanded = true)}>
+            <Hash size={11} />{wbPick(lang, '标签与备注', 'Tag & note')}
+          </button>
+        {/if}
       </div>
       <div class="cb-head-r">
-        <Button variant="primary" size="sm" onclick={() => onCopy(current, false)}><Copy size={13} />复制</Button>
+        <Button variant="primary" size="sm" onclick={() => onCopy(current, false)}>
+          <Copy size={13} />{wbPick(lang, '复制', 'Copy')}
+        </Button>
         {#if current.kind !== 'image'}
-          <Button variant="secondary" size="sm" onclick={() => onCopy(current, true)}><WrapText size={13} />单行</Button>
+          <Button variant="secondary" size="sm" onclick={() => onCopy(current, true)}>
+            <WrapText size={13} />{wbPick(lang, '单行', 'Single line')}
+          </Button>
         {/if}
         {#if current.kind === 'text'}
-          <Button variant="secondary" size="sm" onclick={() => onTranslate(current)}><Languages size={13} />翻译</Button>
+          <Button variant="secondary" size="sm" onclick={() => onTranslate(current)}>
+            <Languages size={13} />{wbPick(lang, '翻译', 'Translate')}
+          </Button>
         {/if}
         <Button variant="secondary" size="sm" active={current.pinned} onclick={() => onTogglePin(current.key)}>
-          <Star size={13} />{current.pinned ? '取消置顶' : '置顶'}
+          <Star size={13} />{current.pinned ? wbPick(lang, '取消置顶', 'Unpin') : wbPick(lang, '置顶', 'Pin')}
         </Button>
-        <Button variant="danger" size="sm" onclick={() => onDelete(current.key)} title="删除记录">
-          <Trash2 size={13} />{#if deleteArmed}确认{/if}
+        <Button variant="danger" size="sm" onclick={() => onDelete(current.key)} title={wbPick(lang, '删除记录', 'Delete item')}>
+          <Trash2 size={13} />{#if deleteArmed}{wbPick(lang, '确认', 'Confirm')}{/if}
         </Button>
       </div>
     </div>
-    <div class="det-meta">
-      <Input size="sm" bind:value={draftTag} placeholder="标签（如 work / api）" maxlength={24} />
-      <Input size="sm" bind:value={draftNote} placeholder="备注说明…" maxlength={120} />
-      <Button variant="secondary" size="sm" onclick={onSave}><Save size={13} />保存</Button>
-    </div>
+    {#if showMeta}
+      <div class="det-meta">
+        <Input size="sm" bind:value={draftTag} placeholder={wbPick(lang, '标签（如 work / api）', 'Tag (e.g. work / api)')} maxlength={24} />
+        <Input size="sm" bind:value={draftNote} placeholder={wbPick(lang, '备注说明…', 'Add a short note…')} maxlength={120} />
+        <Button variant="secondary" size="sm" onclick={onSave}><Save size={13} />{wbPick(lang, '保存', 'Save')}</Button>
+      </div>
+    {/if}
     {#if current.kind === 'image'}
       <div class="img-stage"><img src={current.image_url || previewCache[current.key] || ''} alt="Preview" /></div>
       <div class="img-bar">
         <Button variant="secondary" size="sm" onclick={() => current.image_path && postHost({ cmd: 'open_path', path: current.image_path })}>
-          <ExternalLink size={13} />打开原图文件
+          <ExternalLink size={13} />{wbPick(lang, '打开原图文件', 'Open original image')}
         </Button>
       </div>
     {:else}
@@ -70,9 +93,15 @@
 </section>
 
 <style>
-  .cb-head-l, .cb-head-r { display: flex; align-items: center; gap: 7px; }
+  .cb-head-l, .cb-head-r { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
   .cb-detail { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--surface); }
   .det-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  .meta-toggle {
+    display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 7px;
+    border-radius: 99px; border: 1px dashed var(--border-strong); color: var(--muted);
+    font-size: 11px; cursor: pointer;
+  }
+  .meta-toggle:hover { border-color: var(--accent); color: var(--accent); }
   .det-meta { display: grid; grid-template-columns: 150px 1fr auto; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--canvas); }
   .det-ta {
     flex: 1; width: 100%; border: 0; outline: none; resize: none; padding: 14px; background: transparent;

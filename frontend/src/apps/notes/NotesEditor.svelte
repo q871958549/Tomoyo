@@ -1,14 +1,16 @@
 <script lang="ts">
   import {
     Archive, ArchiveRestore, CheckSquare, Clock, Code2, Columns2, Copy, Edit3, ExternalLink,
-    Eye, Heading2, Link2, Pin, Plus, RotateCcw, Send, Star, Trash2, X,
+    Eye, Heading2, Link2, Pin, Plus, RotateCcw, Send, SlidersHorizontal, Star, Trash2, X,
   } from '@lucide/svelte';
   import { postHost } from '../../lib/ipc';
   import Button from '../../lib/ui/Button.svelte';
+  import { wbPick, type WorkbenchLang } from '../clipboard/workbenchUx';
   import { renderNoteMarkdown } from './markdown';
   import type { EditorViewMode, NoteItem } from './types';
 
   interface Props {
+    lang?: WorkbenchLang;
     note: NoteItem | null;
     titleDraft: string;
     bodyDraft: string;
@@ -16,12 +18,14 @@
     dirty: boolean;
     saving: boolean;
     deleteArmed?: boolean;
+    moreOpen?: boolean;
     viewMode: EditorViewMode;
     topmostActive: boolean;
     onChangeTitle: (v: string) => void;
     onChangeBody: (v: string) => void;
     onChangeTags: (tags: string[]) => void;
     onChangeView: (v: EditorViewMode) => void;
+    onToggleMore: () => void;
     onSaveNow: () => void;
     onTogglePin: () => void;
     onToggleTodo: (lineIdx: number) => void;
@@ -36,30 +40,12 @@
   }
 
   let {
-    note,
-    titleDraft,
-    bodyDraft,
-    tagsDraft,
-    dirty,
-    saving,
-    deleteArmed = false,
-    viewMode,
-    topmostActive,
-    onChangeTitle,
-    onChangeBody,
-    onChangeTags,
-    onChangeView,
-    onSaveNow,
-    onTogglePin,
-    onToggleTodo,
-    onArchiveOrRestore,
-    onDelete,
-    onOpenWikiLink,
-    onSelectTag,
-    onCreateFirst,
-    onOpenDaily,
-    onToggleTopmost,
-    onToast,
+    lang = 'zh',
+    note, titleDraft, bodyDraft, tagsDraft, dirty, saving,
+    deleteArmed = false, moreOpen = false, viewMode, topmostActive,
+    onChangeTitle, onChangeBody, onChangeTags, onChangeView, onToggleMore,
+    onSaveNow, onTogglePin, onToggleTodo, onArchiveOrRestore, onDelete,
+    onOpenWikiLink, onSelectTag, onCreateFirst, onOpenDaily, onToggleTopmost, onToast,
   }: Props = $props();
 
   let newTagInput = $state('');
@@ -113,29 +99,15 @@
     const todoEl = target.closest('[data-todo-line]') as HTMLElement | null;
     if (todoEl) {
       const idx = Number(todoEl.dataset.todoLine);
-      if (Number.isFinite(idx)) {
-        e.preventDefault();
-        onToggleTodo(idx);
-      }
+      if (Number.isFinite(idx)) { e.preventDefault(); onToggleTodo(idx); }
       return;
     }
     const wikiEl = target.closest('[data-wikilink]') as HTMLElement | null;
-    if (wikiEl?.dataset.wikilink) {
-      e.preventDefault();
-      onOpenWikiLink(wikiEl.dataset.wikilink);
-      return;
-    }
+    if (wikiEl?.dataset.wikilink) { e.preventDefault(); onOpenWikiLink(wikiEl.dataset.wikilink); return; }
     const tagEl = target.closest('[data-tag]') as HTMLElement | null;
-    if (tagEl?.dataset.tag) {
-      e.preventDefault();
-      onSelectTag(tagEl.dataset.tag);
-      return;
-    }
+    if (tagEl?.dataset.tag) { e.preventDefault(); onSelectTag(tagEl.dataset.tag); return; }
     const linkEl = target.closest('[data-ext-url]') as HTMLElement | null;
-    if (linkEl?.dataset.extUrl) {
-      e.preventDefault();
-      postHost({ cmd: 'open_external', url: linkEl.dataset.extUrl });
-    }
+    if (linkEl?.dataset.extUrl) { e.preventDefault(); postHost({ cmd: 'open_external', url: linkEl.dataset.extUrl }); }
   }
 
   function fmtDate(ts: number): string {
@@ -148,12 +120,12 @@
 
 <section class="ne-pane">
   {#if !note}
-    <div class="ne-empty">
-      <div class="ne-empty-t">开放式纯本地 `.md` 备忘录工作台</div>
-      <div class="ne-empty-d">数据透明保存在 `.md` + YAML Frontmatter，支持双机 `sync_dir` 同步、待办清单与 `[[双链]]`。</div>
+    <div class="ne-empty" data-wb-empty="notes-editor">
+      <div class="ne-empty-t">{wbPick(lang, '随时记录灵感与待办', 'Capture thoughts and to-dos')}</div>
+      <div class="ne-empty-d">{wbPick(lang, '笔记自动保存在本地，支持待办清单与双向链接。', 'Saved automatically on your device with checklists and backlinks.')}</div>
       <div class="ne-empty-btns">
-        <Button variant="primary" size="md" onclick={onCreateFirst}><Plus size={14} />新建第一条备忘</Button>
-        <Button variant="secondary" size="md" onclick={onOpenDaily}>打开今日速记</Button>
+        <Button variant="primary" size="md" onclick={onCreateFirst}><Plus size={14} />{wbPick(lang, '新建第一条备忘', 'New Note')}</Button>
+        <Button variant="secondary" size="md" onclick={onOpenDaily}>{wbPick(lang, '打开今日速记', "Today's Note")}</Button>
       </div>
     </div>
   {:else}
@@ -163,72 +135,81 @@
         class="ne-title"
         value={titleDraft}
         readonly={note.archived}
-        placeholder="输入备忘录标题…"
+        placeholder={wbPick(lang, '输入备忘录标题…', 'Note title…')}
         oninput={(e) => onChangeTitle((e.currentTarget as HTMLInputElement).value)}
       />
       <span class="ne-status {dirty ? 'is-dirty' : ''}">
-        {note.archived ? '已归档只读' : saving ? '保存中…' : dirty ? '待同步' : '已落盘'}
+        {note.archived
+          ? wbPick(lang, '已归档', 'Archived')
+          : saving
+            ? wbPick(lang, '保存中…', 'Saving…')
+            : dirty
+              ? wbPick(lang, '待保存', 'Unsaved')
+              : wbPick(lang, '已保存', 'Saved')}
       </span>
-      <div class="ne-seg" role="group" aria-label="视图模式">
-        <button type="button" class={viewMode === 'edit' ? 'is-on' : ''} onclick={() => onChangeView('edit')} title="纯编辑"><Edit3 size={13} /></button>
-        <button type="button" class={viewMode === 'split' ? 'is-on' : ''} onclick={() => onChangeView('split')} title="双栏对照"><Columns2 size={13} /></button>
-        <button type="button" class={viewMode === 'preview' ? 'is-on' : ''} onclick={() => onChangeView('preview')} title="纯预览"><Eye size={13} /></button>
+      <div class="ne-seg" role="group" aria-label={wbPick(lang, '视图模式', 'View mode')}>
+        <button type="button" class={viewMode === 'edit' ? 'is-on' : ''} onclick={() => onChangeView('edit')} title={wbPick(lang, '纯编辑', 'Edit')}><Edit3 size={13} /></button>
+        <button type="button" class={viewMode === 'split' ? 'is-on' : ''} onclick={() => onChangeView('split')} title={wbPick(lang, '双栏对照', 'Split')}><Columns2 size={13} /></button>
+        <button type="button" class={viewMode === 'preview' ? 'is-on' : ''} onclick={() => onChangeView('preview')} title={wbPick(lang, '纯预览', 'Preview')}><Eye size={13} /></button>
       </div>
-      <Button variant="ghost" size="sm" active={note.pinned} disabled={note.archived} onclick={onTogglePin} title="置顶备忘卡片">
+      <Button variant="primary" size="sm" onclick={() => { postHost({ cmd: 'copy_and_paste', text: bodyDraft }); onToast(wbPick(lang, '✓ 已贴回原窗口', '✓ Pasted back')); }} title={wbPick(lang, '复制正文并贴回呼出前的窗口 (Ctrl+Enter)', 'Paste back to previous window (Ctrl+Enter)')}>
+        <Send size={13} />{wbPick(lang, '贴回', 'Paste')}
+      </Button>
+      <Button variant="secondary" size="sm" onclick={() => { postHost({ cmd: 'copy_text', text: bodyDraft }); onToast(wbPick(lang, '✓ 已复制 Markdown', '✓ Copied Markdown')); }} title={wbPick(lang, '复制 Markdown 内容', 'Copy Markdown')}>
+        <Copy size={13} />{wbPick(lang, '复制', 'Copy')}
+      </Button>
+      <Button variant="ghost" size="sm" active={note.pinned} disabled={note.archived} onclick={onTogglePin} title={wbPick(lang, '置顶备忘卡片', 'Pin note')}>
         <Star size={13.5} />
       </Button>
-      <Button variant="ghost" size="sm" active={topmostActive} onclick={onToggleTopmost} title="切换窗口置顶便签模式 (Ctrl+Shift+T)">
-        <Pin size={13.5} />
+      <Button variant="ghost" size="sm" active={moreOpen} onclick={onToggleMore} title={wbPick(lang, '排版插入与更多文件操作', 'Formatting & file actions')}>
+        <SlidersHorizontal size={13} />{wbPick(lang, '工具', 'Tools')}
       </Button>
-      <Button variant="primary" size="sm" onclick={() => { postHost({ cmd: 'copy_and_paste', text: bodyDraft }); onToast('✓ 已贴回原窗口'); }} title="复制正文并贴回呼出前的窗口">
-        <Send size={13} />贴回
-      </Button>
-      <Button variant="secondary" size="sm" onclick={() => { postHost({ cmd: 'copy_text', text: bodyDraft }); onToast('✓ 已复制 Markdown'); }} title="复制 Markdown 内容">
-        <Copy size={13} />复制
-      </Button>
-      <Button variant="icon" size="sm" onclick={() => postHost({ cmd: 'open_path', path: note.path })} title="使用系统关联程序 / Quiet.md 打开原文件">
-        <ExternalLink size={13.5} />
-      </Button>
-      <Button variant="icon" size="sm" onclick={onArchiveOrRestore} title={note.archived ? '从归档恢复' : '移入归档箱'}>
-        {#if note.archived}<ArchiveRestore size={13.5} />{:else}<Archive size={13.5} />{/if}
-      </Button>
-      <Button variant="danger" size="sm" onclick={onDelete} title="永久删除文件">
-        <Trash2 size={13.5} />{#if deleteArmed}确认{/if}
+      <Button variant="danger" size="sm" onclick={onDelete} title={wbPick(lang, '永久删除文件', 'Delete file permanently')}>
+        <Trash2 size={13.5} />{#if deleteArmed}{wbPick(lang, '确认', 'Confirm')}{/if}
       </Button>
     </div>
 
-    <div class="ne-bar">
-      {#if !note.archived}
-        <div class="ne-tools">
-          <button type="button" class="ne-tool" onclick={() => insertSnippet('\n- [ ] ')} title="插入待办清单"><CheckSquare size={12.5} />待办</button>
-          <button type="button" class="ne-tool" onclick={() => insertSnippet('\n## ')} title="插入二级标题"><Heading2 size={12.5} />小节</button>
-          <button type="button" class="ne-tool" onclick={() => insertSnippet('\n```\n\n```\n')} title="插入代码块"><Code2 size={12.5} />代码</button>
-          <button type="button" class="ne-tool" onclick={() => insertSnippet('[[]]')} title="插入双向链接"><Link2 size={12.5} />双链</button>
-          <button type="button" class="ne-tool" onclick={() => insertSnippet(`[${fmtDate(Math.floor(Date.now() / 1000))}] `)} title="插入当前时间"><Clock size={12.5} />时间</button>
-          <button type="button" class="ne-tool" onclick={onSaveNow} title="立即保存 (Ctrl+S)"><RotateCcw size={12} />立即落盘</button>
-        </div>
-      {/if}
-      <div class="ne-tags-row">
-        {#each tagsDraft as tg}
-          <span class="ne-chip">
-            <button type="button" onclick={() => onSelectTag(tg)}>{tg}</button>
+    {#if moreOpen || tagsDraft.length > 0}
+      <div class="ne-bar">
+        {#if moreOpen}
+          <div class="ne-tools" data-notes-tools>
             {#if !note.archived}
-              <button type="button" class="ne-chip-x" onclick={() => removeTag(tg)} aria-label="移除标签"><X size={11} /></button>
+              <button type="button" class="ne-tool" onclick={() => insertSnippet('\n- [ ] ')}><CheckSquare size={12.5} />{wbPick(lang, '待办', 'To-do')}</button>
+              <button type="button" class="ne-tool" onclick={() => insertSnippet('\n## ')}><Heading2 size={12.5} />{wbPick(lang, '小节', 'Heading')}</button>
+              <button type="button" class="ne-tool" onclick={() => insertSnippet('\n```\n\n```\n')}><Code2 size={12.5} />{wbPick(lang, '代码', 'Code')}</button>
+              <button type="button" class="ne-tool" onclick={() => insertSnippet('[[]]')}><Link2 size={12.5} />{wbPick(lang, '双链', 'WikiLink')}</button>
+              <button type="button" class="ne-tool" onclick={() => insertSnippet(`[${fmtDate(Math.floor(Date.now() / 1000))}] `)}><Clock size={12.5} />{wbPick(lang, '时间', 'Time')}</button>
+              <button type="button" class="ne-tool" onclick={onSaveNow}><RotateCcw size={12} />{wbPick(lang, '立即保存', 'Save now')}</button>
             {/if}
-          </span>
-        {/each}
-        {#if !note.archived}
-          <input
-            type="text"
-            class="ne-tag-in"
-            bind:value={newTagInput}
-            placeholder="+ 标签回车"
-            maxlength={24}
-            onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addTagFromInput(); } }}
-          />
+            <button type="button" class="ne-tool" onclick={onToggleTopmost}><Pin size={12} />{topmostActive ? wbPick(lang, '取消便签置顶', 'Unpin window') : wbPick(lang, '便签置顶', 'Pin window')}</button>
+            <button type="button" class="ne-tool" onclick={() => postHost({ cmd: 'open_path', path: note.path })}><ExternalLink size={12} />{wbPick(lang, '外部打开', 'Open file')}</button>
+            <button type="button" class="ne-tool" onclick={onArchiveOrRestore}>
+              {#if note.archived}<ArchiveRestore size={12} />{wbPick(lang, '恢复', 'Restore')}{:else}<Archive size={12} />{wbPick(lang, '归档', 'Archive')}{/if}
+            </button>
+          </div>
         {/if}
+        <div class="ne-tags-row">
+          {#each tagsDraft as tg}
+            <span class="ne-chip">
+              <button type="button" onclick={() => onSelectTag(tg)}>{tg}</button>
+              {#if !note.archived}
+                <button type="button" class="ne-chip-x" onclick={() => removeTag(tg)} aria-label={wbPick(lang, '移除标签', 'Remove tag')}><X size={11} /></button>
+              {/if}
+            </span>
+          {/each}
+          {#if !note.archived && moreOpen}
+            <input
+              type="text"
+              class="ne-tag-in"
+              bind:value={newTagInput}
+              placeholder={wbPick(lang, '+ 标签回车', '+ Tag ↵')}
+              maxlength={24}
+              onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addTagFromInput(); } }}
+            />
+          {/if}
+        </div>
       </div>
-    </div>
+    {/if}
 
     <div class="ne-body ne-mode-{viewMode}">
       {#if viewMode !== 'preview'}
@@ -237,14 +218,13 @@
           class="ne-ta"
           value={bodyDraft}
           readonly={note.archived}
-          placeholder="开始记录……支持 Markdown、- [ ] 待办、#标签、[[双向链接]]"
+          placeholder={wbPick(lang, '开始记录……支持 Markdown、- [ ] 待办、#标签、[[双向链接]]', 'Write here… supports Markdown, - [ ] tasks, #tags, and [[WikiLinks]]')}
           spellcheck="false"
           oninput={(e) => onChangeBody((e.currentTarget as HTMLTextAreaElement).value)}
           onkeydown={handleEditorKey}
         ></textarea>
       {/if}
       {#if viewMode !== 'edit'}
-        <!-- Event delegation for native <button>, <input>, and <a> elements rendered by renderNoteMarkdown. -->
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="ne-prev" onclick={handlePreviewClick}>{@html renderedHtml}</div>
       {/if}
@@ -252,7 +232,7 @@
 
     {#if note.backlinks.length > 0}
       <div class="ne-backlinks">
-        <span class="ne-bl-lbl">反向链接 ({note.backlinks.length}):</span>
+        <span class="ne-bl-lbl">{wbPick(lang, '反向链接', 'Backlinks')} ({note.backlinks.length}):</span>
         {#each note.backlinks as bl}
           <button type="button" class="ne-bl-chip" onclick={() => onOpenWikiLink(bl.file_name)}>{bl.title}</button>
         {/each}
@@ -260,18 +240,18 @@
     {/if}
 
     <div class="ne-meta-foot">
-      <span>{note.file_name}{note.source ? ` · 来源: ${note.source}` : ''}</span>
-      <span>{wordCount} 字 · {lineCount} 行 · 待办 {note.todo_done}/{note.todo_open + note.todo_done} · 更新 {fmtDate(note.modified_secs)}</span>
+      <span>{note.file_name}</span>
+      <span>{wordCount} {wbPick(lang, '字', 'chars')} · {lineCount} {wbPick(lang, '行', 'lines')} · {fmtDate(note.modified_secs)}</span>
     </div>
   {/if}
 </section>
 
 <style>
   .ne-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--surface); }
-  .ne-empty { margin: auto; max-width: 420px; text-align: center; padding: 24px; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+  .ne-empty { margin: auto; max-width: 420px; text-align: center; padding: 24px; display: flex; flex-direction: column; gap: 8px; align-items: center; }
   .ne-empty-t { font-size: 16px; font-weight: 600; color: var(--text); }
-  .ne-empty-d { font-size: 12.5px; color: var(--muted); line-height: 1.6; }
-  .ne-empty-btns { display: flex; gap: 8px; margin-top: 6px; }
+  .ne-empty-d { font-size: 12.5px; color: var(--muted); line-height: 1.55; }
+  .ne-empty-btns { display: flex; gap: 8px; margin-top: 8px; }
   .ne-top { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
   .ne-title { flex: 1; min-width: 140px; border: 0; outline: none; background: transparent; font-size: 15px; font-weight: 600; color: var(--text); }
   .ne-status { font-size: 11.5px; color: var(--ok); white-space: nowrap; }
@@ -291,8 +271,7 @@
   .ne-tag-in { width: 78px; height: 22px; padding: 0 6px; border: 1px dashed var(--border); border-radius: 99px; background: transparent; font-size: 11.5px; outline: none; }
   .ne-tag-in:focus { border-color: var(--accent); border-style: solid; width: 96px; }
   .ne-body { flex: 1; min-height: 0; display: grid; }
-  .ne-mode-edit { grid-template-columns: 1fr; }
-  .ne-mode-preview { grid-template-columns: 1fr; }
+  .ne-mode-edit, .ne-mode-preview { grid-template-columns: 1fr; }
   .ne-mode-split { grid-template-columns: 1fr 1fr; }
   .ne-ta { width: 100%; height: 100%; border: 0; outline: none; resize: none; padding: 14px 16px; background: transparent; color: var(--text); font-family: var(--font-mono); font-size: 13px; line-height: 1.7; border-right: 1px solid var(--border); overflow-y: auto; }
   .ne-mode-edit .ne-ta { border-right: 0; }

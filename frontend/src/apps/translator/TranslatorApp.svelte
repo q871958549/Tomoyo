@@ -1,25 +1,16 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import {
-    ArrowLeftRight,
-    BookMarked,
-    Copy,
-    History,
-    Pin,
-    Settings,
-    Sparkles,
-    Trash2,
-    Volume2,
-    X,
-  } from '@lucide/svelte';
   import { applyThemeClass, installErrorTelemetry, postHost } from '../../lib/ipc';
-  import type { ContextMenuItem, SelectOption } from '../../lib/types';
-  import Button from '../../lib/ui/Button.svelte';
+  import type { ContextMenuItem } from '../../lib/types';
   import ContextMenu from '../../lib/ui/ContextMenu.svelte';
-  import Select from '../../lib/ui/Select.svelte';
-  import Switch from '../../lib/ui/Switch.svelte';
-  import TranslatorDrawer, { type HistItem, type WordItem } from './TranslatorDrawer.svelte';
+  import WorkbenchFooter from '../clipboard/WorkbenchFooter.svelte';
+  import {
+    buildTranslatorShortcuts, isTextEntryTarget, resolveWorkbenchLang, wbPick, type WorkbenchLang,
+  } from '../clipboard/workbenchUx';
   import EngineResultCard, { type EngineResult } from './EngineResultCard.svelte';
+  import TranslatorDrawer, { type HistItem, type WordItem } from './TranslatorDrawer.svelte';
+  import TranslatorHeader, { computeSwappedLangs, speakTranslatorText } from './TranslatorHeader.svelte';
+  import TranslatorSourceCard from './TranslatorSourceCard.svelte';
 
   interface TranslateBatch {
     source_text: string;
@@ -28,55 +19,46 @@
     results: EngineResult[];
   }
 
+  let { lang: propLang }: { lang?: WorkbenchLang } = $props();
   const boot = (window.__TOMOYO_TR_INIT__ ?? {}) as {
-    theme?: string; text?: string; target_lang?: string;
+    theme?: string; language?: string; lang?: string; text?: string; target_lang?: string;
     engines?: string[]; history?: HistItem[]; wordbook?: WordItem[];
   };
 
-  const srcLangs: SelectOption[] = [
-    { value: 'auto', label: '自动检测' },
-    { value: 'zh-Hans', label: '中文' },
-    { value: 'en', label: 'English' },
-    { value: 'ja', label: '日本語' },
-    { value: 'ko', label: '한국어' },
-    { value: 'fr', label: 'Français' },
-    { value: 'de', label: 'Deutsch' },
-  ];
-  const tgtLangs: SelectOption[] = [
-    { value: 'auto', label: '中 ⇄ 英 自动' },
-    { value: 'zh-Hans', label: '简体中文' },
-    { value: 'en', label: 'English' },
-    { value: 'ja', label: '日本語' },
-    { value: 'ko', label: '한국어' },
-    { value: 'fr', label: 'Français' },
-    { value: 'de', label: 'Deutsch' },
-  ];
-
-  const styleOpts: SelectOption[] = [
-    { value: 'standard', label: '标准' },
-    { value: 'academic', label: '学术' },
-    { value: 'code', label: '代码' },
-    { value: 'business', label: '商务' },
-    { value: 'polish', label: '润色' },
-  ];
-
+  let lang = $derived(resolveWorkbenchLang(propLang, boot.language, boot.lang));
   let srcLang = $state('auto');
   let tgtLang = $state(boot.target_lang || 'auto');
   let style = $state('standard');
   let sourceText = $state(boot.text || '');
   let autoTranslate = $state(true);
+  let optionsOpen = $state(false);
   let loading = $state(false);
   let batch = $state<TranslateBatch | null>(null);
   let history = $state<HistItem[]>(Array.isArray(boot.history) ? boot.history : []);
   let wordbook = $state<WordItem[]>(Array.isArray(boot.wordbook) ? boot.wordbook : []);
   let drawer = $state<'wordbook' | 'history' | null>(null);
+  let drawerQuery = $state('');
   let pinnedTop = $state(false);
   let clearArmed = $state(false);
-  let toast = $state('已就绪 · 多源并行翻译');
+  let toast = $state('');
   let ctxMenu = $state({ open: false, x: 0, y: 0 });
   let srcEl: HTMLTextAreaElement | undefined = $state();
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let reqSeq = 0;
+
+  let primaryTranslation = $derived(batch?.results?.find((r) => r.ok && r.translated)?.translated || '');
+  let effectiveToast = $derived(
+    toast || wbPick(lang, '输入或粘贴文本即可多源对照翻译', 'Paste or type text to compare translations'),
+  );
+  let footerHints = $derived(
+    buildTranslatorShortcuts({
+      lang,
+      hasSource: Boolean(sourceText.trim()),
+      hasResult: Boolean(primaryTranslation),
+      drawerOpen: drawer !== null,
+      optionsOpen,
+    }),
+  );
 
   function isSaved(word: string): boolean {
     const low = word.trim().toLowerCase();
@@ -85,11 +67,11 @@
 
   async function runTranslate() {
     const clean = sourceText.trim();
-    if (!clean) { toast = '请先输入或粘贴待翻译文本'; return; }
-    if (!window.tomoyo?.callPlugin) { toast = '翻译插件后端未连接'; return; }
+    if (!clean) { toast = wbPick(lang, '请先输入或粘贴待翻译文本', 'Enter or paste text to translate'); return; }
+    if (!window.tomoyo?.callPlugin) { toast = wbPick(lang, '翻译插件后端未连接', 'Translator backend offline'); return; }
     const seq = ++reqSeq;
     loading = true;
-    toast = '正在并行请求翻译引擎…';
+    toast = wbPick(lang, '正在并行请求翻译引擎…', 'Translating across engines…');
     try {
       const res = await window.tomoyo.callPlugin<{
         data?: TranslateBatch;
@@ -100,10 +82,14 @@
       if (Array.isArray(res?.store?.wordbook)) wordbook = res.store.wordbook;
       batch = res?.data || null;
       const okCount = (batch?.results || []).filter((r) => r.ok).length;
-      toast = `✓ 翻译完成（${okCount}/${batch?.results?.length || 0} 引擎成功）`;
+      toast = wbPick(
+        lang,
+        `✓ 翻译完成（${okCount}/${batch?.results?.length || 0} 引擎成功）`,
+        `✓ Translated (${okCount}/${batch?.results?.length || 0} engines)`,
+      );
     } catch (err) {
       if (seq !== reqSeq) return;
-      toast = `翻译失败：${String(err)}`;
+      toast = `${wbPick(lang, '翻译失败：', 'Translation failed: ')}${String(err)}`;
     } finally {
       if (seq === reqSeq) loading = false;
     }
@@ -116,49 +102,21 @@
     debounceTimer = setTimeout(runTranslate, 480);
   }
 
-  function normalizeLang(code?: string): string {
-    if (!code) return '';
-    if (code.startsWith('zh')) return 'zh-Hans';
-    const hit = srcLangs.find((o) => o.value === code || o.value.split('-')[0] === code.split('-')[0]);
-    return hit ? hit.value : '';
-  }
-
   function swapLangs() {
-    const det = normalizeLang(batch?.results?.find((r) => r.ok && r.detected_lang)?.detected_lang);
-    if (srcLang !== 'auto') {
-      const effTgt = tgtLang === 'auto' ? (srcLang === 'zh-Hans' ? 'en' : 'zh-Hans') : tgtLang;
-      [srcLang, tgtLang] = [effTgt, srcLang];
-    } else if (tgtLang === 'auto') {
-      tgtLang = det === 'zh-Hans' ? 'en' : 'zh-Hans';
-    } else if (det && det !== tgtLang) {
-      [srcLang, tgtLang] = [tgtLang, det];
-    } else {
-      tgtLang = tgtLang === 'zh-Hans' ? 'en' : 'zh-Hans';
-    }
+    const det = batch?.results?.find((r) => r.ok && r.detected_lang)?.detected_lang;
+    [srcLang, tgtLang] = computeSwappedLangs(srcLang, tgtLang, det);
     if (sourceText.trim()) void runTranslate();
   }
 
   function copyTxt(text: string, label: string) {
     if (!text) return;
     postHost({ cmd: 'copy_text', text });
-    toast = `✓ 已复制${label}（${text.length} 字）`;
+    toast = wbPick(lang, `✓ 已复制${label}（${text.length} 字）`, `✓ Copied ${label} (${text.length} chars)`);
   }
 
   function speakTxt(text: string, langHint = '') {
-    const clean = text.trim();
-    if (!clean || !('speechSynthesis' in window)) return;
-    try {
-      window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(clean.slice(0, 600));
-      if (langHint === 'zh-Hans' || /[\u4e00-\u9fff]/.test(clean)) u.lang = 'zh-CN';
-      else if (langHint === 'ja') u.lang = 'ja-JP';
-      else if (langHint === 'ko') u.lang = 'ko-KR';
-      else if (langHint === 'fr') u.lang = 'fr-FR';
-      else if (langHint === 'de') u.lang = 'de-DE';
-      else u.lang = 'en-US';
-      window.speechSynthesis.speak(u);
-      toast = '正在朗读…';
-    } catch { toast = '朗读启动失败'; }
+    const msg = speakTranslatorText(text, langHint, lang);
+    if (msg) toast = msg;
   }
 
   async function saveWord(r: EngineResult) {
@@ -166,16 +124,13 @@
     if (!src || !r.translated || !window.tomoyo?.callPlugin) return;
     try {
       const res = await window.tomoyo.callPlugin<{ history?: HistItem[]; wordbook?: WordItem[] }>('save_word', {
-        word: src,
-        translation: r.translated,
-        phonetic: r.phonetic || '',
-        note: r.engine_name,
+        word: src, translation: r.translated, phonetic: r.phonetic || '', note: r.engine_name,
       });
       if (Array.isArray(res?.history)) history = res.history;
       if (Array.isArray(res?.wordbook)) wordbook = res.wordbook;
-      toast = '★ 已收藏到生词本';
+      toast = wbPick(lang, '★ 已收藏到生词本', '★ Saved to wordbook');
     } catch (err) {
-      toast = `收藏失败：${String(err)}`;
+      toast = `${wbPick(lang, '收藏失败：', 'Save failed: ')}${String(err)}`;
     }
   }
 
@@ -185,9 +140,9 @@
       const res = await window.tomoyo.callPlugin<{ history?: HistItem[]; wordbook?: WordItem[] }>('delete_word', { word });
       if (Array.isArray(res?.history)) history = res.history;
       if (Array.isArray(res?.wordbook)) wordbook = res.wordbook;
-      toast = '已从生词本移除';
+      toast = wbPick(lang, '已从生词本移除', 'Removed from wordbook');
     } catch (err) {
-      toast = `移除失败：${String(err)}`;
+      toast = `${wbPick(lang, '移除失败：', 'Remove failed: ')}${String(err)}`;
     }
   }
 
@@ -208,32 +163,19 @@
       const res = await window.tomoyo.callPlugin<{ history?: HistItem[]; wordbook?: WordItem[] }>('clear_history', {});
       if (Array.isArray(res?.history)) history = res.history;
       if (Array.isArray(res?.wordbook)) wordbook = res.wordbook;
-      toast = '已清空翻译历史';
+      toast = wbPick(lang, '已清空翻译历史', 'Cleared translation history');
     } catch (err) {
-      toast = `清空失败：${String(err)}`;
+      toast = `${wbPick(lang, '清空失败：', 'Clear failed: ')}${String(err)}`;
     }
   }
 
-  function loadEntry(text: string, target?: string) {
-    sourceText = text;
-    if (target) tgtLang = target;
-    if (text.trim()) runTranslate();
-  }
-
   let srcMenuItems = $derived<ContextMenuItem[]>([
-    { id: 'translate', label: '立即翻译', shortcut: 'Ctrl+Enter', disabled: !sourceText.trim() },
-    { id: 'copy', label: '复制原文', shortcut: 'Ctrl+C', disabled: !sourceText.trim() },
-    { id: 'speak', label: '朗读原文', disabled: !sourceText.trim() },
+    { id: 'translate', label: wbPick(lang, '立即翻译', 'Translate now'), shortcut: 'Ctrl+Enter', disabled: !sourceText.trim() },
+    { id: 'copy', label: wbPick(lang, '复制原文', 'Copy source'), shortcut: 'Ctrl+C', disabled: !sourceText.trim() },
+    { id: 'speak', label: wbPick(lang, '朗读原文', 'Read aloud'), disabled: !sourceText.trim() },
     { id: 'sep1', label: '', separator: true },
-    { id: 'clear', label: '清空输入区', danger: true, disabled: !sourceText },
+    { id: 'clear', label: wbPick(lang, '清空输入区', 'Clear input'), danger: true, disabled: !sourceText },
   ]);
-
-  function onSrcMenuSelect(id: string) {
-    if (id === 'translate') runTranslate();
-    else if (id === 'copy') copyTxt(sourceText, '原文');
-    else if (id === 'speak') speakTxt(sourceText);
-    else if (id === 'clear') { sourceText = ''; batch = null; srcEl?.focus(); }
-  }
 
   async function hydrateFromPlugin(initialQuery = '') {
     if (!window.tomoyo?.callPlugin) return;
@@ -248,12 +190,10 @@
         if (typeof data.text === 'string' && data.text.trim()) {
           sourceText = data.text;
           void runTranslate();
-        } else {
-          srcEl?.focus();
-        }
+        } else srcEl?.focus();
       }
     } catch (err) {
-      toast = `初始化翻译插件失败：${String(err)}`;
+      toast = `${wbPick(lang, '初始化翻译插件失败：', 'Init failed: ')}${String(err)}`;
     }
   }
 
@@ -265,17 +205,22 @@
       window.tomoyo.onEnter?.((action) => {
         if (action && typeof action.payload === 'string') void hydrateFromPlugin(action.payload);
       });
-    } else if (sourceText.trim()) {
-      void runTranslate();
-    } else {
-      srcEl?.focus();
-    }
+    } else if (sourceText.trim()) void runTranslate();
+    else srcEl?.focus();
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); void runTranslate(); }
-      else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); togglePin(); }
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key === 'Enter') { e.preventDefault(); void runTranslate(); }
+      else if (mod && e.shiftKey && e.key.toLowerCase() === 'c' && primaryTranslation) {
+        e.preventDefault(); copyTxt(primaryTranslation, wbPick(lang, '译文', 'translation'));
+      } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'c' && !isTextEntryTarget(e.target) && !window.getSelection()?.toString() && primaryTranslation) {
+        e.preventDefault(); copyTxt(primaryTranslation, wbPick(lang, '译文', 'translation'));
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); togglePin(); }
       else if (e.key === 'Escape' && !e.defaultPrevented) {
-        if (drawer) drawer = null;
+        if (ctxMenu.open) ctxMenu.open = false;
+        else if (drawer && drawerQuery.trim()) drawerQuery = '';
+        else if (drawer) drawer = null;
+        else if (optionsOpen) optionsOpen = false;
         else postHost({ cmd: 'close' });
       }
     };
@@ -285,71 +230,30 @@
 </script>
 
 <div class="wb-shell">
-  <header class="wb-head">
-    <div class="lang-capsule">
-      <Select value={srcLang} options={srcLangs} size="sm" minWidth="104px" onchange={(v) => { srcLang = v; if (sourceText.trim()) runTranslate(); }} />
-      <Button variant="icon" size="sm" title="互换语言" onclick={swapLangs}><ArrowLeftRight size={14} /></Button>
-      <Select value={tgtLang} options={tgtLangs} size="sm" minWidth="122px" onchange={(v) => { tgtLang = v; if (sourceText.trim()) runTranslate(); }} />
-      <Select value={style} options={styleOpts} size="sm" minWidth="74px" onchange={(v) => { style = v; if (sourceText.trim()) runTranslate(); }} />
-      <Button variant="primary" size="sm" disabled={loading} onclick={runTranslate}>
-        <Sparkles size={13} />
-        {loading ? '翻译中…' : '翻译'}
-      </Button>
-    </div>
-
-    <div class="hdr-tools">
-      <div class="auto-pill" title="输入停止 480ms 后自动翻译">
-        <span>自动</span>
-        <Switch bind:checked={autoTranslate} />
-      </div>
-      <Button variant="ghost" size="sm" active={drawer === 'wordbook'} onclick={() => (drawer = drawer === 'wordbook' ? null : 'wordbook')}>
-        <BookMarked size={14} />生词本
-      </Button>
-      <Button variant="ghost" size="sm" active={drawer === 'history'} onclick={() => (drawer = drawer === 'history' ? null : 'history')}>
-        <History size={14} />历史
-      </Button>
-      <Button variant="icon" size="sm" title="翻译插件设置" onclick={() => postHost({ cmd: 'open_settings', target: 'plugins:dev.tomoyo.translate' })}>
-        <Settings size={14} />
-      </Button>
-      <Button variant="icon" size="sm" active={pinnedTop} title="窗口置顶 (Ctrl+Shift+T)" onclick={togglePin}>
-        <Pin size={14} />
-      </Button>
-      <Button variant="icon" size="sm" title="关闭 (Esc)" onclick={() => postHost({ cmd: 'close' })}>
-        <X size={14} />
-      </Button>
-    </div>
-  </header>
+  <TranslatorHeader
+    {lang} {srcLang} {tgtLang} {style} bind:autoTranslate {optionsOpen} {loading} {drawer} {pinnedTop}
+    onChangeSrc={(v) => { srcLang = v; if (sourceText.trim()) void runTranslate(); }}
+    onChangeTgt={(v) => { tgtLang = v; if (sourceText.trim()) void runTranslate(); }}
+    onChangeStyle={(v) => { style = v; if (sourceText.trim()) void runTranslate(); }}
+    onSwap={swapLangs}
+    onTranslate={() => void runTranslate()}
+    onToggleOptions={() => (optionsOpen = !optionsOpen)}
+    onToggleDrawer={(m) => { drawerQuery = ''; drawer = drawer === m ? null : m; }}
+    onOpenSettings={() => postHost({ cmd: 'open_settings', target: 'plugins:dev.tomoyo.translate' })}
+    onTogglePin={togglePin}
+    onClose={() => postHost({ cmd: 'close' })}
+  />
 
   <div class="tr-body">
     <section class="tr-main">
-      <!-- Passive right-click context-menu wrapper around focusable textarea and toolbar buttons. -->
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div
-        class="t-card src-card"
-        oncontextmenu={(e) => { e.preventDefault(); ctxMenu = { open: true, x: e.clientX, y: e.clientY }; }}
-      >
-        <textarea
-          bind:this={srcEl}
-          bind:value={sourceText}
-          spellcheck="false"
-          placeholder="输入或粘贴待翻译文本，按 Ctrl+Enter 立即多源并行翻译…"
-          oninput={onSourceInput}
-        ></textarea>
-        <div class="src-foot">
-          <span class="t-pill">{sourceText.length} 字符</span>
-          <div class="src-acts">
-            <Button variant="icon" size="sm" title="朗读原文" disabled={!sourceText.trim()} onclick={() => speakTxt(sourceText)}>
-              <Volume2 size={14} />
-            </Button>
-            <Button variant="icon" size="sm" title="复制原文" disabled={!sourceText.trim()} onclick={() => copyTxt(sourceText, '原文')}>
-              <Copy size={14} />
-            </Button>
-            <Button variant="icon" size="sm" title="清空" disabled={!sourceText} onclick={() => { sourceText = ''; batch = null; srcEl?.focus(); }}>
-              <Trash2 size={14} />
-            </Button>
-          </div>
-        </div>
-      </div>
+      <TranslatorSourceCard
+        {lang} bind:sourceText bind:srcEl
+        onInput={onSourceInput}
+        onSpeak={() => speakTxt(sourceText)}
+        onCopy={() => copyTxt(sourceText, wbPick(lang, '原文', 'source'))}
+        onClear={() => { sourceText = ''; batch = null; srcEl?.focus(); }}
+        onContextMenu={(e) => { e.preventDefault(); ctxMenu = { open: true, x: e.clientX, y: e.clientY }; }}
+      />
 
       <div class="res-stack">
         {#if loading}
@@ -363,61 +267,47 @@
         {:else if batch}
           {#each batch.results as r}
             <EngineResultCard
-              result={r}
-              targetLang={batch.target_lang}
-              saved={isSaved(batch.source_text)}
-              onCopy={copyTxt}
-              onSaveWord={saveWord}
-              onSpeak={speakTxt}
+              result={r} targetLang={batch.target_lang} saved={isSaved(batch.source_text)}
+              onCopy={copyTxt} onSaveWord={saveWord} onSpeak={speakTxt}
             />
           {/each}
+        {:else}
+          <div class="wb-empty tr-empty" data-wb-empty="translator">
+            {wbPick(lang, '输入或粘贴文本后自动并行翻译，也可按 Ctrl+Enter 立即执行。', 'Type or paste text to translate automatically, or press Ctrl+Enter.')}
+          </div>
         {/if}
       </div>
     </section>
 
     {#if drawer}
       <TranslatorDrawer
-        mode={drawer}
-        {wordbook}
-        {history}
-        {clearArmed}
+        {lang} mode={drawer} {wordbook} {history} bind:query={drawerQuery} {clearArmed}
         onClearHistory={clearHistory}
         onDeleteWord={deleteWord}
-        onLoadEntry={loadEntry}
-        onClose={() => (drawer = null)}
+        onLoadEntry={(txt, target) => { sourceText = txt; if (target) tgtLang = target; if (txt.trim()) void runTranslate(); }}
+        onClose={() => { drawer = null; drawerQuery = ''; }}
       />
     {/if}
   </div>
 
-  <footer class="wb-foot">
-    <span class="wb-foot-toast">{toast}</span>
-    <span>Ctrl+Enter 翻译 · Ctrl+Shift+T 置顶 · Esc 退出释放内存</span>
-  </footer>
+  <WorkbenchFooter workbench="translator" toast={effectiveToast} hints={footerHints} />
 </div>
 
 <ContextMenu
-  open={ctxMenu.open}
-  x={ctxMenu.x}
-  y={ctxMenu.y}
-  items={srcMenuItems}
-  onselect={onSrcMenuSelect}
+  open={ctxMenu.open} x={ctxMenu.x} y={ctxMenu.y} items={srcMenuItems}
+  onselect={(id) => {
+    if (id === 'translate') void runTranslate();
+    else if (id === 'copy') copyTxt(sourceText, wbPick(lang, '原文', 'source'));
+    else if (id === 'speak') speakTxt(sourceText);
+    else if (id === 'clear') { sourceText = ''; batch = null; srcEl?.focus(); }
+  }}
   onclose={() => (ctxMenu.open = false)}
 />
 
 <style>
-  .lang-capsule, .hdr-tools, .src-acts { display: flex; align-items: center; gap: 6px; }
-  .auto-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin-right: 4px; }
   .tr-body { flex: 1; display: flex; min-height: 0; overflow: hidden; }
   .tr-main { flex: 1; overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-  .src-card { padding: 12px 14px 10px; }
-  .src-card textarea {
-    width: 100%; min-height: 92px; max-height: 200px; border: 0; outline: none; resize: vertical;
-    background: transparent; color: var(--text); font-family: inherit; font-size: 14px; line-height: 1.65;
-  }
-  .src-foot {
-    display: flex; align-items: center; justify-content: space-between;
-    margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--border);
-  }
   .res-stack { display: flex; flex-direction: column; gap: 10px; }
   .eng-card { padding: 12px 14px; }
+  .tr-empty { border: 1px dashed var(--border); border-radius: 10px; background: var(--surface); padding: 22px 16px; }
 </style>
