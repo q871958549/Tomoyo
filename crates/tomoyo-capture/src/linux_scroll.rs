@@ -111,13 +111,16 @@ unsafe extern "C" fn on_ui_draw(ctx_p: *mut c_void, win_id: c_int, cr: *mut c_vo
     let ctx = unsafe { &mut *(ctx_p as *mut UiCtx) };
     if win_id == 0 {
         let dot = if ctx.alert() { 2 } else if ctx.view.automatic { 1 } else { 0 };
-        ctx.buttons = build_hud_buttons(ctx.view.axis, ctx.view.automatic, ctx.preview.is_some() && !ctx.collapsed, ctx.view.can_undo);
-        if ctx.view.offline {
-            ctx.buttons[0].enabled = false;
-            ctx.buttons[1].label = "重连";
-        }
-        let msg = ctx.message().unwrap_or(&ctx.view.metrics).to_owned();
-        paint_linux_hud(cr, w, h, &mut ctx.hud_buf, ctx.view.light, &msg, dot, &ctx.buttons, ctx.hovered);
+        ctx.buttons = build_hud_buttons(
+            ctx.view.axis, ctx.view.automatic, ctx.preview.is_some() && !ctx.collapsed,
+            ctx.view.can_undo, ctx.view.offline,
+        );
+        let note = ctx.message().map(str::to_owned);
+        let metrics = ctx.view.metrics.clone();
+        paint_linux_hud(
+            cr, w, h, &mut ctx.hud_buf, ctx.view.light, ctx.view.axis, ctx.view.automatic,
+            ctx.view.offline, &metrics, note.as_deref(), dot, &ctx.buttons, ctx.hovered,
+        );
     } else {
         paint_linux_preview(cr, w, h, &ctx.view.preview);
     }
@@ -128,6 +131,7 @@ unsafe extern "C" fn on_ui_mouse(ctx_p: *mut c_void, win_id: c_int, kind: c_int,
     if kind == 9 {
         return match (arg & (1 << 2) != 0, x) {
             (true, 0x007A | 0x005A) => ctx.dispatch(ScrollCmd::Undo),
+            (true, 0x0073 | 0x0053) => ctx.dispatch(ScrollCmd::Save),
             (false, 0x0020) => ctx.dispatch(ScrollCmd::Auto),
             (_, 0xFF0D | 0xFF8D) => ctx.dispatch(ScrollCmd::Copy),
             _ => 0,
@@ -143,11 +147,11 @@ unsafe extern "C" fn on_ui_mouse(ctx_p: *mut c_void, win_id: c_int, kind: c_int,
         ctx.mailbox.send(Command::Preview(ctx.collapsed, ctx.ratio));
         return 3;
     }
-    let hit = ctx.buttons.iter().position(|b| b.enabled && b.rect.contains(x, y));
+    let hit = ctx.buttons.iter().position(|b| b.rect.contains(x, y));
     if kind == 5 && ctx.hovered != hit { ctx.hovered = hit; return 3; }
     if kind == 1 && arg == 1 {
         let Some(idx) = hit else { return 2; };
-        return ctx.dispatch(ctx.buttons[idx].cmd);
+        return if ctx.buttons[idx].enabled { ctx.dispatch(ctx.buttons[idx].cmd) } else { 0 };
     }
     0
 }
@@ -181,7 +185,7 @@ fn run_panels(mut worker: Box<Worker>, req: &ScrollRequest, open: &mut bool) -> 
     worker.preview_rect = visible.then_some(pv.rect);
     let mut ctx = UiCtx {
         mailbox: Arc::new(Mailbox::default()), hud_buf: Vec::new(),
-        buttons: build_hud_buttons(view.axis, view.automatic, visible, view.can_undo),
+        buttons: build_hud_buttons(view.axis, view.automatic, visible, view.can_undo, view.offline),
         needs_permission: worker.src.has_wayland && !worker.src.rd_active,
         region: worker.region, screen: worker.screen,
         hud, preview: worker.preview_rect, overlaps: pv.overlaps_region, open: *open,

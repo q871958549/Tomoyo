@@ -21,8 +21,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 pub(crate) const TIMER_CAPTURE: usize = 701;
 pub(crate) const TIMER_INTERVAL_MS: u32 = 85;
-pub(crate) const HINT_MANUAL: &str = "手动滚动或点自动 (Ctrl+Z 撤销)";
-pub(crate) const HINT_AUTO: &str = "自动滚动中… (Space 暂停)";
+pub(crate) use crate::scroll_preview_core::{
+    SCROLL_HINT_AUTO as HINT_AUTO, SCROLL_HINT_MANUAL as HINT_MANUAL,
+};
 
 pub(crate) fn initial_wheel_delta(axis: ScrollAxis, w: i32, h: i32) -> i32 {
     let ext = if axis == ScrollAxis::Vertical { h } else { w };

@@ -203,7 +203,7 @@ unsafe extern "system" fn hud_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         }
         WM_MOUSEMOVE => {
             let (x, y) = ((lparam.0 & 0xFFFF) as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as i16 as i32);
-            let next = st.btns.iter().find(|b| b.enabled && b.rect.contains(x, y)).map(|b| b.cmd);
+            let next = st.btns.iter().find(|b| b.rect.contains(x, y)).map(|b| b.cmd);
             if next != st.hovered { st.hovered = next; unsafe { let _ = InvalidateRect(Some(hwnd), None, false); } }
             LRESULT(0)
         }
@@ -219,6 +219,7 @@ unsafe extern "system" fn hud_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             else if vk == VK_RETURN.0 { st.execute(hwnd, HudCmd::Copy); }
             else if vk == VK_SPACE.0 { st.execute(hwnd, HudCmd::ToggleAuto); }
             else if ctrl && vk == b'Z' as u16 { st.execute(hwnd, HudCmd::Undo); }
+            else if ctrl && vk == b'S' as u16 { st.execute(hwnd, HudCmd::Save); }
             LRESULT(0)
         }
         WM_PAINT => {

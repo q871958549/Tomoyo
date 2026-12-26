@@ -3,7 +3,9 @@
 use crate::annotate::AnnotColor;
 use crate::screen::ScreenRect;
 use crate::scroll_preview_core::{
-    compute_preview_layout, draw_box_filtered, pill_colors, surface_colors, theme_palette,
+    compute_preview_layout, draw_box_filtered, pill_colors, resolve_scroll_status_text,
+    scroll_action_hint, scroll_auto_label, scroll_axis_label, surface_colors, theme_palette,
+    ScrollHudAction,
 };
 use crate::stitch::{ScrollAxis, StitchCanvas};
 use std::ffi::{c_char, c_int, c_void, CString};
@@ -19,33 +21,53 @@ unsafe extern "C" {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScrollCmd { Axis, Auto, Preview, Undo, Pin, Text, Translate, Save, Copy, Cancel }
 
-pub(crate) const HUD_W: i32 = 648;
-pub(crate) const HUD_H: i32 = 44;
+impl ScrollCmd {
+    pub fn to_shared(self) -> ScrollHudAction {
+        match self {
+            Self::Axis => ScrollHudAction::Axis,
+            Self::Auto => ScrollHudAction::Auto,
+            Self::Preview => ScrollHudAction::Preview,
+            Self::Undo => ScrollHudAction::Undo,
+            Self::Pin => ScrollHudAction::Pin,
+            Self::Text => ScrollHudAction::OcrText,
+            Self::Translate => ScrollHudAction::Translate,
+            Self::Save => ScrollHudAction::Save,
+            Self::Copy => ScrollHudAction::Copy,
+            Self::Cancel => ScrollHudAction::Cancel,
+        }
+    }
+}
+
+pub(crate) const HUD_W: i32 = 560;
+pub(crate) const HUD_H: i32 = 68;
 
 pub(crate) struct HudBtn {
     pub cmd: ScrollCmd, pub rect: ScreenRect, pub label: &'static str,
     pub accent: bool, pub active: bool, pub enabled: bool, pub danger: bool,
 }
 
-pub(crate) fn build_hud_buttons(axis: ScrollAxis, auto_scroll: bool, preview_open: bool, can_undo: bool) -> [HudBtn; 10] {
-    let ax = if axis == ScrollAxis::Vertical { "纵向" } else { "横向" };
-    let au = if auto_scroll { "暂停" } else { "自动" };
+pub(crate) fn build_hud_buttons(
+    axis: ScrollAxis,
+    auto_scroll: bool,
+    preview_open: bool,
+    can_undo: bool,
+    offline: bool,
+) -> [HudBtn; 10] {
+    let ax = scroll_axis_label(axis);
+    let au = scroll_auto_label(auto_scroll, offline);
     let pv = if preview_open { "收起" } else { "预览" };
-    let button = |idx, cmd, label, active| HudBtn {
-        cmd, rect: ScreenRect { x: 210 + 43 * idx, y: 8, w: 39, h: 28 }, label,
-        accent: false, active, enabled: cmd != ScrollCmd::Undo || can_undo, danger: false,
-    };
+    let y = 32;
     [
-        button(0, ScrollCmd::Axis, ax, false),
-        button(1, ScrollCmd::Auto, au, auto_scroll),
-        button(2, ScrollCmd::Preview, pv, preview_open),
-        button(3, ScrollCmd::Undo, "撤销", false),
-        button(4, ScrollCmd::Pin, "贴图", false),
-        button(5, ScrollCmd::Text, "取字", false),
-        button(6, ScrollCmd::Translate, "翻译", false),
-        button(7, ScrollCmd::Save, "另存", false),
-        HudBtn { cmd: ScrollCmd::Copy, rect: ScreenRect { x: HUD_W - 94, y: 8, w: 58, h: 28 }, label: "✓ 复制", accent: true, active: false, enabled: true, danger: false },
-        HudBtn { cmd: ScrollCmd::Cancel, rect: ScreenRect { x: HUD_W - 32, y: 8, w: 24, h: 28 }, label: "✕", accent: false, active: false, enabled: true, danger: true },
+        HudBtn { cmd: ScrollCmd::Axis, rect: ScreenRect { x: 10, y, w: 46, h: 28 }, label: ax, accent: false, active: !offline, enabled: !offline, danger: false },
+        HudBtn { cmd: ScrollCmd::Auto, rect: ScreenRect { x: 61, y, w: 68, h: 28 }, label: au, accent: false, active: auto_scroll && !offline, enabled: true, danger: false },
+        HudBtn { cmd: ScrollCmd::Preview, rect: ScreenRect { x: 134, y, w: 44, h: 28 }, label: pv, accent: false, active: preview_open, enabled: true, danger: false },
+        HudBtn { cmd: ScrollCmd::Undo, rect: ScreenRect { x: 183, y, w: 44, h: 28 }, label: "撤销", accent: false, active: false, enabled: can_undo, danger: false },
+        HudBtn { cmd: ScrollCmd::Save, rect: ScreenRect { x: 232, y, w: 44, h: 28 }, label: "保存", accent: false, active: false, enabled: true, danger: false },
+        HudBtn { cmd: ScrollCmd::Pin, rect: ScreenRect { x: 281, y, w: 44, h: 28 }, label: "贴图", accent: false, active: false, enabled: true, danger: false },
+        HudBtn { cmd: ScrollCmd::Text, rect: ScreenRect { x: 330, y, w: 44, h: 28 }, label: "取字", accent: false, active: false, enabled: true, danger: false },
+        HudBtn { cmd: ScrollCmd::Translate, rect: ScreenRect { x: 379, y, w: 44, h: 28 }, label: "翻译", accent: false, active: false, enabled: true, danger: false },
+        HudBtn { cmd: ScrollCmd::Copy, rect: ScreenRect { x: 430, y, w: 84, h: 28 }, label: "复制完成", accent: true, active: false, enabled: true, danger: false },
+        HudBtn { cmd: ScrollCmd::Cancel, rect: ScreenRect { x: 519, y, w: 31, h: 28 }, label: "✕", accent: false, active: false, enabled: true, danger: true },
     ]
 }
 
@@ -109,7 +131,8 @@ fn rgb_u32(c: (u8, u8, u8)) -> u32 { ((c.0 as u32) << 16) | ((c.1 as u32) << 8) 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_linux_hud(
     cr: *mut c_void, w: i32, h: i32, buf: &mut Vec<u8>,
-    is_light: bool, metrics: &str, dot_kind: u8, btns: &[HudBtn; 10], hovered: Option<usize>,
+    is_light: bool, axis: ScrollAxis, auto_scroll: bool, offline: bool,
+    metrics: &str, note: Option<&str>, dot_kind: u8, btns: &[HudBtn; 10], hovered: Option<usize>,
 ) {
     let need = (w.max(1) as usize) * (h.max(1) as usize) * 4;
     if buf.len() != need { buf.resize(need, 0); }
@@ -119,7 +142,7 @@ pub(crate) fn paint_linux_hud(
     let (bg_c, bg_a, bd_c, bd_a) = if is_light { (pal.bg, 0.96, pal.border, 0.95) } else { (AnnotColor(0x16, 0x18, 0x20), 0.94, AnnotColor(0x38, 0x3D, 0x4F), 0.92) };
     paint_rr_premul(buf, w, h, pill, 11.0, Some((bg_c, bg_a)), Some((bd_c, bd_a)));
     let dot = match dot_kind { 1 => AnnotColor(0x3B, 0x82, 0xF6), 2 => AnnotColor(0xF5, 0x9E, 0x0B), _ => AnnotColor(0x10, 0xB9, 0x81) };
-    paint_circle_premul(buf, w, h, (16.0, h as f32 * 0.5), 4.5, dot, 1.0);
+    paint_circle_premul(buf, w, h, (16.0, 17.0), 4.2, dot, 1.0);
     for (i, b) in btns.iter().enumerate() {
         let hov = b.enabled && hovered == Some(i);
         let (fill, stroke) = if b.accent {
@@ -139,9 +162,23 @@ pub(crate) fn paint_linux_hud(
     }
     unsafe { tomoyo_cap_cairo_blit_bgra(cr, buf.as_ptr(), w, h, w, h); }
     let fnt = c"sans-serif 11.5px";
-    let txt_rgb = if dot_kind == 2 { 0xF59E0B } else { rgb_u32(pal.text) };
+    let sm_fnt = c"sans-serif 11px";
     if let Ok(cs) = CString::new(metrics) {
-        unsafe { tomoyo_cap_pango_draw(cr, fnt.as_ptr(), txt_rgb, 0, 0, cs.as_ptr(), 27.0, 0.0, (btns[0].rect.x - 31) as f64, h as f64); }
+        unsafe { tomoyo_cap_pango_draw(cr, fnt.as_ptr(), rgb_u32(pal.text), 0, 0, cs.as_ptr(), 26.0, 6.0, 194.0, 22.0); }
+    }
+    let hov_hint = hovered
+        .and_then(|i| btns.get(i))
+        .map(|b| scroll_action_hint(b.cmd.to_shared(), axis, auto_scroll, offline));
+    let status_txt = resolve_scroll_status_text(hov_hint, note, auto_scroll);
+    let hint_rgb = if hov_hint.is_none() && dot_kind == 2 && note.is_some() {
+        0xF59E0B
+    } else if hov_hint.is_some() || auto_scroll {
+        rgb_u32((pal.accent.0, pal.accent.1, pal.accent.2))
+    } else {
+        rgb_u32(pal.muted)
+    };
+    if let Ok(cs) = CString::new(status_txt) {
+        unsafe { tomoyo_cap_pango_draw(cr, sm_fnt.as_ptr(), hint_rgb, 2, 0, cs.as_ptr(), 222.0, 6.0, (w - 234).max(40) as f64, 22.0); }
     }
     for b in btns {
         let rgb = if !b.enabled { rgb_u32(pal.muted) } else if b.accent { 0xFFFFFF } else if b.danger { if is_light { 0xDC2626 } else { 0xFCA5A5 } } else if b.active { rgb_u32((pal.accent.0, pal.accent.1, pal.accent.2)) } else { rgb_u32(pal.text) };

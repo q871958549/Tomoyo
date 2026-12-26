@@ -31,6 +31,7 @@ pub(crate) fn paint_overlay_window(st: &mut OverlayState, hwnd: HWND) {
         shape_filled: st.shape_filled,
         mosaic_blur: st.mosaic_blur,
         allow_record: true,
+        expanded: st.toolbar_expanded,
         record_open: st.record_open,
         rec_is_gif: st.rec_is_gif,
         rec_fps: st.rec_fps,
@@ -40,6 +41,9 @@ pub(crate) fn paint_overlay_window(st: &mut OverlayState, hwnd: HWND) {
     st.layout = st.sel.filter(|r| r.is_valid()).map_or_else(ToolbarLayout::default, |s| {
         build_toolbar_layout(s, st.snap.width, st.snap.height, &style, &st.tool_hotkeys)
     });
+    if st.drag == DragMode::None {
+        st.hovered_cmd = crate::toolbar_compact::hit_test_toolbar(&st.layout, st.cursor.0, st.cursor.1);
+    }
     let show_loupe = st.sel.is_none() || matches!(st.drag, DragMode::Creating(_, _) | DragMode::Resizing(_, _));
     let byte_len = (st.snap.width as usize) * (st.snap.height as usize) * 4;
     let dst = unsafe { std::slice::from_raw_parts_mut(st.dib_bits, byte_len) };

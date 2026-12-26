@@ -6,6 +6,7 @@ use crate::linux_scroll_input::{
 use crate::linux_scroll_render::{Preview, render_preview};
 use crate::linux_scroll_session::{AutoAction, AutoScrollState, ScrollSession, drive_scroll_tick};
 use crate::screen::ScreenRect;
+use crate::scroll_preview_core::format_scroll_metrics;
 use crate::stitch::ScrollAxis;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -85,7 +86,7 @@ impl Worker {
             offline: self.offline,
             alert_until: s.alert_until,
             note: s.note.clone(),
-            metrics: format!("{} · {}帧 · {}×{}", if c.axis == ScrollAxis::Vertical { "纵" } else { "横" }, c.frames, c.width, c.height),
+            metrics: format_scroll_metrics(c.axis, c.frames, c.width, c.height),
         }
     }
 
@@ -113,7 +114,11 @@ impl Worker {
                 self.session.settle(false);
                 self.auto.reset(self.session.canvas.axis, self.region);
                 self.auto.enabled = enable;
-                self.session.set_note(if enable { "自动滚动中…" } else { "已暂停 · 可继续手动滚动" }, 1500);
+                if enable {
+                    self.session.note = None;
+                } else {
+                    self.session.set_note("已暂停 · 可继续手动滚动", 1500);
+                }
             }
             _ => return false,
         }

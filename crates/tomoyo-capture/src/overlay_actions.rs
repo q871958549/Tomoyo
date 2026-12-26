@@ -129,10 +129,16 @@ impl OverlayState {
     }
 
     pub(crate) fn execute_action(&mut self, hwnd: HWND, cmd: ToolbarCmd) {
-        if !matches!(cmd, ToolbarCmd::Color(_) | ToolbarCmd::Thickness(_) | ToolbarCmd::TextBold(_)) {
+        if !matches!(cmd, ToolbarCmd::More | ToolbarCmd::Color(_) | ToolbarCmd::Thickness(_) | ToolbarCmd::TextBold(_)) {
             self.commit_text_if_open(hwnd);
         }
+        if crate::toolbar_compact::apply_compact_cmd(&mut self.toolbar_expanded, cmd) {
+            self.hovered_cmd = None;
+            unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+            return;
+        }
         match cmd {
+            ToolbarCmd::More => {}
             ToolbarCmd::Tool(t) => {
                 self.record_open = false;
                 self.tool = if self.tool == t { ToolKind::Select } else { t };

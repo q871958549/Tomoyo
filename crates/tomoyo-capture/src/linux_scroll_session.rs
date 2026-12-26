@@ -57,7 +57,7 @@ impl ScrollSession {
             consecutive_miss: 0,
             limit_hit: false,
             alert_until: None,
-            note: Some(("手动滚动或点「自动」".into(), Instant::now() + Duration::from_millis(2400))),
+            note: None,
         }
     }
 

@@ -8,6 +8,10 @@ use crate::screen::ScreenRect;
 pub(crate) use crate::scroll_preview_core::{
     pick_scroll_target, pill_colors, surface_colors, theme_palette,
 };
+use crate::scroll_preview_core::{
+    format_scroll_metrics, resolve_scroll_status_text, scroll_action_hint, scroll_auto_label,
+    scroll_axis_label, ScrollHudAction,
+};
 use crate::stitch::{ScrollAxis, StitchCanvas};
 use std::ffi::c_void;
 use std::io::Write;
@@ -51,25 +55,38 @@ impl HudCmd {
             4 => Self::Pin, 5 => Self::Copy, 6 => Self::Cancel, _ => return None,
         })
     }
+
+    pub fn to_shared(self) -> ScrollHudAction {
+        match self {
+            Self::ToggleAxis => ScrollHudAction::Axis,
+            Self::ToggleAuto => ScrollHudAction::Auto,
+            Self::Undo => ScrollHudAction::Undo,
+            Self::Save => ScrollHudAction::Save,
+            Self::Pin => ScrollHudAction::Pin,
+            Self::Copy => ScrollHudAction::Copy,
+            Self::Cancel => ScrollHudAction::Cancel,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct HudBtn {
-    pub cmd: HudCmd, pub rect: ScreenRect, pub label: &'static str, pub accent: bool, pub active: bool, pub enabled: bool,
+    pub cmd: HudCmd, pub rect: ScreenRect, pub label: &'static str,
+    pub accent: bool, pub active: bool, pub enabled: bool, pub danger: bool,
 }
 
 pub(crate) fn build_hud_buttons(axis: ScrollAxis, auto_scroll: bool, can_undo: bool) -> Vec<HudBtn> {
-    let axis_lbl = if axis == ScrollAxis::Vertical { "纵向" } else { "横向" };
-    let auto_lbl = if auto_scroll { "暂停自动" } else { "自动滚动" };
+    let axis_lbl = scroll_axis_label(axis);
+    let auto_lbl = scroll_auto_label(auto_scroll, false);
     let y = 36;
     vec![
-        HudBtn { cmd: HudCmd::ToggleAxis, rect: ScreenRect { x: 10, y, w: 56, h: 28 }, label: axis_lbl, accent: false, active: true, enabled: true },
-        HudBtn { cmd: HudCmd::ToggleAuto, rect: ScreenRect { x: 72, y, w: 72, h: 28 }, label: auto_lbl, accent: false, active: auto_scroll, enabled: true },
-        HudBtn { cmd: HudCmd::Undo, rect: ScreenRect { x: 150, y, w: 50, h: 28 }, label: "撤销", accent: false, active: false, enabled: can_undo },
-        HudBtn { cmd: HudCmd::Save, rect: ScreenRect { x: 206, y, w: 50, h: 28 }, label: "保存", accent: false, active: false, enabled: true },
-        HudBtn { cmd: HudCmd::Pin, rect: ScreenRect { x: 262, y, w: 50, h: 28 }, label: "贴图", accent: false, active: false, enabled: true },
-        HudBtn { cmd: HudCmd::Copy, rect: ScreenRect { x: 320, y, w: 114, h: 28 }, label: "复制完成", accent: true, active: false, enabled: true },
-        HudBtn { cmd: HudCmd::Cancel, rect: ScreenRect { x: 440, y, w: 36, h: 28 }, label: "✕", accent: false, active: false, enabled: true },
+        HudBtn { cmd: HudCmd::ToggleAxis, rect: ScreenRect { x: 10, y, w: 56, h: 28 }, label: axis_lbl, accent: false, active: true, enabled: true, danger: false },
+        HudBtn { cmd: HudCmd::ToggleAuto, rect: ScreenRect { x: 72, y, w: 72, h: 28 }, label: auto_lbl, accent: false, active: auto_scroll, enabled: true, danger: false },
+        HudBtn { cmd: HudCmd::Undo, rect: ScreenRect { x: 150, y, w: 50, h: 28 }, label: "撤销", accent: false, active: false, enabled: can_undo, danger: false },
+        HudBtn { cmd: HudCmd::Save, rect: ScreenRect { x: 206, y, w: 50, h: 28 }, label: "保存", accent: false, active: false, enabled: true, danger: false },
+        HudBtn { cmd: HudCmd::Pin, rect: ScreenRect { x: 262, y, w: 50, h: 28 }, label: "贴图", accent: false, active: false, enabled: true, danger: false },
+        HudBtn { cmd: HudCmd::Copy, rect: ScreenRect { x: 320, y, w: 114, h: 28 }, label: "复制完成", accent: true, active: false, enabled: true, danger: false },
+        HudBtn { cmd: HudCmd::Cancel, rect: ScreenRect { x: 440, y, w: 36, h: 28 }, label: "✕", accent: false, active: false, enabled: true, danger: true },
     ]
 }
 
@@ -142,6 +159,14 @@ pub(crate) fn paint_hud_canvas(
         let hov = b.enabled && hovered == Some(b.cmd);
         let fill = if b.accent {
             if hov { AnnotColor(29, 78, 216) } else { AnnotColor(37, 99, 235) }
+        } else if b.danger {
+            if hov {
+                if is_light { AnnotColor(254, 202, 202) } else { AnnotColor(105, 36, 42) }
+            } else if is_light {
+                AnnotColor(254, 226, 226)
+            } else {
+                AnnotColor(64, 28, 34)
+            }
         } else if !b.enabled {
             if is_light { AnnotColor(244, 246, 250) } else { AnnotColor(31, 35, 45) }
         } else if b.active {
@@ -160,13 +185,15 @@ pub(crate) fn paint_hud_canvas(
     }
 
     if let Some(font) = font {
-        let axis_name = if canvas.axis == ScrollAxis::Vertical { "纵向" } else { "横向" };
-        let metrics = format!("{axis_name} · {} 帧 · {}×{}", canvas.frames, canvas.width, canvas.height);
-        draw_text(dst, HUD_W, HUD_H, font, pal.text, &metrics, RECT { left: 12, top: 8, right: 244, bottom: 28 }, DWriteAlign::Left);
-        let st_col = if auto_scroll { (pal.accent.0, pal.accent.1, pal.accent.2) } else { pal.muted };
-        draw_text(dst, HUD_W, HUD_H, font, st_col, status_hint, RECT { left: 246, top: 8, right: HUD_W - 12, bottom: 28 }, DWriteAlign::Right);
+        let metrics = format_scroll_metrics(canvas.axis, canvas.frames, canvas.width, canvas.height);
+        draw_text(dst, HUD_W, HUD_H, font, pal.text, &metrics, RECT { left: 12, top: 8, right: 204, bottom: 28 }, DWriteAlign::Left);
+        let hov_hint = hovered.map(|cmd| scroll_action_hint(cmd.to_shared(), canvas.axis, auto_scroll, false));
+        let st_txt = resolve_scroll_status_text(hov_hint, Some(status_hint), auto_scroll);
+        let st_col = if hovered.is_some() || auto_scroll { (pal.accent.0, pal.accent.1, pal.accent.2) } else { pal.muted };
+        draw_text(dst, HUD_W, HUD_H, font, st_col, st_txt, RECT { left: 206, top: 8, right: HUD_W - 12, bottom: 28 }, DWriteAlign::Right);
         for b in btns {
             let col = if b.accent { (255, 255, 255) }
+            else if b.danger { if is_light { (220, 38, 38) } else { (252, 165, 165) } }
             else if !b.enabled { pal.muted }
             else if b.active && is_light { (29, 78, 216) }
             else { pal.text };

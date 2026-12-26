@@ -99,6 +99,7 @@ pub(crate) struct OverlayState {
     pub text_bold: bool,
     pub shape_filled: bool,
     pub mosaic_blur: bool,
+    pub toolbar_expanded: bool,
     pub record_open: bool,
     pub rec_is_gif: bool,
     pub rec_fps: u8,
@@ -207,7 +208,8 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
             tool_hotkeys: cap.tool_hotkeys, sel: None,
             tool: ToolKind::Select, color_idx: 0, thickness: 4, step_radius: 13, text_size: 22,
             text_bold: false, shape_filled: false, mosaic_blur: false,
-            record_open: mode == CaptureMode::Record, rec_is_gif, rec_fps, rec_audio, rec_cursor,
+            toolbar_expanded: mode == CaptureMode::Record, record_open: mode == CaptureMode::Record,
+            rec_is_gif, rec_fps, rec_audio, rec_cursor,
             stack: AnnotationStack::default(), live_ann: None, pen_pts: Vec::new(),
             drag: DragMode::None, cursor: init_cursor, hovered_cmd: None, hovered_annot: None,
             hovered_arrow_preview: None, hovered_ctrl: None, wheel_hud: None,
@@ -321,6 +323,7 @@ unsafe extern "system" fn overlay_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, 
             } else if st.sel.is_some() {
                 st.sel = None;
                 st.tool = ToolKind::Select;
+                st.toolbar_expanded = st.mode == CaptureMode::Record;
                 st.record_open = st.mode == CaptureMode::Record;
                 let now_ms = st.now_ms();
                 st.snap_motion.reset_at(&mut st.snap_ctx, &st.snap, st.cursor.0, st.cursor.1, now_ms);
