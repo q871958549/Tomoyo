@@ -265,8 +265,9 @@ impl LinuxRenderer {
                 draw_pango(cr, f_badge, Rgb(0xFF, 0xFF, 0xFF), 1, true, lbl, text_right - 74.0, badge_top - 1.0, 74.0, 23.0, scale, &[], pal.accent);
                 text_right -= 82.0;
             } else if is_sel {
-                draw_pango(cr, f_badge, pal.chip_active_text, 1, true, "Enter", text_right - 44.0, key_top, 44.0, 20.0, scale, &[], pal.accent);
-                text_right -= 50.0;
+                let (key, kw) = crate::renderer::footer_hints::selected_action(state.lang, item, compact_row);
+                draw_pango(cr, f_badge, pal.chip_active_text, 1, true, key, text_right - kw, key_top, kw, 20.0, scale, &[], pal.accent);
+                text_right -= kw + 6.0;
             } else if !compact_row && slot < 8 {
                 let sc_lbl = format!("Alt+{}", slot + 1);
                 draw_pango(cr, f_sub_num, pal.text_muted, 1, true, &sc_lbl, text_right - 42.0, key_top, 42.0, 20.0, scale, &[], pal.accent);

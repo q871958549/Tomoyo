@@ -8,6 +8,7 @@ mod clipboard_win_img;
 #[path = "clipboard_linux.rs"]
 mod clipboard_win;
 mod file_ops;
+pub(crate) mod flow_copy;
 #[cfg(windows)]
 mod shell_win;
 #[cfg(target_os = "linux")]

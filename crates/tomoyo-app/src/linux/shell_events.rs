@@ -78,7 +78,7 @@ pub unsafe extern "C" fn on_kwin_pos_cb(
     h: c_int,
 ) {
     if x == i32::MIN {
-        schedule_on_ui(|| with_current_core(|st| st.on_kwin_fg_activated()));
+        schedule_on_ui(move || with_current_core(|st| st.on_kwin_fg_activated(w != 0)));
         return;
     }
     if x == i32::MIN + 1 {
@@ -106,10 +106,12 @@ pub unsafe extern "C" fn on_focus_out_cb(ctx: *mut c_void) {
 }
 
 pub unsafe extern "C" fn on_clip_change_cb(_ctx: *mut c_void) {
+    crate::actions::flow_copy::changed();
     schedule_on_ui(|| with_current_core(|st| st.on_clipboard_update()));
 }
 
 pub unsafe extern "C" fn on_wl_clip_cb() {
+    crate::actions::flow_copy::changed();
     schedule_on_ui(|| with_current_core(|st| st.on_clipboard_update()));
 }
 

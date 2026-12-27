@@ -299,25 +299,26 @@ impl AppCore {
         let paused = self.hotkeys.is_paused();
         let hk_label = crate::renderer::format_tray_hotkey_toggle_label(l, paused);
         let upd_info = self.updater.available_release().map(|r| (r.version, r.download_url.is_some()));
-        let upd_label = crate::renderer::format_tray_update_label(
-            l,
-            upd_info.as_ref().map(|(v, dl)| (v.as_str(), *dl)),
-        );
+        let upd_label = crate::renderer::format_tray_update_label(l, upd_info.as_ref().map(|(v, dl)| (v.as_str(), *dl)));
         let main_lbl = self.config.read().ok().filter(|c| !paused && !c.hotkey.trim().is_empty())
             .map(|c| format!("{} ({})", l.pick("显示 Tomoyo", "Show Tomoyo"), c.hotkey.trim()))
             .unwrap_or_else(|| l.pick("显示 Tomoyo", "Show Tomoyo").into());
         let sp_label = self.config.read().ok().filter(|c| c.super_panel.enabled && !c.super_panel.hotkey.trim().is_empty())
             .map(|c| format!("{} ({})", l.pick("打开超级面板", "Open Super Panel"), c.super_panel.hotkey.trim()))
             .unwrap_or_else(|| l.pick("打开超级面板", "Open Super Panel").into());
-        let mut raw: Vec<(String, u32, bool)> = vec![(main_lbl, 1, false), (sp_label, 5, false)];
+        let mut raw = vec![(main_lbl, 1, false), (sp_label, 5, false)];
         if !self.tray_plugin_actions.is_empty() {
             raw.push(("---".into(), 0, false));
             for (idx, act) in self.tray_plugin_actions.iter().enumerate() {
-                raw.push((act.label.clone(), 100 + idx as u32, false));
+                let label = if act.plugin_id == tomoyo_core::PLUGIN_CAPTURE && act.action_id == "run_region" {
+                    l.pick("区域截图 · 仅这一次截本机", "Region · Capture this PC once").into()
+                } else { act.label.clone() };
+                raw.push((label, 100 + idx as u32, false));
             }
         }
         raw.extend([
             ("---".into(), 0, false),
+            (self.shortcut_context_line(), 0, false),
             (hk_label.into(), 3, paused),
             (l.pick("设置中心... (Ctrl+,)", "Settings... (Ctrl+,)").into(), 2, false),
             (upd_label, 4, false),
@@ -329,10 +330,12 @@ impl AppCore {
             label: cs.as_ptr(), cmd: *cmd, parent_idx: -1, checked: i32::from(*chk), disabled: i32::from(*cmd == 0),
         }).collect();
         unsafe { tomoyo_linux_tray_set_menu(self.ui, items.as_ptr(), items.len()); }
+        self.refresh_tray_title();
     }
 
     pub(super) fn execute_plugin_tray_action(&mut self, idx: usize) {
         let Some(act) = self.tray_plugin_actions.get(idx).cloned() else { return; };
+        self.prepare_local_capture(&act.plugin_id, &act.action_id);
         if !act.trigger_query.trim().is_empty() {
             self.show_launcher_with_query(Some(&act.trigger_query));
             return;

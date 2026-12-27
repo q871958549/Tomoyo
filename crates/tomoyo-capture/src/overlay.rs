@@ -13,9 +13,7 @@ use crate::overlay_input::{
 };
 use crate::overlay_keys::handle_key_down;
 use crate::overlay_text::TextMaskCache;
-use crate::overlay_text_editor::{
-    InlineTextEditor, TIMER_TEXT_CARET, WM_APP_TEXT_CANCEL, WM_APP_TEXT_COMMIT, WM_APP_TEXT_SYNC,
-};
+use crate::overlay_text_editor::{InlineTextEditor, TIMER_TEXT_CARET, WM_APP_TEXT_CANCEL, WM_APP_TEXT_COMMIT, WM_APP_TEXT_SYNC};
 use crate::pin_card::resolve_ui_font_face;
 use crate::screen::{capture_virtual_desktop, enumerate_snap_windows, DesktopSnapshot, ScreenRect};
 use crate::snap_detect::SnapContext;
@@ -100,6 +98,7 @@ pub(crate) struct OverlayState {
     pub shape_filled: bool,
     pub mosaic_blur: bool,
     pub toolbar_expanded: bool,
+    pub favorite: Option<ToolbarCmd>,
     pub record_open: bool,
     pub rec_is_gif: bool,
     pub rec_fps: u8,
@@ -208,7 +207,7 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
             tool_hotkeys: cap.tool_hotkeys, sel: None,
             tool: ToolKind::Select, color_idx: 0, thickness: 4, step_radius: 13, text_size: 22,
             text_bold: false, shape_filled: false, mosaic_blur: false,
-            toolbar_expanded: mode == CaptureMode::Record, record_open: mode == CaptureMode::Record,
+            favorite: crate::toolbar_compact::load_favorite(), toolbar_expanded: mode == CaptureMode::Record, record_open: mode == CaptureMode::Record,
             rec_is_gif, rec_fps, rec_audio, rec_cursor,
             stack: AnnotationStack::default(), live_ann: None, pen_pts: Vec::new(),
             drag: DragMode::None, cursor: init_cursor, hovered_cmd: None, hovered_annot: None,
@@ -318,13 +317,15 @@ unsafe extern "system" fn overlay_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, 
             LRESULT(0)
         }
         WM_RBUTTONUP => {
-            if st.commit_text_if_open(hwnd) || st.stack.selected.take().is_some() {
+            if let Some(msg) = crate::toolbar_compact::pin_at(&st.layout, xy(), &mut st.favorite) {
+                st.show_wheel_hud(hwnd, msg.into());
+            } else if st.commit_text_if_open(hwnd) || st.stack.selected.take().is_some() {
                 unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
             } else if st.sel.is_some() {
                 st.sel = None;
                 st.tool = ToolKind::Select;
-                st.toolbar_expanded = st.mode == CaptureMode::Record;
                 st.record_open = st.mode == CaptureMode::Record;
+                st.toolbar_expanded = st.record_open;
                 let now_ms = st.now_ms();
                 st.snap_motion.reset_at(&mut st.snap_ctx, &st.snap, st.cursor.0, st.cursor.1, now_ms);
                 unsafe { let _ = KillTimer(Some(hwnd), TIMER_SNAP_MOTION); let _ = InvalidateRect(Some(hwnd), None, false); }

@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { clipboardGuard, copyResult, saveResultNote } from '../../lib/resultActions';
+  import Button from '../../lib/ui/Button.svelte';
   import { applyThemeClass, installErrorTelemetry, postHost } from '../../lib/ipc';
   import type { ContextMenuItem } from '../../lib/types';
   import ContextMenu from '../../lib/ui/ContextMenu.svelte';
@@ -44,9 +46,15 @@
   let ctxMenu = $state({ open: false, x: 0, y: 0 });
   let srcEl: HTMLTextAreaElement | undefined = $state();
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-  let reqSeq = 0;
+  let reqSeq = 0, initSeq = 0, feedbackSeq = 0;
+  let preferred = $state('');
+  let waitingCopy = $state(false), saving = $state(false);
+  let guard: Promise<number | null> | null = null;
+  let failed = $state(false);
+  let hasSource = $derived(Boolean(sourceText.trim()));
 
-  let primaryTranslation = $derived(batch?.results?.find((r) => r.ok && r.translated)?.translated || '');
+  let firstChoice = $derived(batch?.results?.find((r) => r.ok && r.translated?.trim() && (!preferred || r.engine_id === preferred))?.translated);
+  let primaryTranslation = $derived(firstChoice || batch?.results?.find((r) => r.ok && r.translated?.trim())?.translated || '');
   let effectiveToast = $derived(
     toast || wbPick(lang, '输入或粘贴文本即可多源对照翻译', 'Paste or type text to compare translations'),
   );
@@ -65,11 +73,34 @@
     return !!low && wordbook.some((w) => w.word.toLowerCase() === low);
   }
 
-  async function runTranslate() {
+  function requestCopy() {
+    if (primaryTranslation) { void copyTxt(primaryTranslation, wbPick(lang, '译文', 'translation')); return; }
+    if (!loading) { void runTranslate(true); return; }
+    waitingCopy = !waitingCopy;
+    guard = waitingCopy ? clipboardGuard() : null;
+  }
+
+  async function storeTranslation() {
+    if (saving || !primaryTranslation) return;
+    const id = ++feedbackSeq;
+    saving = true;
+    const message = await saveResultNote(primaryTranslation, lang === 'en');
+    if (id === feedbackSeq) toast = message;
+    saving = false;
+  }
+
+  async function runTranslate(thenCopy = false) {
+    if (debounceTimer) clearTimeout(debounceTimer);
     const clean = sourceText.trim();
     if (!clean) { toast = wbPick(lang, '请先输入或粘贴待翻译文本', 'Enter or paste text to translate'); return; }
     if (!window.tomoyo?.callPlugin) { toast = wbPick(lang, '翻译插件后端未连接', 'Translator backend offline'); return; }
+    ++initSeq;
     const seq = ++reqSeq;
+    ++feedbackSeq;
+    waitingCopy = thenCopy;
+    guard = thenCopy ? clipboardGuard() : null;
+    failed = false;
+    batch = null;
     loading = true;
     toast = wbPick(lang, '正在并行请求翻译引擎…', 'Translating across engines…');
     try {
@@ -81,26 +112,40 @@
       if (Array.isArray(res?.store?.history)) history = res.store.history;
       if (Array.isArray(res?.store?.wordbook)) wordbook = res.store.wordbook;
       batch = res?.data || null;
-      const okCount = (batch?.results || []).filter((r) => r.ok).length;
-      toast = wbPick(
-        lang,
-        `✓ 翻译完成（${okCount}/${batch?.results?.length || 0} 引擎成功）`,
-        `✓ Translated (${okCount}/${batch?.results?.length || 0} engines)`,
-      );
+      const ok = batch?.results?.filter((r) => r.ok && r.translated?.trim()).length || 0;
+      if (!ok) {
+        failed = true;
+        toast = wbPick(lang, '翻译失败，原文已保留。可重试或复制原文', 'Translation failed. Retry or copy the source.');
+      } else if (guard) {
+        const check = guard;
+        const revision = await check;
+        if (seq !== reqSeq || check !== guard) return;
+        if (firstChoice) await copyTxt(firstChoice, wbPick(lang, '译文', 'translation'), revision);
+        else toast = wbPick(lang, '首选引擎未返回译文，请手动选择', 'Preferred engine unavailable. Choose a result to copy.');
+      } else {
+        toast = wbPick(lang, '翻译完成，可复制译文或存为便签', 'Ready to copy or save to Notes');
+      }
     } catch (err) {
       if (seq !== reqSeq) return;
-      toast = `${wbPick(lang, '翻译失败：', 'Translation failed: ')}${String(err)}`;
+      failed = true;
+      toast = wbPick(lang, '翻译失败，原文已保留。请重试', 'Translation failed. Source kept. Retry.');
     } finally {
-      if (seq === reqSeq) loading = false;
+      if (seq === reqSeq) { loading = false; guard = null; waitingCopy = false; }
     }
   }
 
   function onSourceInput() {
-    if (!autoTranslate) return;
     if (debounceTimer) clearTimeout(debounceTimer);
-    if (!sourceText.trim()) { ++reqSeq; loading = false; batch = null; return; }
-    debounceTimer = setTimeout(runTranslate, 480);
+    ++reqSeq;
+    ++initSeq;
+    ++feedbackSeq;
+    loading = waitingCopy = failed = false;
+    guard = null; batch = null;
+    toast = '';
+    if (autoTranslate) debounceTimer = setTimeout(() => { if (sourceText.trim()) void runTranslate(); }, 480);
   }
+
+  function clearSource() { sourceText = ''; onSourceInput(); srcEl?.focus(); }
 
   function swapLangs() {
     const det = batch?.results?.find((r) => r.ok && r.detected_lang)?.detected_lang;
@@ -108,10 +153,11 @@
     if (sourceText.trim()) void runTranslate();
   }
 
-  function copyTxt(text: string, label: string) {
+  async function copyTxt(text: string, label: string, revision?: number | null) {
     if (!text) return;
-    postHost({ cmd: 'copy_text', text });
-    toast = wbPick(lang, `✓ 已复制${label}（${text.length} 字）`, `✓ Copied ${label} (${text.length} chars)`);
+    const id = ++feedbackSeq;
+    const message = await copyResult(text, label, lang === 'en', revision);
+    if (id === feedbackSeq) toast = message;
   }
 
   function speakTxt(text: string, langHint = '') {
@@ -179,11 +225,16 @@
 
   async function hydrateFromPlugin(initialQuery = '') {
     if (!window.tomoyo?.callPlugin) return;
+    onSourceInput();
+    const init = initSeq;
+    if (debounceTimer) clearTimeout(debounceTimer);
     try {
       const data = await window.tomoyo.callPlugin<{
-        text?: string; target_lang?: string; history?: HistItem[]; wordbook?: WordItem[];
+        text?: string; engines?: string[]; target_lang?: string; history?: HistItem[]; wordbook?: WordItem[];
       }>('get_init', { initial_query: initialQuery });
+      if (init !== initSeq) return;
       if (data && typeof data === 'object') {
+        preferred = data.engines?.[0] || '';
         if (typeof data.target_lang === 'string' && data.target_lang) tgtLang = data.target_lang;
         if (Array.isArray(data.history)) history = data.history;
         if (Array.isArray(data.wordbook)) wordbook = data.wordbook;
@@ -193,7 +244,7 @@
         } else srcEl?.focus();
       }
     } catch (err) {
-      toast = `${wbPick(lang, '初始化翻译插件失败：', 'Init failed: ')}${String(err)}`;
+      if (init === initSeq) toast = `${wbPick(lang, '初始化翻译插件失败：', 'Init failed: ')}${String(err)}`;
     }
   }
 
@@ -202,15 +253,15 @@
     applyThemeClass(window.tomoyo?.theme || boot.theme || 'dark');
     if (window.tomoyo?.callPlugin) {
       void hydrateFromPlugin(window.tomoyo.initialQuery || boot.text || '');
-      window.tomoyo.onEnter?.((action) => {
-        if (action && typeof action.payload === 'string') void hydrateFromPlugin(action.payload);
+      window.tomoyo.onEnter?.(({ initial, payload }) => {
+        if (!initial && typeof payload === 'string') void hydrateFromPlugin(payload);
       });
     } else if (sourceText.trim()) void runTranslate();
     else srcEl?.focus();
 
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key === 'Enter') { e.preventDefault(); void runTranslate(); }
+      if (mod && e.key === 'Enter') { e.preventDefault(); void runTranslate(e.shiftKey); }
       else if (mod && e.shiftKey && e.key.toLowerCase() === 'c' && primaryTranslation) {
         e.preventDefault(); copyTxt(primaryTranslation, wbPick(lang, '译文', 'translation'));
       } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'c' && !isTextEntryTarget(e.target) && !window.getSelection()?.toString() && primaryTranslation) {
@@ -225,7 +276,11 @@
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => { window.removeEventListener('keydown', onKey); };
+    return () => {
+      ++reqSeq; ++initSeq; guard = null;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      window.removeEventListener('keydown', onKey);
+    };
   });
 </script>
 
@@ -251,10 +306,21 @@
         onInput={onSourceInput}
         onSpeak={() => speakTxt(sourceText)}
         onCopy={() => copyTxt(sourceText, wbPick(lang, '原文', 'source'))}
-        onClear={() => { sourceText = ''; batch = null; srcEl?.focus(); }}
+        onClear={clearSource}
         onContextMenu={(e) => { e.preventDefault(); ctxMenu = { open: true, x: e.clientX, y: e.clientY }; }}
       />
 
+      {#if hasSource}
+        <div class="result-actions" data-result-actions>
+          {#if failed}<Button variant="secondary" size="sm" onclick={() => void runTranslate()}>{wbPick(lang, '重试翻译', 'Retry')}</Button>{/if}
+          {#if primaryTranslation}<Button variant="ghost" size="sm" disabled={saving} onclick={storeTranslation}>{wbPick(lang, '存为便签', 'Save to Notes')}</Button>{/if}
+          <Button variant="secondary" size="sm" onclick={requestCopy} title={wbPick(lang, '按首选引擎复制，剪贴板有变化时保留新内容', 'Keeps your clipboard if it changes')}>
+            {primaryTranslation ? wbPick(lang, '复制译文', 'Copy translation')
+              : waitingCopy ? wbPick(lang, '取消自动复制', 'Cancel auto-copy')
+              : loading ? wbPick(lang, '译完复制', 'Copy when ready') : wbPick(lang, '翻译并复制', 'Translate & copy')}
+          </Button>
+        </div>
+      {/if}
       <div class="res-stack">
         {#if loading}
           {#each [1, 2] as _}
@@ -299,12 +365,13 @@
     if (id === 'translate') void runTranslate();
     else if (id === 'copy') copyTxt(sourceText, wbPick(lang, '原文', 'source'));
     else if (id === 'speak') speakTxt(sourceText);
-    else if (id === 'clear') { sourceText = ''; batch = null; srcEl?.focus(); }
+    else if (id === 'clear') clearSource();
   }}
   onclose={() => (ctxMenu.open = false)}
 />
 
 <style>
+  .result-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
   .tr-body { flex: 1; display: flex; min-height: 0; overflow: hidden; }
   .tr-main { flex: 1; overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .res-stack { display: flex; flex-direction: column; gap: 10px; }

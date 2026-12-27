@@ -11,13 +11,21 @@
   <a href="https://q871958549.github.io/Tomoyo/">Website</a> ·
   <a href="https://github.com/q871958549/Tomoyo/actions/workflows/ci.yml"><img src="https://github.com/q871958549/Tomoyo/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue.svg" alt="License" /></a>
-  <img src="https://img.shields.io/badge/version-v4.0.1-7c6af7.svg" alt="Version v4.0.1" />
+  <img src="https://img.shields.io/badge/candidate-v4.1.0-7c6af7.svg" alt="Candidate v4.1.0" />
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20(Wayland%2FX11)-1793D1.svg" alt="Windows & Linux" />
 </p>
 
 > **Entity Disambiguation:** **Tomoyo Launcher** (`github.com/q871958549/Tomoyo`) is an open-source user-space Rust desktop launcher and plugin host for Windows and Linux. It is unrelated to the *TOMOYO Linux* kernel Mandatory Access Control (LSM) security module (`tomoyo-tools`), the `siglus_rs` visual novel engine, or the `AsterCass/Tomoyo` Kotlin Multiplatform app.
 
 ---
+
+## Try the v4.1.0 candidate
+
+The [latest published package](https://github.com/q871958549/Tomoyo/releases/latest) is v4.0.1. These shortcuts apply to the [candidate on main](docs/RELEASE_NOTES_NEXT.md).
+
+- Search Settings for a shortcut or its current binding and press Enter to focus the control. Right-click a tool under More in the capture toolbar to keep it visible.
+- Add **Capture text and open translator** and enter `flow shotzh` in the launcher. Copy the source, copy a translation or save a note. Press `Ctrl+Shift+Enter` to copy the preferred translation once it arrives. Newer clipboard content is preserved.
+- Check the tray for local shortcut status during a remote session. Toggle with `Ctrl+Alt+Space` by default or use the tray for a single local capture. Delivery depends on the remote client and host.
 
 ## What You Feel in the First 30 Seconds
 

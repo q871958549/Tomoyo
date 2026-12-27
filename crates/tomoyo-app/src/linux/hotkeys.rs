@@ -207,7 +207,8 @@ impl HotkeyManager {
             tracing::info!("Linux global hotkeys paused via tray toggle");
         } else {
             self.auto_yielded = crate::linux::hotkey_avoid::should_avoid_hotkey(false);
-            if !self.auto_yielded { self.register_all(cfg, plugin_host); }
+            // Resume also needs the non-yieldable switch while on a remote desktop.
+            self.register_all(cfg, plugin_host);
             tracing::info!("Linux global hotkeys resumed via tray toggle");
         }
         self.paused

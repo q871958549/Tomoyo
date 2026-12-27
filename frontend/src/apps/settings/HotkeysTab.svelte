@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { CAP_TOOLS } from '../../lib/settings_search';
   import Icon from '../../lib/ui/Icon.svelte';
   import { postHost } from '../../lib/ipc';
   import { defaultCaptureToolHotkeys, normalizeExcludedAppToken } from '../../lib/defaults';
@@ -42,8 +43,6 @@
   const HOST_PRESETS = toOpts(['Ctrl+Alt+Space', 'Pause', 'ScrollLock', 'Alt+Shift+Space', 'F12']);
   const FLOW_PRESETS = toOpts(['Alt+Shift+V', 'Alt+Shift+T', 'Alt+Shift+N', 'Alt+Shift+A', 'F2']);
   const BASE_PLUG = ['F1', 'F3', 'Alt+S', 'Alt+C', 'Alt+V', 'Alt+T', 'Alt+N', 'Alt+O'];
-  const CAP_TOOLS = 'rect:矩形:Rect|ellipse:椭圆:Ellipse|arrow:箭头:Arrow|pen:画笔:Pen|highlighter:荧光笔:Highlight|mosaic:马赛克:Mosaic|step:序号:Step|text:文字:Text|scroll:长截图:Scroll|pin:贴图:Pin|ocr:识字:OCR|ocr_copy:取字复制:Copy OCR|translate:翻译:Translate|record:录屏:Record'
-    .split('|').map((s) => { const [k, zh, en] = s.split(':'); return { k: k as keyof CaptureToolHotkeys, zh, en }; });
 
   let sp = $derived(st.cfg.super_panel ?? { enabled: true, hotkey: 'Alt+Q', trigger_mode: 'right_hold', hold_ms: 320, auto_translate_selection: true, excluded_apps: [] });
   let pluginRows = $derived(collectUnifiedPluginHotkeys(st.plugins, st.cfg));
@@ -86,8 +85,8 @@
   const probeBadge = (p: LiveProbeResult): [string, string] => (p.is_free ? ['is-ok', t('空闲可用', 'Free')] : p.confidence === 'confirmed' ? ['is-tomoyo', t('已定位占用窗口', 'Owner Found')] : p.confidence === 'likely' ? ['is-occupied_external', t('疑似响应程序', 'Likely Holder')] : ['is-override', t('后台或系统占用', 'Background / OS Hold')]);
 </script>
 
-{#snippet hkRow(rowAttr: string | undefined, title: string, pills: Array<[string, boolean?]>, desc: string, val: string, presets: SelectOption[], status: HotkeySlotStatus | undefined, resetKey: string | undefined, onReset: (() => void) | undefined, swVal: boolean | undefined, onSw: ((v: boolean) => void) | undefined, onChg: (v: string) => void)}
-  <div class="slot-row" data-plugin-hk={rowAttr}>
+{#snippet hkRow(rowAttr: string, title: string, pills: Array<[string, boolean?]>, desc: string, val: string, presets: SelectOption[], status: HotkeySlotStatus | undefined, resetKey: string | undefined, onReset: (() => void) | undefined, swVal: boolean | undefined, onSw: ((v: boolean) => void) | undefined, onChg: (v: string) => void)}
+  <div class="slot-row" data-setting={rowAttr} data-plugin-hk={rowAttr.includes(':') && !rowAttr.startsWith('flow:') ? rowAttr : undefined}>
     <div class="slot-head">
       <div class="slot-info">
         <div class="mod-top"><span class="t-label">{title}</span>{#each pills as pl}<span class="t-pill {pl[1] ? 'is-ok' : ''}">{pl[0]}</span>{/each}</div>
@@ -118,7 +117,7 @@
 
 <div class="t-card sec-card">
   <div class="sec-title"><Icon name="ShieldAlert" size={14} /><span>{t('主启动器快捷键与冲突自动接管', 'Main Launcher & Conflict Auto-Rescue')}</span></div>
-  <div class="slot-row">
+  <div class="slot-row" data-setting="hk_hub">
     <div class="slot-head">
       <div class="slot-info">
         <div class="slot-top">
@@ -155,10 +154,10 @@
   </div>
 </div>
 
-<div class="t-card sec-card" style="margin-top:14px" data-unified-hotkeys>
+<div class="t-card sec-card" style="margin-top:14px" data-unified-hotkeys data-setting="hk_plugins">
   <div class="sec-title"><Icon name="Keyboard" size={14} /><span>{t('全局快捷键总览 · 超级面板、插件与工作流集中管理', 'All Global Shortcuts · Super Panel, Plugins & Workflows')}</span></div>
-  {@render hkRow(undefined, t('超级面板全局唤起', 'Super Panel Summon'), [[sp.enabled ? t('已启用', 'Enabled') : t('已关闭', 'Off'), sp.enabled]], t('光标旁呼出快捷动作并自动翻译选中文本。', 'Cursor quick actions & instant selection translate.'), sp.hotkey ?? 'Alt+Q', SP_PRESETS, undefined, undefined, undefined, sp.enabled, (v) => onUpdateSuperPanel({ enabled: v }), (v) => onUpdateSuperPanel({ hotkey: v }))}
-  {@render hkRow(undefined, t('远控时本机/远端热键切换', 'Remote / Local Host Toggle'), [], t('全屏远程桌面内一键临时切回或释放本机快捷键。', 'Flip local shortcuts back on inside fullscreen remote desktop.'), st.cfg.hotkey_local_toggle ?? 'Ctrl+Alt+Space', HOST_PRESETS, undefined, undefined, undefined, undefined, undefined, (v) => onUpdateAvoidance(st.cfg.suspend_hotkeys_in_fullscreen !== false, st.cfg.hotkey_excluded_apps || [], v, undefined))}
+  {@render hkRow('hk_super', t('超级面板全局唤起', 'Super Panel Summon'), [[sp.enabled ? t('已启用', 'Enabled') : t('已关闭', 'Off'), sp.enabled]], t('光标旁呼出快捷动作并自动翻译选中文本。', 'Cursor quick actions & instant selection translate.'), sp.hotkey ?? 'Alt+Q', SP_PRESETS, undefined, undefined, undefined, sp.enabled, (v) => onUpdateSuperPanel({ enabled: v }), (v) => onUpdateSuperPanel({ hotkey: v }))}
+  {@render hkRow('hk_host_toggle', t('远控时本机/远端热键切换', 'Remote / Local Host Toggle'), [], t('全屏远程桌面内一键临时切回或释放本机快捷键。', 'Flip local shortcuts back on inside fullscreen remote desktop.'), st.cfg.hotkey_local_toggle ?? 'Ctrl+Alt+Space', HOST_PRESETS, undefined, undefined, undefined, undefined, undefined, (v) => onUpdateAvoidance(st.cfg.suspend_hotkeys_in_fullscreen !== false, st.cfg.hotkey_excluded_apps || [], v, undefined))}
 
   <div class="v3-section" style="margin-top:6px">{t(`已安装插件全局快捷键（${pluginRows.length} 项）`, `Plugin Global Shortcuts (${pluginRows.length})`)}</div>
   {#if !pluginRows.length}<div class="t-desc" style="padding:6px 0">{t('当前已安装插件未声明全局快捷键。', 'No installed plugins declare global shortcuts.')}</div>
@@ -174,10 +173,10 @@
     {#if !boundFlows.length}<div class="t-desc">{t('暂无绑定全局热键的工作流。', 'No workflow shortcuts bound yet.')}</div>{/if}
   </div>
   {#each boundFlows as { f, idx } (f.id)}
-    {@render hkRow(undefined, f.name, [...(f.keyword ? [[f.keyword] as [string]] : []), ...(!f.enabled ? [[t('已停用', 'Off')] as [string]] : [])], '', f.hotkey || '', FLOW_PRESETS, undefined, undefined, undefined, undefined, undefined, (spec) => onSaveFlows(st.flows.map((x, i) => (i === idx ? { ...x, hotkey: spec.trim() } : x))))}
+    {@render hkRow('flow:' + f.id, f.name, [...(f.keyword ? [[f.keyword] as [string]] : []), ...(!f.enabled ? [[t('已停用', 'Off')] as [string]] : [])], '', f.hotkey || '', FLOW_PRESETS, undefined, undefined, undefined, undefined, undefined, (spec) => onSaveFlows(st.flows.map((x, i) => (i === idx ? { ...x, hotkey: spec.trim() } : x))))}
   {/each}
 
-  <details class="adv-sub" style="margin-top:8px" data-capture-tools-drawer>
+  <details class="adv-sub" style="margin-top:8px" data-capture-tools-drawer data-setting="hk_capture_tools">
     <summary class="adv-sum"><span class="adv-sum-left">{t('截图画布标注工具栏快捷键（14 项）', 'In-Capture Annotation Tool Keys (14 Tools)')}</span><span class="t-pill">{t('截图内生效', 'Canvas')}</span></summary>
     <div class="adv-body">
       <div class="slot-head" style="margin-bottom:8px">
@@ -186,7 +185,7 @@
       </div>
       <div class="cap-grid">
         {#each CAP_TOOLS as ct (ct.k)}
-          <label class="cap-cell"><span class="v2-lbl">{isEn ? ct.en : ct.zh}</span><input type="text" class="cap-inp" data-cap-tool={ct.k} value={st.cfg.capture.tool_hotkeys[ct.k]} aria-label={isEn ? ct.en : ct.zh} onkeydown={(e) => onCapKey(ct.k, e)} onchange={(e) => applyCapToolKey(ct.k, (e.currentTarget as HTMLInputElement).value)} /></label>
+          <label class="cap-cell" data-setting={'canvas:' + ct.k}><span class="v2-lbl">{isEn ? ct.en : ct.zh}</span><input type="text" class="cap-inp" data-cap-tool={ct.k} value={st.cfg.capture.tool_hotkeys[ct.k]} aria-label={isEn ? ct.en : ct.zh} onkeydown={(e) => onCapKey(ct.k, e)} onchange={(e) => applyCapToolKey(ct.k, (e.currentTarget as HTMLInputElement).value)} /></label>
         {/each}
       </div>
     </div>
@@ -194,24 +193,24 @@
 </div>
 
 <div class="t-card sec-card" style="margin-top:14px">
-  <div class="avoid-row">
+  <div class="avoid-row" data-setting="hk_fullscreen">
     <div><div class="t-label">{t('全屏游戏与全屏视频时自动避让热键', 'Auto-Yield Hotkeys in Fullscreen Games & Videos')}</div><div class="t-desc">{t('全屏游戏或视频播放期间自动放行快捷键，避免误触打断。', 'Yields shortcuts while fullscreen games or videos run.')}</div></div>
     <Switch checked={st.cfg.suspend_hotkeys_in_fullscreen !== false} onchange={(v) => onUpdateAvoidance(v, st.cfg.hotkey_excluded_apps || [])} />
   </div>
-  <div class="avoid-row" style="margin-top:10px">
+  <div class="avoid-row" data-setting="hk_restore" style="margin-top:10px">
     <div>
       <div class="t-label">{isLinux ? t('移出远控画面或点面板时自动切回本机热键', 'Auto-Restore Local Hotkeys Outside Remote Session') : t('点任务栏或移出远控画面时自动切回本机热键', 'Auto-Restore Local Hotkeys on Taskbar / Outside Click')}</div>
       <div class="t-desc">{isLinux ? t('远控窗口内透传给远端；点击桌面或面板自动恢复本机快捷键。', 'Forwards inside remote windows; clicking desktop/panel restores local keys.') : t('远控画面内透传给远端；点击任务栏或桌面自动恢复本机快捷键。', 'Forwards inside remote sessions; clicking taskbar/desktop restores local keys.')}</div>
     </div>
     <Switch checked={st.cfg.hotkey_yield_taskbar_restore !== false} onchange={(v) => onUpdateAvoidance(st.cfg.suspend_hotkeys_in_fullscreen !== false, st.cfg.hotkey_excluded_apps || [], undefined, v)} />
   </div>
-  <div class="avoid-col">
+  <div class="avoid-col" data-setting="hk_remote">
     <div><div class="t-label">{t('远程桌面与指定应用避让名单', 'Remote Desktop & App Hotkey Yield List')}</div><div class="t-desc">{t('前台命中以下应用（如 RustDesk）时，快捷键直接透传给对方。', 'Passes all shortcuts directly to focused apps below.')}</div></div>
     <Combobox selected={st.cfg.hotkey_excluded_apps || []} suggestions={runningApps} placeholder={isLinux ? t('搜索或输入进程名（如 rustdesk）…', 'Process name (e.g. rustdesk)…') : t('搜索或输入进程名（如 rustdesk.exe）…', 'App .exe (e.g. rustdesk.exe)…')} emptyText={t('尚未配置避让应用', 'No apps excluded')} normalize={(r) => normalizeExcludedAppToken(r, isLinux)} invalidMessage={isLinux ? t('请输入合法进程名', 'Invalid process name') : t('请输入合法 .exe 名', 'Invalid .exe name')} onchange={(next) => onUpdateAvoidance(st.cfg.suspend_hotkeys_in_fullscreen !== false, next)} />
   </div>
 </div>
 
-<details class="t-card adv-details" style="margin-top:14px" open={diagOpen} data-hotkey-diagnostics>
+<details class="t-card adv-details" style="margin-top:14px" open={diagOpen} data-hotkey-diagnostics data-setting="hk_diag">
   <summary class="adv-sum" onclick={(e) => { e.preventDefault(); manualDiagOpen = !diagOpen; }}>
     <span class="adv-sum-left"><Icon name="ShieldAlert" size={14} /><span>{t('高级热键冲突诊断与占用矩阵', 'Advanced Hotkey Conflict Diagnostics & Occupancy Matrix')}</span></span>
     <span class="pill {conflictTotal > 0 ? 'is-bad' : 'is-ok'}">{conflictTotal > 0 ? t(`${conflictTotal} 项冲突`, `${conflictTotal} conflict(s)`) : t('无冲突', '0 conflicts')}</span>

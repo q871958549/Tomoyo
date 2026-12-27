@@ -21,7 +21,7 @@
 </script>
 
 <footer class="wb-foot" data-wb-footer={workbench}>
-  <span class="wb-foot-toast" class:is-err={toastError} title={toast}>{toast}</span>
+  <span class="wb-foot-toast" role="status" class:is-err={toastError || /失败|未能|未确认|failed|not confirmed|unable to/i.test(toast)} class:is-ok={toast.startsWith('✓')} title={toast}>{toast}</span>
   <div class="wb-foot-r">
     {#if extraActionLabel && onExtraAction}
       <button type="button" class="wb-foot-link" onclick={onExtraAction}>{extraActionLabel}</button>
@@ -46,7 +46,12 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .wb-foot-toast { color: var(--text-secondary); }
+  .wb-foot-toast.is-ok { color: var(--ok); }
   .wb-foot-toast.is-err { color: var(--danger); }
+  @media (max-width: 820px) { .wb-hint:nth-child(n+4) { display: none; } }
+  @media (max-width: 675px) { .wb-hint:nth-child(n+3) { display: none; } }
+  @media (max-width: 530px) { .wb-hint:nth-child(n+2) { display: none; } }
   .wb-foot-r {
     display: flex;
     align-items: center;

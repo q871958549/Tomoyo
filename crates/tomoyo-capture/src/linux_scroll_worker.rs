@@ -18,6 +18,7 @@ pub(crate) struct Snapshot {
     pub light: bool,
     pub automatic: bool,
     pub limit: bool,
+    pub alignment_lost: bool,
     pub offline: bool,
     pub alert_until: Option<Instant>,
     pub note: Option<(String, Instant)>,
@@ -83,10 +84,11 @@ impl Worker {
             light: c.is_light_content(),
             automatic: self.auto.enabled,
             limit: s.limit_hit,
+            alignment_lost: c.alignment_lost,
             offline: self.offline,
             alert_until: s.alert_until,
             note: s.note.clone(),
-            metrics: format_scroll_metrics(c.axis, c.frames, c.width, c.height),
+            metrics: format_scroll_metrics(c),
         }
     }
 

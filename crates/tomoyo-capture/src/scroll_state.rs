@@ -10,6 +10,7 @@ use crate::scroll_hud::{
     send_scroll_key_fallback, send_scroll_wm_wheel, set_scroll_key_hook_paused, HudBtn, HudCmd,
 };
 use crate::scroll_preview::LivePreviewStrip;
+use crate::scroll_preview_core::guidance::{alignment_hint, distributed_change};
 use crate::stitch::{frame_changed_ratio, ScrollAxis, StitchCanvas, StitchOutcome};
 use tomoyo_core::dwrite::DWriteFont;
 use windows::Win32::Foundation::HWND;
@@ -75,7 +76,7 @@ impl Drop for ScrollState {
 
 impl ScrollState {
     pub(crate) fn rebuild_btns(&mut self) {
-        self.btns = build_hud_buttons(self.canvas.axis, self.auto_scroll, self.canvas.can_undo());
+        self.btns = build_hud_buttons(self.canvas.axis, self.auto_scroll, self.canvas.can_undo(), self.hud_rect.w);
     }
 
     pub(crate) fn stop_auto(&mut self, hwnd: HWND, hint: &'static str) {
@@ -95,12 +96,18 @@ impl ScrollState {
                 if delta_px < extent / 7 { self.wheel_delta = (self.wheel_delta + 120).min(360); }
                 else if delta_px > extent * 45 / 100 { self.wheel_delta = (self.wheel_delta - 120).max(120); }
                 log_scroll_event(&format!("append +{}px ({} frames) wd={}", delta_px, self.canvas.frames, self.wheel_delta));
-                if self.auto_scroll { self.status_hint = HINT_AUTO; }
+                self.status_hint = if self.auto_scroll { HINT_AUTO } else { HINT_MANUAL };
                 self.rebuild_btns();
                 if let Some(p) = self.preview.as_mut() { p.redraw(&self.canvas, self.font.as_ref()); }
                 unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
             }
-            StitchOutcome::LimitReached => { self.stop_auto(hwnd, "已达最大高度 · 可复制"); }
+            StitchOutcome::LimitReached => { self.stop_auto(hwnd, "已达长度上限 · 可复制"); }
+            StitchOutcome::Unchanged if distributed_change(&self.last_stitched, frame, self.region.w as u32, self.region.h as u32, self.canvas.axis) => {
+                // Do not send another wheel step into a genuine gap.
+                self.canvas.alignment_lost = true;
+                self.stop_auto(hwnd, alignment_hint(self.canvas.axis));
+                if let Some(p) = self.preview.as_mut() { p.redraw(&self.canvas, self.font.as_ref()); }
+            }
             StitchOutcome::Unchanged => if self.auto_scroll {
                 let moved = frame_changed_ratio(&self.last_stitched, frame, self.region.w as u32, self.region.h as u32) > 0.0003;
                 if !moved {
@@ -164,8 +171,8 @@ impl ScrollState {
             HudCmd::Undo => {
                 if self.canvas.undo_last() {
                     let prev = self.canvas.prev_frame_slice().to_vec();
-                    self.last_stitched = prev.clone();
-                    self.last_raw = prev;
+                    self.last_stitched = prev;
+                    self.settle_ticks = 0;
                     self.status_hint = "已撤销上一帧";
                     self.rebuild_btns();
                     if let Some(p) = self.preview.as_mut() { p.redraw(&self.canvas, self.font.as_ref()); }

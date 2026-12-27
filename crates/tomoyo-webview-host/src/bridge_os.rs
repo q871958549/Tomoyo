@@ -97,46 +97,9 @@ pub fn shell_open(target: &str) {
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn shell_open(_target: &str) {}
 
-#[cfg(windows)]
 pub fn set_clipboard_text(text: &str) {
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
-    };
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-    use windows::Win32::System::Ole::CF_UNICODETEXT;
-
-    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    let byte_len = wide.len() * 2;
-    unsafe {
-        if OpenClipboard(None).is_err() {
-            return;
-        }
-        let _ = EmptyClipboard();
-        if let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, byte_len) {
-            let ptr = GlobalLock(hmem) as *mut u16;
-            if !ptr.is_null() {
-                std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
-                let _ = GlobalUnlock(hmem);
-                let _ = SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(hmem.0)));
-            }
-        }
-        let _ = CloseClipboard();
-    }
+    let _ = crate::result_actions::copy(text, None);
 }
-
-#[cfg(target_os = "linux")]
-pub fn set_clipboard_text(text: &str) {
-    unsafe extern "C" {
-        fn tomoyo_wv_set_clipboard(text: *const std::ffi::c_char);
-    }
-    if let Ok(cs) = std::ffi::CString::new(text) {
-        unsafe { tomoyo_wv_set_clipboard(cs.as_ptr()); }
-    }
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
-pub fn set_clipboard_text(_text: &str) {}
 
 pub fn spawn_settings_center(target: &str, notify_hwnd: Option<isize>) {
     #[cfg(windows)]

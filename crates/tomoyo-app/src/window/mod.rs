@@ -150,6 +150,7 @@ pub struct AppShell {
     pub(super) hotkey_conflict: Option<String>,
     pub(super) hotkeys_paused: bool,
     pub(super) hotkeys_auto_yielded: bool,
+    pub(super) host_toggle_registered: bool,
     pub(super) hotkey_ctx: tomoyo_core::HotkeyContextState,
     pub(super) plugin_hotkeys: Vec<tomoyo_plugin_host::ActivePluginHotkey>,
     pub(super) tray_plugin_actions: Vec<tomoyo_plugin_host::ActivePluginTrayAction>,

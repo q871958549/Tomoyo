@@ -56,6 +56,7 @@ fn stitches_sparse_white_settings_window_with_fixed_sidebar_without_duplication(
     assert_eq!(cv.push_frame(&f2, 304, 220), StitchOutcome::Appended { delta_px: 72 });
     assert_eq!(cv.push_frame(&f2, 304, 220), StitchOutcome::Unchanged);
     assert_eq!(cv.height, 364);
+    assert_eq!(cv.added_extent(), 144);
     assert_eq!(cv.bgra[((230 * 304 + 20) * 4) as usize], 255);
 }
 
@@ -74,6 +75,7 @@ fn stitches_horizontal_scroll_accurately() {
     assert_eq!(ch.push_frame(&crop(64), 200, 180), StitchOutcome::Appended { delta_px: 64 });
     assert_eq!(ch.push_frame(&crop(128), 200, 180), StitchOutcome::Appended { delta_px: 64 });
     assert_eq!(ch.width, 328);
+    assert_eq!(ch.added_extent(), 128);
 }
 
 #[test]
@@ -185,6 +187,7 @@ fn undo_last_restores_vertical_and_horizontal_canvas_cleanly() {
     assert!(!cv.can_undo());
     assert_eq!((cv.width, cv.height, cv.frames), (280, 240, 1));
     assert_eq!(cv.bgra, f0);
+    assert_eq!(cv.added_extent(), 0);
 
     let hdoc = sparse_white_settings_doc(500, 160);
     let hcrop = |x0: u32| -> Vec<u8> {
@@ -201,6 +204,7 @@ fn undo_last_restores_vertical_and_horizontal_canvas_cleanly() {
     assert!(ch.undo_last());
     assert_eq!((ch.width, ch.height, ch.frames), (200, 160, 1));
     assert_eq!(ch.bgra, hf0);
+    assert_eq!(ch.added_extent(), 0);
 }
 
 fn fill_box(buf: &mut [u8], w: u32, x0: u32, y0: u32, x1: u32, y1: u32, c: u8) {

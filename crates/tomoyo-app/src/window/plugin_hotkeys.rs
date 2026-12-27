@@ -152,6 +152,7 @@ pub(super) fn execute_plugin_tray_action(app: &mut AppShell, idx: usize) {
     let Some(act) = app.tray_plugin_actions.get(idx).cloned() else {
         return;
     };
+    app.prepare_local_capture(&act.plugin_id, &act.action_id);
     if !act.trigger_query.trim().is_empty() {
         app.show_launcher_with_query(Some(&act.trigger_query));
         return;
@@ -180,6 +181,7 @@ pub(super) fn handle_plugin_hotkey(app: &mut AppShell, id: i32) {
     let Some(hk) = app.plugin_hotkeys.get(idx).cloned() else {
         return;
     };
+    app.prepare_local_capture(&hk.plugin_id, &hk.hotkey_id);
     if !hk.trigger_query.trim().is_empty() {
         app.show_launcher_with_query(Some(&hk.trigger_query));
         return;

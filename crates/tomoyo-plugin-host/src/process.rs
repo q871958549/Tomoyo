@@ -1,3 +1,7 @@
+#[cfg(target_os = "linux")]
+#[path = "process_linux.rs"]
+mod process_linux;
+
 pub(crate) use crate::process_resolve::resolve_command;
 
 use crate::job::JobGuard;
@@ -74,25 +78,10 @@ impl LivePluginProcess {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
         #[cfg(target_os = "linux")]
-        {
-            use std::os::unix::process::CommandExt;
-            unsafe {
-                cmd.pre_exec(|| {
-                    unsafe extern "C" {
-                        fn setpgid(pid: i32, pgid: i32) -> i32;
-                        fn prctl(option: i32, arg2: usize, arg3: usize, arg4: usize, arg5: usize) -> i32;
-                    }
-                    const PR_SET_PDEATHSIG: i32 = 1;
-                    const SIGKILL: usize = 9;
-                    let _ = setpgid(0, 0);
-                    let _ = prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0);
-                    Ok(())
-                });
-            }
-        }
-
-        let mut child = cmd
-            .spawn()
+        let child = process_linux::spawn(cmd);
+        #[cfg(not(target_os = "linux"))]
+        let child = cmd.spawn();
+        let mut child = child
             .map_err(|e| ProcessError::Spawn(format!("{resolved}: {e}")))?;
 
         let pid = child.id();

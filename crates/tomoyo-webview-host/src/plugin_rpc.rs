@@ -99,8 +99,6 @@ pub fn open_plugin_ui(plugin_id: &str, query: &str, notify_hwnd: Option<isize>) 
         &title,
         "--entry",
         &entry_path,
-        "--query",
-        &initial_query,
         "--theme",
         &theme,
         "--width",
@@ -120,7 +118,10 @@ pub fn open_plugin_ui(plugin_id: &str, query: &str, notify_hwnd: Option<isize>) 
     if let Some(h) = notify_hwnd {
         cmd.args(["--notify-hwnd", &h.to_string()]);
     }
-    cmd.spawn().is_ok()
+    if plugin_id == "dev.tomoyo.translate" && !initial_query.is_empty() {
+        return tomoyo_core::workbench_query::launch(&mut cmd, &initial_query).is_ok();
+    }
+    cmd.args(["--query", &initial_query]).spawn().is_ok()
 }
 
 /// Collects encrypted configured-state booleans (`"plugin:<id>:<key>" -> bool`) for all installed
@@ -190,6 +191,29 @@ pub fn handle_delete_secret(key: &str) -> String {
     }
 }
 
+fn note_title(text: &str) -> String {
+    let first = text.lines().next().unwrap_or_default().trim();
+    if let Some(heading) = first.strip_prefix("# ") { return heading.to_string(); }
+    first.chars().take(36).collect()
+}
+
+/// Only these workbenches expose an explicit "save to notes" button. The
+/// destination and action are native constants, never supplied by a web page.
+pub fn save_result_note(plugin_id: &str, id: &str, text: &str) -> String {
+    let text = text.trim();
+    let saved = matches!(plugin_id, "dev.tomoyo.translate" | "dev.tomoyo.ocr")
+        && !text.is_empty() && text.len() <= 120 * 1024
+        && TomoyoConfig::load_or_create().is_plugin_enabled("dev.tomoyo.notes")
+        && rpc_host().call_plugin_stdio("dev.tomoyo.notes", "create", json!({
+            "title": note_title(text),
+            "body": text, "source": plugin_id
+        })).is_ok_and(|v| v.get("ok").and_then(Value::as_bool) == Some(true));
+    json!({
+        "event": "result_action_done", "req_id": id,
+        "status": if saved { "saved" } else { "failed" }
+    }).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,5 +226,15 @@ mod tests {
         assert_eq!(v["req_id"], "rpc_1");
         assert_eq!(v["ok"], Value::Bool(false));
         assert!(v.get("event").is_none());
+    }
+
+    #[test]
+    fn note_heading_and_callers_are_preserved() {
+        let title = "A long Markdown heading that must not be cut off at 36 characters";
+        assert_eq!(note_title(&format!("# {title}\nBody")), title);
+        let bad = save_result_note("untrusted", "ref", "not a supported source");
+        let v: Value = serde_json::from_str(&bad).unwrap();
+        assert_eq!(v["status"], "failed");
+        assert_eq!(v["req_id"], "ref");
     }
 }

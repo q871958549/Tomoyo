@@ -102,6 +102,9 @@ fn sanitize_model(raw: &str) -> String {
 }
 
 pub fn tomoyo_data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("TOMOYO_DATA_DIR").filter(|v| !v.is_empty()) {
+        return PathBuf::from(dir);
+    }
     #[cfg(windows)]
     {
         if let Ok(local) = std::env::var("LOCALAPPDATA") {

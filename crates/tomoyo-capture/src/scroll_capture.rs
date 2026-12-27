@@ -81,14 +81,15 @@ pub fn run_scroll_capture(
             w: GetSystemMetrics(SM_CXVIRTUALSCREEN), h: GetSystemMetrics(SM_CYVIRTUALSCREEN),
         };
         let region = ScreenRect { x: screen_x, y: screen_y, w, h };
-        let hud_placed = place_hud_outside(region, vscreen, HUD_W, HUD_H);
+        let (hud_w, hud_h) = crate::scroll_preview_core::guidance::hud_size(vscreen.w, HUD_W, HUD_H);
+        let hud_placed = place_hud_outside(region, vscreen, hud_w, hud_h);
         let hud_rect = hud_placed.rect;
 
         let mem_dc = CreateCompatibleDC(None);
         let bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: HUD_W, biHeight: -HUD_H, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0,
+                biWidth: hud_rect.w, biHeight: -hud_rect.h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0,
                 ..Default::default()
             },
             ..Default::default()
@@ -101,7 +102,7 @@ pub fn run_scroll_capture(
 
         let hud_hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, hud_cls, w!("Tomoyo Long Capture"), WS_POPUP,
-            hud_rect.x, hud_rect.y, HUD_W, HUD_H, None, None, Some(hinst.into()), None,
+            hud_rect.x, hud_rect.y, hud_rect.w, hud_rect.h, None, None, Some(hinst.into()), None,
         ).map_err(|e| format!("HUD window create failed: {e}"))?;
         sync_capture_exclusion(hud_hwnd, hud_placed.overlaps_region);
         apply_scroll_dwm(hud_hwnd, !is_light);
@@ -162,6 +163,10 @@ unsafe extern "system" fn hud_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_CAPTURE => {
+            if st.hovered.is_some() && cursor_pos().is_some_and(|(x, y)| !st.hud_rect.contains(x, y)) {
+                st.hovered = None;
+                unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+            }
             if let Some(frame) = capture_region_bgra(st.region.x, st.region.y, st.region.w, st.region.h) {
                 let changed = frame_changed_ratio(&st.last_raw, &frame, st.region.w as u32, st.region.h as u32);
                 if st.auto_scroll {
@@ -190,13 +195,18 @@ unsafe extern "system" fn hud_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 } else if changed > 0.0005 && st.settle_ticks < 3 {
                     st.last_raw = frame;
                     st.settle_ticks += 1;
-                } else if frame_changed_ratio(&st.last_stitched, &frame, st.region.w as u32, st.region.h as u32) > 0.0002 {
-                    st.last_raw = frame.clone();
+                } else if st.settle_ticks != 0 || changed > 0.0005 {
+                    // Settle each candidate once, including a rejected frame or a rollback.
+                    st.last_raw.copy_from_slice(&frame);
                     st.settle_ticks = 0;
-                    st.feed_settled_frame(hwnd, &frame);
-                } else {
-                    st.last_raw = frame;
-                    st.settle_ticks = 0;
+                    if frame_changed_ratio(&st.last_stitched, &frame, st.region.w as u32, st.region.h as u32) > 0.0002 {
+                        st.feed_settled_frame(hwnd, &frame);
+                    } else if st.canvas.alignment_lost {
+                        st.canvas.alignment_lost = false;
+                        st.status_hint = HINT_MANUAL;
+                        if let Some(p) = st.preview.as_mut() { p.redraw(&st.canvas, st.font.as_ref()); }
+                        unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+                    }
                 }
             }
             LRESULT(0)
@@ -225,9 +235,9 @@ unsafe extern "system" fn hud_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
-            paint_hud_canvas(st.dib_bits, st.font.as_ref(), &st.canvas, st.status_hint, st.auto_scroll, &st.btns, st.hovered);
+            paint_hud_canvas(st.dib_bits, st.hud_rect, st.font.as_ref(), &st.canvas, st.status_hint, st.auto_scroll, &st.btns, st.hovered);
             unsafe {
-                let _ = BitBlt(hdc, 0, 0, HUD_W, HUD_H, Some(st.mem_dc), 0, 0, SRCCOPY);
+                let _ = BitBlt(hdc, 0, 0, st.hud_rect.w, st.hud_rect.h, Some(st.mem_dc), 0, 0, SRCCOPY);
                 let _ = EndPaint(hwnd, &ps);
             }
             LRESULT(0)

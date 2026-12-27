@@ -191,6 +191,7 @@ impl AppCore {
     }
 
     pub(super) fn handle_plugin_hotkey(&mut self, hk: ActivePluginHotkey) {
+        self.prepare_local_capture(&hk.plugin_id, &hk.hotkey_id);
         if !hk.trigger_query.trim().is_empty() { self.show_launcher_with_query(Some(&hk.trigger_query)); return; }
         if hk.capture_selection {
             if !self.plugin_host.plugin_has_permission(&hk.plugin_id, Permission::SelectionRead) {
@@ -237,14 +238,9 @@ impl AppCore {
     pub(super) fn toggle_hotkeys_paused(&mut self) {
         let cfg = self.config.read().map(|c| c.clone()).unwrap_or_default();
         let paused = self.hotkeys.set_paused(!self.hotkeys.is_paused(), &cfg, &self.plugin_host);
-        self.refresh_tray_title();
+        self.hotkey_ctx.on_foreground_activated(if paused { None } else { crate::linux::hotkey_avoid::query_yield_target(false) });
         self.rebuild_tray_menu();
-        let msg = if paused {
-            self.lang.pick("已停用全部全局快捷键（托盘右键可随时恢复）", "All global hotkeys paused")
-        } else {
-            self.lang.pick("已恢复全部全局快捷键", "All global hotkeys resumed")
-        };
-        if self.is_visible() { self.show_toast(msg); }
+        if self.is_visible() { self.show_toast(&self.shortcut_context_line()); }
     }
 
     pub(super) fn handle_tray_update_click(&mut self) {
@@ -372,7 +368,6 @@ impl AppCore {
         );
         self.hotkeys.register_all(&cfg_clone, &self.plugin_host);
         self.sync_auto_yield_hotkeys();
-        self.refresh_tray_title();
         self.rebuild_tray_menu();
         if self.is_visible() { self.resize_to_fit(); self.dispatch_query(); }
     }

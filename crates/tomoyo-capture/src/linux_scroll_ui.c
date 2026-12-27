@@ -132,6 +132,16 @@ static gboolean panel_mot(GtkWidget *w, GdkEventMotion *ev, gpointer ud) {
     return FALSE;
 }
 
+// A stale hover hint used to mask the recovery instructions after a
+// direction change, even when the pointer was back over the page.
+static gboolean panel_leave(GtkWidget *w, GdkEventCrossing *ev, gpointer ud) {
+    (void)ev;
+    panel_win_t *p = (panel_win_t *)ud;
+    if (p && p->on_mouse && p->on_mouse(p->ctx, p->win_id, 5, -1, -1, 0) == 3)
+        gtk_widget_queue_draw(w);
+    return FALSE;
+}
+
 static gboolean panel_scroll(GtkWidget *w, GdkEventScroll *ev, gpointer ud) {
     (void)w;
     panel_win_t *p = (panel_win_t *)ud;
@@ -186,7 +196,7 @@ static void create_panel(panel_win_t *p) {
     if (vis) gtk_widget_set_visual(p->win, vis);
     gtk_widget_set_app_paintable(p->win, TRUE);
     p->da = gtk_drawing_area_new();
-    gint mask = GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK;
+    gint mask = GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK | GDK_LEAVE_NOTIFY_MASK;
     if (p->win_id == 1) mask |= GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK;
     gtk_widget_add_events(p->da, mask);
     gtk_container_add(GTK_CONTAINER(p->win), p->da);
@@ -196,6 +206,7 @@ static void create_panel(panel_win_t *p) {
     g_signal_connect(p->da, "motion-notify-event", G_CALLBACK(panel_mot), p);
     if (p->win_id == 1) g_signal_connect(p->da, "scroll-event", G_CALLBACK(panel_scroll), p);
     if (p->win_id == 0) {
+        g_signal_connect(p->da, "leave-notify-event", G_CALLBACK(panel_leave), p);
         g_signal_connect(p->win, "key-press-event", G_CALLBACK(panel_key), p);
         g_signal_connect(p->win, "delete-event", G_CALLBACK(panel_del), p);
     }

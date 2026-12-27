@@ -253,10 +253,8 @@ impl AppShell {
                     cfg_for_hk.suspend_hotkeys_in_fullscreen,
                     &cfg_for_hk.hotkey_excluded_apps,
                 );
-                if !self.hotkeys_auto_yielded {
-                    self.apply_registered_hotkeys();
-                }
-                self.sync_auto_yield_hotkeys();
+                // Rebind the switch itself even while the other keys are yielded.
+                self.sync_hotkey_context_from_fg(true);
             } else if avoidance_changed {
                 super::hotkey_avoid::sync_hotkey_avoidance(
                     cfg_for_hk.suspend_hotkeys_in_fullscreen,

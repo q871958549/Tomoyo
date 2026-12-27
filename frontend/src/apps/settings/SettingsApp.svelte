@@ -1,15 +1,15 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import tomoyoLogo from '../../assets/tomoyo-logo.png';
   import { hydrateSettingsInit, resetPluginConfigFields } from '../../lib/defaults';
   import { assignCoreHotkeyWithSwap, type CoreHotkeySlot } from '../../lib/hotkeys';
   import { applyThemeClass, applyTypographyFont, installErrorTelemetry, postHost, subscribeHost } from '../../lib/ipc';
   import { OFFICIAL_REPO, tr, type Lang } from '../../lib/i18n';
   import { computeDisabledPlugins, createSettingsState, dispatchSettingsHostEvent, isEditableKeyTarget, patchSuperPanelConfig, resolveInitialRoutePlan, syncCaptureToolHotkeys } from '../../lib/settingsOps';
-  import { formatSearchHitPath, searchSettingsEntries, type SettingSearchEntry, type SettingsTabId } from '../../lib/settings_search';
+  import { revealSetting, type SettingSearchEntry, type SettingsTabId } from '../../lib/settings_search';
   import type { CaptureToolHotkeys, CustomFilterTab, McpServerEntry, ReleaseInfo, SnippetEntry, TomoyoConfig, UpdateStatus, WorkflowDef } from '../../lib/types';
   import Icon from '../../lib/ui/Icon.svelte'; import type { IconName } from '../../lib/ui/iconNodes';
-  import Input from '../../lib/ui/Input.svelte'; import Segmented from '../../lib/ui/Segmented.svelte';
+  import SettingsSearch from './SettingsSearch.svelte'; import Segmented from '../../lib/ui/Segmented.svelte';
   import AppearanceTab from './AppearanceTab.svelte'; import FlowsTab from './FlowsTab.svelte'; import GeneralTab from './GeneralTab.svelte';
   import HotkeysTab from './HotkeysTab.svelte'; import LogsTab from './LogsTab.svelte'; import PluginsTab from './PluginsTab.svelte';
   import SearchClipTab from './SearchClipTab.svelte'; import StoreTab, { type StoreQueryParams } from './StoreTab.svelte';
@@ -29,8 +29,7 @@
   let activeTab = $state<SettingsTabId>('core'), subCore = $state('general'), subSearch = $state('indexing');
   let subFlows = $state('flows'), subPlugins = $state('installed'), subSystem = $state('updates');
   let expandedPlugin = $state<string | null>(null);
-  let searchQuery = $state(''), searchIdx = $state(0), searchInputEl = $state<HTMLInputElement | undefined>(undefined);
-  let searchHits = $derived(searchSettingsEntries(searchQuery, 8));
+  let searchBox: SettingsSearch;
   let pluginUpdateCount = $derived(st.plugins.filter((p) => p.update_available).length);
   let lang = $derived<Lang>(st.cfg.language === 'en' ? 'en' : 'zh');
   let checkStartedAt = 0, manualUpdateCheck = false, checkTimer: ReturnType<typeof setTimeout> | null = null;
@@ -111,9 +110,7 @@
       if (!st.updateStatus || Math.floor(Date.now() / 1000) - (st.updateStatus.checked_at_unix || 0) > 300) checkUpdatesNow(false);
     }
   }
-
-  function applySearchHit(hit: SettingSearchEntry) {
-    searchQuery = ''; searchIdx = 0;
+  function applySearchHit(hit: Pick<SettingSearchEntry, 'id' | 'tab' | 'sub' | 'pluginId'>) {
     if (hit.sub) {
       if (hit.tab === 'core') subCore = hit.sub;
       else if (hit.tab === 'search') subSearch = hit.sub;
@@ -126,16 +123,7 @@
       expandedPlugin = m ? m.id : null;
     }
     switchTab(hit.tab);
-    document.querySelector('.scroll')?.scrollTo?.(0, 0);
-  }
-
-  function onSearchKeyDown(e: KeyboardEvent) {
-    if (e.key === 'ArrowDown' && searchHits.length) { e.preventDefault(); searchIdx = (searchIdx + 1) % searchHits.length; }
-    else if (e.key === 'ArrowUp' && searchHits.length) { e.preventDefault(); searchIdx = (searchIdx - 1 + searchHits.length) % searchHits.length; }
-    else if (e.key === 'Enter' && searchHits.length) { e.preventDefault(); applySearchHit(searchHits[searchIdx] ?? searchHits[0]!); }
-    else if (e.key === 'Escape') {
-      if (searchQuery) { e.preventDefault(); e.stopPropagation(); searchQuery = ''; searchIdx = 0; } else searchInputEl?.blur();
-    }
+    void tick().then(() => revealSetting(hit.id));
   }
 
   function applyInitialRoute(route: string) {
@@ -207,24 +195,22 @@
     }));
 
     const onKey = (e: KeyboardEvent) => {
-      if (!e.defaultPrevented && !isEditableKeyTarget(e.target) && ((e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) || ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f'))) {
-        e.preventDefault(); searchInputEl?.focus(); searchInputEl?.select(); return;
+      if (e.isComposing || e.keyCode === 229) return;
+      if (!e.defaultPrevented && ((!isEditableKeyTarget(e.target) && e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) || ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f'))) {
+        e.preventDefault(); searchBox.focus(); return;
       }
       if (e.key !== 'Escape' || e.defaultPrevented) return;
-      if (searchQuery.trim()) { e.preventDefault(); searchQuery = ''; searchIdx = 0; }
+      if (searchBox.dismiss()) e.preventDefault();
       else if (activeTab === 'plugins' && subPlugins === 'installed' && expandedPlugin) expandedPlugin = null;
       else postHost({ cmd: 'close' });
     };
-    const onDown = (e: MouseEvent) => { if (searchQuery && !(e.target as HTMLElement | null)?.closest?.('[data-settings-search]')) { searchQuery = ''; searchIdx = 0; } };
     window.addEventListener('keydown', onKey);
-    window.addEventListener('mousedown', onDown);
     return () => {
       unsub();
       if (checkTimer) clearTimeout(checkTimer);
       if (saveTimer) clearTimeout(saveTimer);
       if (hkTimer) clearTimeout(hkTimer);
       window.removeEventListener('keydown', onKey);
-      window.removeEventListener('mousedown', onDown);
       delete g.__TOMOYO_NAVIGATE_ROUTE__;
     };
   });
@@ -268,24 +254,12 @@
     <main class="main">
       <div class="scroll">
         <div class="container">
-          <div class="side-search" style="margin-bottom:14px" data-settings-search>
-            <Input bind:inputEl={searchInputEl} bind:value={searchQuery} type="search" size="sm" placeholder={lang === 'en' ? 'Search settings, hotkeys, plugins… (/ or Ctrl+F)' : '搜索全部设置项、快捷键、插件…（按 / 或 Ctrl+F 直达）'} oninput={() => (searchIdx = 0)} onkeydown={onSearchKeyDown} />
-            {#if searchQuery.trim()}
-              <div class="hit-pop" role="listbox">
-                {#if !searchHits.length}<div class="t-desc" style="padding:8px 10px">{lang === 'en' ? 'No matching settings' : '未找到匹配的设置项'}</div>
-                {:else}{#each searchHits as hit, idx (hit.id)}
-                  <button role="option" aria-selected={idx === searchIdx} data-search-hit={hit.id} class="hit-item {idx === searchIdx ? 'is-sel' : ''}" onmouseenter={() => (searchIdx = idx)} onclick={() => applySearchHit(hit)}>
-                    <span>{lang === 'en' ? hit.en : hit.zh}</span><span class="t-pill">{formatSearchHitPath(hit, lang)}</span>
-                  </button>
-                {/each}{/if}
-              </div>
-            {/if}
-          </div>
+          <SettingsSearch bind:this={searchBox} {st} {lang} onPick={applySearchHit} />
 
           {#if activeTab === 'core'}
             {@render subSeg(subCore, [{ value: 'general', label: tr(lang, 'nav_general') }, { value: 'appearance', label: tr(lang, 'nav_appearance') }], (v) => (subCore = v))}
             {#if subCore === 'general'}
-              <GeneralTab {st} {lang} platform={init.platform} {onLanguageChange} {onAutostartChange} onToggleSyncPreview={toggleSyncPreview} onRefreshSyncPreview={requestSyncPreview} onRestoreSnapshot={restoreSyncSnapshot} onJumpDoctor={() => switchTab('hotkeys')} onSave={scheduleSave} />
+              <GeneralTab {st} {lang} platform={init.platform} {onLanguageChange} {onAutostartChange} onToggleSyncPreview={toggleSyncPreview} onRefreshSyncPreview={requestSyncPreview} onRestoreSnapshot={restoreSyncSnapshot} onJumpDoctor={() => applySearchHit({ tab: 'hotkeys', id: 'hk_diag' })} onSave={scheduleSave} />
             {:else}
               <AppearanceTab bind:cfg={st.cfg} {lang} systemFonts={st.systemFonts} onFontsUpdated={(list) => (st.systemFonts = list)} {onThemePick} onSave={scheduleSave} />
             {/if}
@@ -303,7 +277,7 @@
               {@render subSeg(subPlugins, [{ value: 'installed', label: lang === 'en' ? 'Modules & Plugins' : '已安装与插件设置' }, { value: 'store', label: tr(lang, 'nav_store') }], (v) => { subPlugins = v; if (v === 'store' && !st.storeLoaded) { st.storeLoaded = true; fetchStore(); } })}
             {/if}
             {#if subPlugins === 'installed'}
-              <PluginsTab {st} {lang} officialIcons={init.official_icons || {}} pluginsDir={init.plugins_dir} expandedId={expandedPlugin} onCheckHealth={checkPluginHealth} onToggleExpand={(id) => (expandedPlugin = id)} {onTogglePlugin} {onUpdatePluginConfig} {onResetPluginConfig} onJumpHotkeys={() => switchTab('hotkeys')} />
+              <PluginsTab {st} {lang} officialIcons={init.official_icons || {}} pluginsDir={init.plugins_dir} expandedId={expandedPlugin} onCheckHealth={checkPluginHealth} onToggleExpand={(id) => (expandedPlugin = id)} {onTogglePlugin} {onUpdatePluginConfig} {onResetPluginConfig} onJumpHotkeys={() => applySearchHit({ tab: 'hotkeys', id: 'hk_diag' })} />
             {:else}
               <StoreTab {st} {lang} onQuery={fetchStore} onInspectDetail={inspectStoreDetail} onInstall={runStoreInstall} />
             {/if}
@@ -321,7 +295,7 @@
       <footer class="bottom-bar">
         {#if conflictSlots.length > 0}
           {@const c0 = conflictSlots[0]!}
-          <button id="toast" class="conflict-bar-btn" onclick={() => switchTab('hotkeys')}>
+          <button id="toast" class="conflict-bar-btn" onclick={() => applySearchHit({ tab: 'hotkeys', id: 'hk_diag' })}>
             ⚠ {conflictSlots.length === 1
               ? (lang === 'en' ? `${c0.label} ${c0.st?.spec} conflict · Fix →` : `${c0.label}快捷键 ${c0.st?.spec} 冲突 · 点击定位 →`)
               : (lang === 'en' ? `${conflictSlots.length} conflicts (${c0.label} ${c0.st?.spec}) · Fix →` : `${conflictSlots.length} 项快捷键冲突（${c0.label} ${c0.st?.spec} 等）· 点击修复 →`)}
@@ -342,8 +316,12 @@
   :global(.adv-sum::before) { content: "▸"; color: var(--muted); } :global(details[open] > .adv-sum::before) { content: "▾"; color: var(--accent); }
   :global(.adv-sum-left) { display: flex; align-items: center; gap: 7px; flex: 1; } :global(.adv-body) { padding: 12px 16px; border-top: 1px solid var(--border); }
   :global(.adv-sub) { border: 1px solid var(--border); border-radius: 9px; background: var(--canvas); } :global(.adv-sub > .adv-sum) { padding: 8px 12px; font-size: 12.5px; font-weight: 500; }
-  :global(.side-search .hit-item), :global(.cap-cell), :global(.tpl-foot), :global(.sync-snap-row) { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  :global(.side-search .hit-item.is-sel) { background: var(--accent-soft); color: var(--accent); }
+  :global(.cap-cell), :global(.tpl-foot), :global(.sync-snap-row) { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  @media (max-width: 760px) {
+    .sidebar { width: 155px; } .scroll { padding: 12px; }
+    :global(.slot-head), :global(.slot-head .row-actions), :global(.slot-head .t-hk-row) { flex-wrap: wrap; }
+    .container :global(.cap-grid) { grid-template-columns: minmax(0, 1fr); }
+  }
   :global(.cap-grid), :global(.tpl-grid) { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   :global(.cap-cell), :global(.sync-diff-row), :global(.sync-snap-row) { padding: 5px 9px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface); }
   :global(.cap-inp) { width: 70px; height: 24px; text-align: center; border-radius: 5px; border: 1px solid var(--border-strong); background: var(--canvas); font: 600 11.5px var(--font-mono); outline: none; }

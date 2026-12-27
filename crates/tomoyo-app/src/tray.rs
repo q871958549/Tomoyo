@@ -9,8 +9,8 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject, HBITMAP};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_REALTIME, NIF_TIP,
+    NIIF_NOSOUND, NIIF_RESPECT_QUIET_TIME, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateIconIndirect, DestroyIcon, LoadImageW, SendMessageW, HICON, ICONINFO, ICON_BIG,
@@ -89,6 +89,23 @@ impl TrayIcon {
         }
     }
 
+    /// Realtime only: a stale switch hint should never queue up after quiet
+    /// hours. Empty text dismisses our previous hint before a screenshot.
+    pub fn show_context_hint(&self, status: &str) {
+        if !self.installed { return; }
+        let mut data = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.hwnd,
+            uID: 1,
+            uFlags: NIF_INFO | NIF_REALTIME,
+            dwInfoFlags: NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME,
+            ..Default::default()
+        };
+        for (dst, ch) in data.szInfoTitle.iter_mut().zip("Tomoyo".encode_utf16()) { *dst = ch; }
+        for (dst, ch) in data.szInfo.iter_mut().zip(status.encode_utf16().take(255)) { *dst = ch; }
+        unsafe { let _ = Shell_NotifyIconW(NIM_MODIFY, &data); }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn show_context_menu(
         &self,
@@ -98,14 +115,14 @@ impl TrayIcon {
         font_regular: &str,
         font_medium: &str,
         hotkeys_paused: bool,
+        context: &str,
+        main_hk: Option<&str>,
         super_panel_hotkey: Option<&str>,
         update_info: Option<(&str, bool)>,
         plugin_actions: &[tomoyo_plugin_host::ActivePluginTrayAction],
     ) -> Option<u32> {
         let hk_label = crate::renderer::format_tray_hotkey_toggle_label(lang, hotkeys_paused);
         let upd_label = crate::renderer::format_tray_update_label(lang, update_info);
-        let main_hk = (!hotkeys_paused && !self.hotkey_label.is_empty())
-            .then_some(self.hotkey_label.as_str());
         let mut entries = vec![
             PopupEntry::item(MENU_ID_SHOW, lang.pick("显示 Tomoyo", "Show Tomoyo"), main_hk, false),
             PopupEntry::item(
@@ -118,9 +135,12 @@ impl TrayIcon {
         if !plugin_actions.is_empty() {
             entries.push(PopupEntry::Separator);
             for (idx, act) in plugin_actions.iter().enumerate() {
+                let label = if act.plugin_id == tomoyo_core::PLUGIN_CAPTURE && act.action_id == "run_region" {
+                    lang.pick("区域截图 · 仅这一次截本机", "Region · Capture this PC once")
+                } else { act.label.as_str() };
                 entries.push(PopupEntry::item(
                     MENU_ID_PLUGIN_TRAY_BASE + idx as u32,
-                    &act.label,
+                    label,
                     None,
                     false,
                 ));
@@ -128,6 +148,7 @@ impl TrayIcon {
         }
         entries.extend([
             PopupEntry::Separator,
+            PopupEntry::item_disabled(0, context, None, true),
             PopupEntry::item(MENU_ID_TOGGLE_HOTKEYS, hk_label, None, hotkeys_paused),
             PopupEntry::item(
                 MENU_ID_SETTINGS,

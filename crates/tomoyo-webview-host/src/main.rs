@@ -38,6 +38,7 @@ mod linux_ipc;
 mod linux_workers;
 mod mcp_ops;
 mod plugin_rpc;
+mod result_actions;
 mod shim_js;
 #[cfg(windows)]
 mod single_instance;
@@ -186,7 +187,11 @@ fn parse_args() -> LaunchArgs {
             }
         }),
         entry,
-        query: val("--query").unwrap_or_default(),
+        query: val("--query").unwrap_or_else(|| {
+            if !args.iter().any(|s| s == "--query-stdin") { return String::new(); }
+            tomoyo_core::workbench_query::read(std::io::stdin().lock())
+                .unwrap_or_else(|_| std::process::exit(2))
+        }),
         width: val("--width")
             .and_then(|s| s.parse().ok())
             .unwrap_or(if settings_mode { 960 } else { 860 }),

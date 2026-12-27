@@ -117,3 +117,39 @@ fn if_contains_fallback_and_pin_to_super_panel_work() {
     assert!(written.is_file());
     let _ = std::fs::remove_dir_all(&tmp_root);
 }
+
+#[test]
+fn translation_handoff_never_treats_stale_clipboard_as_ocr_or_translation() {
+    let mut flow = default_workflows().into_iter().find(|f| f.id == "shot_ocr_tr").unwrap();
+    // A saved v4.0 template may still contain copy and toast after the handoff.
+    for kind in [FlowStepKind::CopyText, FlowStepKind::PasteText, FlowStepKind::Toast, FlowStepKind::LlmTransform] {
+        flow.steps.push(FlowStep { kind, value: "should not run".into() });
+    }
+    for input in ["", "old input"] {
+        let plan = run_flow_pipeline_with_llm(&flow, input, "sentinel", |_, _| panic!("unexpected network step")).unwrap();
+        assert_eq!(plan.capture_mode.as_deref(), Some("translate"));
+        assert!(plan.final_text.is_empty() && plan.copy_text.is_none() && plan.toast.is_none());
+        assert!(!plan.paste_after_hide);
+    }
+}
+
+#[test]
+fn only_stock_capture_templates_are_relabelled_on_upgrade() {
+    let mut old = WorkflowDef {
+        id: "tpl_shot_ocr_zh_2".into(), name: "截图识字并译成中文 #2".into(),
+        description: "框选屏幕 → 离线 OCR 识字 → 自动拉起中文翻译与复制通知".into(),
+        keyword: "custom".into(), hotkey: "Alt+Shift+S".into(), enabled: false, pin_to_super_panel: true,
+        steps: vec![
+            FlowStep { kind: FlowStepKind::CaptureTranslate, value: String::new() },
+            FlowStep { kind: FlowStepKind::CopyText, value: String::new() },
+            FlowStep { kind: FlowStepKind::Toast, value: "已完成截图识字并打开中文翻译".into() },
+        ],
+    };
+    let mut expected = old.clone();
+    expected.steps.truncate(1);
+    expected.name = "截图识字，打开翻译 #2".into();
+    expected.description = "框选后离线识字，再打开翻译。自行选择复制原文或译文。".into();
+    assert_eq!(sanitize_workflows(vec![old.clone()]), vec![expected]);
+    old.steps[1].value = "custom".into();
+    assert_eq!(sanitize_workflows(vec![old.clone()]), vec![old]);
+}

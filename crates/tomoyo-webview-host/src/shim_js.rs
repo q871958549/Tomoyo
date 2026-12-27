@@ -244,7 +244,7 @@ pub fn build_init_script(
 
   window.addEventListener('DOMContentLoaded', () => {{
     applyFontUi();
-    const payload = {{ code: PLUGIN_ID, type: 'text', payload: INITIAL_QUERY }};
+    const payload = {{ code: PLUGIN_ID, type: 'text', payload: INITIAL_QUERY, initial: true }};
     _readyHandlers.forEach(fn => {{ try {{ fn(); }} catch (e) {{ console.error(e); }} }});
     _enterHandlers.forEach(fn => {{ try {{ fn(payload); }} catch (e) {{ console.error(e); }} }});
   }});

@@ -24,6 +24,23 @@ fn primary_enter_hint(lang: Lang, item: Option<&ResultItem>) -> &'static str {
     }
 }
 
+/// The keycap and both text renderers must reserve exactly the same width.
+pub(crate) fn selected_action(lang: Lang, item: &ResultItem, compact: bool) -> (&'static str, f32) {
+    let Some(action) = item.actions.first() else { return ("—", 32.0); };
+    let hint = match &action.kind {
+        ActionKind::InternalCommand { command: InternalCommandKind::RunFlow { .. } } => lang.pick("↵ 运行流程", "↵ Run flow"),
+        ActionKind::LaunchPath { .. } if !compact && item.category == ResultCategory::File => lang.pick("↵ 打开文件", "↵ Open file"),
+        ActionKind::CopyText { .. } | ActionKind::CopyImage { .. } => primary_enter_hint(lang, Some(item)),
+        ActionKind::FillQuery { .. } if action.id == "file_examples" => lang.pick("↵ 看示例", "↵ Examples"),
+        ActionKind::FillQuery { .. } => lang.pick("↵ 填入", "↵ Fill"),
+        ActionKind::FocusWindow { .. } => lang.pick("↵ 切换", "↵ Switch"),
+        ActionKind::SystemCommand { .. } => lang.pick("↵ 执行", "↵ Run"),
+        ActionKind::OpenUrl { .. } | ActionKind::LaunchPath { .. } | ActionKind::OpenWebView { .. } => lang.pick("↵ 打开", "↵ Open"),
+        _ => return ("Enter", 44.0),
+    };
+    (hint, if hint.chars().count() > 5 && (lang == Lang::Zh || hint.len() > 10) { 86.0 } else { 62.0 })
+}
+
 fn item_has_workbench_upgrade(item: &ResultItem) -> bool {
     if item.actions.iter().any(|a| {
         matches!(
@@ -103,7 +120,10 @@ pub fn build_contextual_footer_hints(
     }
 
     let mut hints = Vec::with_capacity(MAX_FOOTER_HINTS);
-    push_hint(&mut hints, primary_enter_hint(lang, selected_item));
+    if let Some(item) = selected_item.filter(|i| !i.actions.is_empty()) {
+        let (key, _) = selected_action(lang, item, false);
+        push_hint(&mut hints, if key == "Enter" { lang.pick("↵ 执行", "↵ Run") } else { key });
+    }
 
     if has_workbench {
         push_hint(&mut hints, lang.pick("Ctrl+E 独立窗编辑", "Ctrl+E Workbench"));
@@ -211,6 +231,20 @@ mod tests {
                 body: "Body".into(),
             }),
         }
+    }
+
+    #[test]
+    fn selected_row_labels_reflect_the_actual_action() {
+        let mut row = dummy_item("builtin.flows", ResultCategory::System, &["flow"], false);
+        row.actions[0].kind = ActionKind::InternalCommand {
+            command: InternalCommandKind::RunFlow { flow_id: "clean".into(), input: String::new() },
+        };
+        assert_eq!(selected_action(Lang::Zh, &row, false).0, "↵ 运行流程");
+        assert!(build_contextual_footer_hints(Lang::Zh, "cmd", Some(&row), false, false, false).starts_with("↵ 运行流程"));
+        row.actions[0].kind = ActionKind::FillQuery { query: "f ".into() };
+        assert_eq!(selected_action(Lang::En, &row, true).0, "↵ Fill");
+        row.actions.clear();
+        assert_eq!(selected_action(Lang::Zh, &row, true).0, "—");
     }
 
     #[test]

@@ -77,7 +77,7 @@
 <div class="tab-head"><h2>{tr(lang, 'h_appearance')}</h2><p class="tab-lead">{tr(lang, 'lead_appearance')}</p></div>
 
 <div class="t-card">
-  <div class="t-row col-row">
+  <div class="t-row col-row" data-setting="theme">
     <div class="t-label">{tr(lang, 'lbl_theme')}</div>
     <div class="thm-grid">
       {#each themes as th}
@@ -113,19 +113,19 @@
       {/each}
     </div>
   </div>
-  <SettingRow label={t('字体选择', 'Font Family')} desc={t('可搜索已装字体', 'Search installed fonts')}>
+  <SettingRow setting="font" label={t('字体选择', 'Font Family')} desc={t('可搜索已装字体', 'Search installed fonts')}>
     <Select value={typo.font_family} options={fontOpts} searchable={true} align="right" minWidth="248px" onchange={(v) => setTypo({ font_family: v })} />
   </SettingRow>
   {#each [{ l: t('标题粗细', 'Title Weight'), o: wOpts, v: typo.title_weight, k: 'title_weight' as const }, { l: t('副标题粗细', 'Subtitle Weight'), o: wOpts.slice(0, 4), v: typo.subtitle_weight, k: 'subtitle_weight' as const }, { l: t('标题字号', 'Title Size'), o: sOpts, v: typo.title_size, k: 'title_size' as const }] as r}
-    <SettingRow label={r.l}><Segmented options={r.o} value={String(r.v)} onchange={(v) => setTypo({ [r.k]: Number(v) })} /></SettingRow>
+    <SettingRow setting={r.k === 'title_size' ? 'font_size' : r.k === 'title_weight' ? 'font_weight' : undefined} label={r.l}><Segmented options={r.o} value={String(r.v)} onchange={(v) => setTypo({ [r.k]: Number(v) })} /></SettingRow>
   {/each}
 </div>
 
 <div class="t-card" style="margin-top:14px">
-  <SettingRow label={tr(lang, 'lbl_width')} desc={tr(lang, 'desc_width')} slider={[cfg.window.width_dip, 520, 1600, 20]} format={(v) => `${v} px`} onslide={(v) => { cfg.window.width_dip = v; onSave(120); }} />
+  <SettingRow setting="win_size" label={tr(lang, 'lbl_width')} desc={tr(lang, 'desc_width')} slider={[cfg.window.width_dip, 520, 1600, 20]} format={(v) => `${v} px`} onslide={(v) => { cfg.window.width_dip = v; onSave(120); }} />
   <SettingRow label={tr(lang, 'lbl_rows')} desc={tr(lang, 'desc_rows')} slider={[cfg.window.max_visible_rows, 4, 18, 1]} format={(v) => (lang === 'en' ? `${v}` : `${v} 行`)} onslide={(v) => { cfg.window.max_visible_rows = v; cfg.window.custom_height_dip = null; onSave(120); }} />
   <SettingRow label={tr(lang, 'lbl_preview_w')} desc={tr(lang, 'desc_preview_w')} slider={[cfg.window.preview_width_dip, 220, 620, 10]} format={(v) => `${v} px`} onslide={(v) => { cfg.window.preview_width_dip = v; onSave(120); }} />
-  <SettingRow label={tr(lang, 'lbl_pos')} desc={cfg.window.custom_x !== null ? t(`已记忆(${cfg.window.custom_x},${cfg.window.custom_y})`, `Saved(${cfg.window.custom_x},${cfg.window.custom_y})`) : tr(lang, 'pos_auto')}>
+  <SettingRow setting="win_pos" label={tr(lang, 'lbl_pos')} desc={cfg.window.custom_x !== null ? t(`已记忆(${cfg.window.custom_x},${cfg.window.custom_y})`, `Saved(${cfg.window.custom_x},${cfg.window.custom_y})`) : tr(lang, 'pos_auto')}>
     <button class="t-btn t-btn-secondary t-btn-sm" disabled={cfg.window.custom_x === null && (cfg.window.custom_height_dip ?? null) === null} onclick={() => { cfg.window.custom_x = null; cfg.window.custom_y = null; cfg.window.custom_height_dip = null; onSave(0); }}>{tr(lang, 'btn_reset_pos')}</button>
   </SettingRow>
 </div>

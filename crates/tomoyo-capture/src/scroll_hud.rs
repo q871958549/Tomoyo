@@ -75,19 +75,23 @@ pub(crate) struct HudBtn {
     pub accent: bool, pub active: bool, pub enabled: bool, pub danger: bool,
 }
 
-pub(crate) fn build_hud_buttons(axis: ScrollAxis, auto_scroll: bool, can_undo: bool) -> Vec<HudBtn> {
+pub(crate) fn build_hud_buttons(axis: ScrollAxis, auto_scroll: bool, can_undo: bool, width: i32) -> Vec<HudBtn> {
     let axis_lbl = scroll_axis_label(axis);
     let auto_lbl = scroll_auto_label(auto_scroll, false);
     let y = 36;
-    vec![
+    let mut buttons = vec![
         HudBtn { cmd: HudCmd::ToggleAxis, rect: ScreenRect { x: 10, y, w: 56, h: 28 }, label: axis_lbl, accent: false, active: true, enabled: true, danger: false },
         HudBtn { cmd: HudCmd::ToggleAuto, rect: ScreenRect { x: 72, y, w: 72, h: 28 }, label: auto_lbl, accent: false, active: auto_scroll, enabled: true, danger: false },
         HudBtn { cmd: HudCmd::Undo, rect: ScreenRect { x: 150, y, w: 50, h: 28 }, label: "撤销", accent: false, active: false, enabled: can_undo, danger: false },
         HudBtn { cmd: HudCmd::Save, rect: ScreenRect { x: 206, y, w: 50, h: 28 }, label: "保存", accent: false, active: false, enabled: true, danger: false },
         HudBtn { cmd: HudCmd::Pin, rect: ScreenRect { x: 262, y, w: 50, h: 28 }, label: "贴图", accent: false, active: false, enabled: true, danger: false },
-        HudBtn { cmd: HudCmd::Copy, rect: ScreenRect { x: 320, y, w: 114, h: 28 }, label: "复制完成", accent: true, active: false, enabled: true, danger: false },
+        HudBtn { cmd: HudCmd::Copy, rect: ScreenRect { x: 320, y, w: 114, h: 28 }, label: "复制长图", accent: true, active: false, enabled: true, danger: false },
         HudBtn { cmd: HudCmd::Cancel, rect: ScreenRect { x: 440, y, w: 36, h: 28 }, label: "✕", accent: false, active: false, enabled: true, danger: true },
-    ]
+    ];
+    if width < HUD_W {
+        crate::scroll_preview_core::guidance::wrap_buttons(buttons.iter_mut().map(|b| &mut b.rect), 4);
+    }
+    buttons
 }
 
 pub(crate) fn apply_scroll_dwm(hwnd: HWND, is_dark: bool) {
@@ -141,8 +145,9 @@ pub(crate) unsafe extern "system" fn frame_wndproc(
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_hud_canvas(
-    dib_bits: *mut u8,
+    dib_bits: *mut u8, hud: ScreenRect,
     font: Option<&DWriteFont>,
     canvas: &StitchCanvas,
     status_hint: &str,
@@ -152,8 +157,8 @@ pub(crate) fn paint_hud_canvas(
 ) {
     let is_light = canvas.is_light_content();
     let pal = theme_palette(is_light);
-    let dst = unsafe { std::slice::from_raw_parts_mut(dib_bits, (HUD_W * HUD_H * 4) as usize) };
-    surface_colors(dst, HUD_W, HUD_W, HUD_H, pal.bg, pal.border);
+    let dst = unsafe { std::slice::from_raw_parts_mut(dib_bits, (hud.w * hud.h * 4) as usize) };
+    surface_colors(dst, hud.w, hud.w, hud.h, pal.bg, pal.border);
 
     for b in btns {
         let hov = b.enabled && hovered == Some(b.cmd);
@@ -178,19 +183,20 @@ pub(crate) fn paint_hud_canvas(
         } else {
             AnnotColor(36, 40, 52)
         };
-        crate::overlay_icons::fill_rounded_rect_aa(dst, HUD_W, HUD_H, b.rect, 6.0, fill, 1.0);
+        crate::overlay_icons::fill_rounded_rect_aa(dst, hud.w, hud.h, b.rect, 6.0, fill, 1.0);
         if b.active && !b.accent {
-            crate::overlay_icons::stroke_rounded_rect_aa(dst, HUD_W, HUD_H, b.rect, 6.0, 1.0, pal.accent, if is_light { 0.85 } else { 0.75 });
+            crate::overlay_icons::stroke_rounded_rect_aa(dst, hud.w, hud.h, b.rect, 6.0, 1.0, pal.accent, if is_light { 0.85 } else { 0.75 });
         }
     }
 
     if let Some(font) = font {
-        let metrics = format_scroll_metrics(canvas.axis, canvas.frames, canvas.width, canvas.height);
-        draw_text(dst, HUD_W, HUD_H, font, pal.text, &metrics, RECT { left: 12, top: 8, right: 204, bottom: 28 }, DWriteAlign::Left);
+        let metrics = format_scroll_metrics(canvas);
+        draw_text(dst, hud.w, hud.h, font, pal.text, &metrics, RECT { left: 12, top: 8, right: 204, bottom: 28 }, DWriteAlign::Left);
         let hov_hint = hovered.map(|cmd| scroll_action_hint(cmd.to_shared(), canvas.axis, auto_scroll, false));
         let st_txt = resolve_scroll_status_text(hov_hint, Some(status_hint), auto_scroll);
         let st_col = if hovered.is_some() || auto_scroll { (pal.accent.0, pal.accent.1, pal.accent.2) } else { pal.muted };
-        draw_text(dst, HUD_W, HUD_H, font, st_col, st_txt, RECT { left: 206, top: 8, right: HUD_W - 12, bottom: 28 }, DWriteAlign::Right);
+        let (left, top, align) = if hud.w < HUD_W { (12, 28, DWriteAlign::Left) } else { (206, 8, DWriteAlign::Right) };
+        draw_text(dst, hud.w, hud.h, font, st_col, st_txt, RECT { left, top, right: hud.w - 12, bottom: top + 20 }, align);
         for b in btns {
             let col = if b.accent { (255, 255, 255) }
             else if b.danger { if is_light { (220, 38, 38) } else { (252, 165, 165) } }
@@ -198,7 +204,7 @@ pub(crate) fn paint_hud_canvas(
             else if b.active && is_light { (29, 78, 216) }
             else { pal.text };
             let rc = RECT { left: b.rect.x, top: b.rect.y, right: b.rect.right(), bottom: b.rect.bottom() };
-            draw_text(dst, HUD_W, HUD_H, font, col, b.label, rc, DWriteAlign::Center);
+            draw_text(dst, hud.w, hud.h, font, col, b.label, rc, DWriteAlign::Center);
         }
     }
 }

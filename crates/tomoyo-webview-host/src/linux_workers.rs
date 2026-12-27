@@ -331,6 +331,12 @@ pub fn dispatch_async_workers(act: HostAction, ch: &Arc<HostChannel>) {
             c.push(serde_json::json!({ "event": "hotkey_health", "health": tomoyo_core::load_hotkey_health() }).to_string());
         });
     }
+    if let Some((id, text)) = act.async_result_note {
+        let c = Arc::clone(ch);
+        let _ = std::thread::Builder::new().name("tomoyo-note".into()).spawn(move || {
+            c.push(crate::plugin_rpc::save_result_note(&c.plugin_id, &id, &text));
+        });
+    }
     if let Some((req_id, method, params)) = act.async_plugin_rpc {
         let c = Arc::clone(ch);
         let pid = ch.plugin_id.clone();

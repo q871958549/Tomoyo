@@ -185,7 +185,7 @@
     installErrorTelemetry('clip_workbench');
     applyThemeClass(initialBoot.theme || window.tomoyo?.theme || 'dark');
     if (window.tomoyo?.callPlugin && !initialBoot.items) void reloadList(window.tomoyo.initialQuery || '');
-    window.tomoyo?.onEnter?.((action) => { void reloadList(action?.payload || ''); });
+    window.tomoyo?.onEnter?.((action) => { if (action?.initial) return; void reloadList(action?.payload || ''); });
 
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;

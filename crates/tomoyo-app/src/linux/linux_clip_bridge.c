@@ -220,3 +220,31 @@ int tomoyo_linux_clipboard_set_file_uri(const char *path) {
     g_free(list);
     return ok;
 }
+
+// Non-blocking: a nested gtk_dialog_run here would re-enter the launcher.
+static void flow_copy_response(GtkDialog *dialog, gint response, gpointer unused) {
+    (void)unused;
+    if (response == GTK_RESPONSE_ACCEPT) {
+        const char *text = g_object_get_data(G_OBJECT(dialog), "result");
+        if (!tomoyo_linux_clipboard_set_text(text)) {
+            gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog),
+                "未能写入剪贴板，请稍后重试。");
+            return;
+        }
+    }
+    gtk_widget_destroy(GTK_WIDGET(dialog));
+}
+
+void tomoyo_linux_offer_result(const char *text) {
+    GtkWidget *dialog = gtk_message_dialog_new(NULL, 0, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
+        "处理期间剪贴板有更新");
+    gtk_window_set_title(GTK_WINDOW(dialog), "Tomoyo · 工作流结果");
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog),
+        "要用工作流结果替换最新内容吗？不会自动粘贴。");
+    gtk_dialog_add_buttons(GTK_DIALOG(dialog), "保留现有内容", GTK_RESPONSE_CANCEL,
+        "复制工作流结果", GTK_RESPONSE_ACCEPT, NULL);
+    gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_CANCEL);
+    g_object_set_data_full(G_OBJECT(dialog), "result", g_strdup(text), g_free);
+    g_signal_connect(dialog, "response", G_CALLBACK(flow_copy_response), NULL);
+    gtk_widget_show_all(dialog);
+}

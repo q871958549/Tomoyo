@@ -268,9 +268,9 @@ pub(crate) fn scroll_auto_label(auto_scroll: bool, offline: bool) -> &'static st
     if offline { "重连" } else if auto_scroll { "暂停自动" } else { "自动滚动" }
 }
 
-pub(crate) fn format_scroll_metrics(axis: ScrollAxis, frames: usize, w: u32, h: u32) -> String {
-    format!("{} · {}帧 · {}×{}", scroll_axis_label(axis), frames, w, h)
-}
+#[path = "scroll_guidance.rs"]
+pub(crate) mod guidance;
+pub(crate) use guidance::format_scroll_metrics;
 
 pub(crate) fn scroll_action_hint(action: ScrollHudAction, axis: ScrollAxis, auto_scroll: bool, offline: bool) -> &'static str {
     match action {
@@ -282,7 +282,7 @@ pub(crate) fn scroll_action_hint(action: ScrollHudAction, axis: ScrollAxis, auto
         ScrollHudAction::Pin => "贴图到桌面浮窗",
         ScrollHudAction::OcrText => "识字提取长图文字",
         ScrollHudAction::Translate => "长图全文翻译",
-        ScrollHudAction::Copy => "完成并复制长图 (Enter)",
+        ScrollHudAction::Copy => "复制长图到剪贴板 (Enter)",
         ScrollHudAction::Cancel => "取消长截图 (Esc)",
     }
 }
@@ -299,8 +299,6 @@ mod tests {
 
     #[test]
     fn shared_scroll_hud_copy_and_keyboard_hints_match_across_platforms() {
-        assert_eq!(format_scroll_metrics(ScrollAxis::Vertical, 3, 800, 1840), "纵向 · 3帧 · 800×1840");
-        assert_eq!(format_scroll_metrics(ScrollAxis::Horizontal, 2, 1600, 500), "横向 · 2帧 · 1600×500");
         assert_eq!(scroll_auto_label(false, false), "自动滚动");
         assert_eq!(scroll_auto_label(true, false), "暂停自动");
         assert_eq!(scroll_auto_label(false, true), "重连");

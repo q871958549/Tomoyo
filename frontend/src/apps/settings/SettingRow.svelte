@@ -4,6 +4,7 @@
   import Switch from '../../lib/ui/Switch.svelte';
 
   interface Props {
+    setting?: string;
     label: string;
     desc?: string;
     checked?: boolean;
@@ -14,10 +15,10 @@
     children?: Snippet;
   }
 
-  let { label, desc = '', checked, ontoggle, slider, format, onslide, children }: Props = $props();
+  let { setting, label, desc = '', checked, ontoggle, slider, format, onslide, children }: Props = $props();
 </script>
 
-<div class="t-row">
+<div class="t-row" data-setting={setting}>
   <div style="min-width:0">
     <div class="t-label">{label}</div>
     {#if desc}<div class="t-desc">{desc}</div>{/if}

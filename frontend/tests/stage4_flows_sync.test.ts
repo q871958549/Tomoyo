@@ -68,7 +68,11 @@ describe('Stage 4A & 4B: 1-Click Workflow Scenario Templates + Multi-Device Sync
         expect(flow.id.length).toBeLessThanOrEqual(36);
         expect(flow.keyword.length).toBeGreaterThan(0);
         expect(flow.keyword.length).toBeLessThanOrEqual(24);
-        expect(flow.steps.length).toBeGreaterThanOrEqual(2);
+        if (tpl.id === 'tpl_shot_ocr_zh') {
+          expect(flow.steps).toEqual([{ kind: 'capture_translate', value: '' }]);
+        } else {
+          expect(flow.steps.length).toBeGreaterThanOrEqual(2);
+        }
         expect(flow.steps.length).toBeLessThanOrEqual(12);
         for (const s of flow.steps) {
           expect(rustKinds.has(s.kind)).toBe(true);

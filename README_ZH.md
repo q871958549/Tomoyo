@@ -11,13 +11,21 @@
   <a href="https://q871958549.github.io/Tomoyo/">文档站点</a> ·
   <a href="https://github.com/q871958549/Tomoyo/actions/workflows/ci.yml"><img src="https://github.com/q871958549/Tomoyo/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue.svg" alt="License" /></a>
-  <img src="https://img.shields.io/badge/version-v4.0.1-7c6af7.svg" alt="Version v4.0.1" />
+  <img src="https://img.shields.io/badge/candidate-v4.1.0-7c6af7.svg" alt="Candidate v4.1.0" />
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20(Wayland%2FX11)-1793D1.svg" alt="Windows & Linux" />
 </p>
 
 > **同名消歧说明：** **Tomoyo Launcher**（`github.com/q871958549/Tomoyo`）是一款面向 Windows 与 Linux 的开源用户态 Rust 桌面启动器与插件宿主，与 *TOMOYO Linux* 内核强制访问控制安全模块（`tomoyo-tools`）、`siglus_rs` 视觉小说引擎及 `AsterCass/Tomoyo` Kotlin Multiplatform 项目均无任何关联。
 
 ---
+
+## 试用 v4.1.0 候选版
+
+[最新正式包](https://github.com/q871958549/Tomoyo/releases/latest) 为 v4.0.1。下面的操作适用于[主干候选版](docs/RELEASE_NOTES_NEXT.md)。
+
+- 在设置里搜「截图快捷键」或当前键位，按回车直达对应控件。展开截图工具栏的「更多」，右键可固定一项。
+- 添加「截图识字，打开翻译」模板后，在启动器输入 `flow shotzh`。识字后可复制原文、复制译文或存便签。按 `Ctrl+Shift+Enter` 仅为本次翻译开启译完复制。等待时若另有复制，Tomoyo 会保留新内容。
+- 远控期间从托盘查看本机是否接管快捷键。默认按 `Ctrl+Alt+Space` 切换，也可以从托盘只截一次本机。远端是否收到按键取决于远控软件和对端设置。
 
 ## 30 秒即可感知的四大核心工作流
 

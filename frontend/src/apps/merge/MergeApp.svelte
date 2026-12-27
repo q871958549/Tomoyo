@@ -205,7 +205,7 @@
     applyThemeClass(window.tomoyo?.theme || 'light');
     installErrorTelemetry('merge_studio');
     parseInitialBoot(window.tomoyo?.initialQuery || '');
-    window.tomoyo?.onEnter?.((action) => { if (action?.payload) parseInitialBoot(action.payload); });
+    window.tomoyo?.onEnter?.((action) => { if (action?.initial) return; if (action?.payload) parseInitialBoot(action.payload); });
   });
 </script>
 

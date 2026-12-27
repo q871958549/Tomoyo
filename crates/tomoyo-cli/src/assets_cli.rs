@@ -196,7 +196,12 @@ pub(crate) fn dry_run_flow_trace(flow: &WorkflowDef, input: &str, clipboard: &st
             FlowStepKind::ReadClipboard => { if input.trim().is_empty() { text = clipboard.to_string(); } }
             FlowStepKind::CaptureRegion => plan.capture_mode = Some("region".into()),
             FlowStepKind::CaptureOcr => plan.capture_mode = Some("ocr".into()),
-            FlowStepKind::CaptureTranslate => plan.capture_mode = Some("translate".into()),
+            FlowStepKind::CaptureTranslate => {
+                plan.capture_mode = Some("translate".into());
+                text.clear();
+                trace.push(format!("[{}] Capture & Translate -> translator window (end of flow)", i + 1));
+                break;
+            }
             FlowStepKind::Trim => text = text.trim().to_string(),
             FlowStepKind::SingleLine => text = text.split_whitespace().collect::<Vec<_>>().join(" "),
             FlowStepKind::TrimLines => text = text.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join("\n"),

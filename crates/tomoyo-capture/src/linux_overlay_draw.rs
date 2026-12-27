@@ -104,7 +104,7 @@ pub(super) unsafe extern "C" fn on_draw(ctx: *mut c_void, cr: *mut c_void, ww: c
             draw_txt(cr, sm_fnt, rgb, 1, b.pill_text, [b.rect.x as f64 * sx, b.rect.y as f64 * sy, b.rect.w as f64 * sx, b.rect.h as f64 * sy]);
         }
     }
-    if let Some(cmd) = st.hovered_cmd
+    if hud_str.is_none() && let Some(cmd) = st.hovered_cmd
         && let Some(btn) = st.layout.hits.iter().find(|b| b.cmd == cmd)
         && let Some(tr) = tooltip_rect_for(btn, st.snap.width, st.snap.height)
     {

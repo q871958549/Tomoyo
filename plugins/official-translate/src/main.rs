@@ -261,10 +261,10 @@ fn parse_initial_query(raw: &str) -> (String, String) {
     }
     if raw.starts_with('{')
         && let Ok(v) = serde_json::from_str::<Value>(raw)
+        && let Some(text) = v.get("text").and_then(Value::as_str)
     {
-        let t = v.get("text").and_then(Value::as_str).unwrap_or("").to_string();
         let l = v.get("target_lang").and_then(Value::as_str).unwrap_or("").to_string();
-        return (t, l);
+        return (text.to_owned(), l);
     }
     (raw.to_string(), String::new())
 }

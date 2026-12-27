@@ -205,6 +205,12 @@ fn handle_wheel(st: &mut OverlayState, delta: c_int) {
 }
 
 fn handle_right_click(st: &mut OverlayState, x: i32, y: i32) -> c_int {
+    if let Some(msg) = crate::toolbar_compact::pin_at(&st.layout, (x, y), &mut st.favorite) {
+        st.rebuild_layout();
+        st.hovered_cmd = hit_test_toolbar(&st.layout, x, y);
+        st.show_wheel_hud(msg.into());
+        return 0;
+    }
     if st.ann_stack.selected.take().is_some() {
         return 0;
     }

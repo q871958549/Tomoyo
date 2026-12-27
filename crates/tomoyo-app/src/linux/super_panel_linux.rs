@@ -162,6 +162,9 @@ pub(super) fn build_linux_super_actions(
         if has_tr {
             push(&mut actions, lang.pick("多源对照翻译", "Translate"), LinuxSuperKind::OpenTranslator(raw.into()));
         }
+        push(&mut actions, lang.pick("复制纯文本", "Copy Text"), LinuxSuperKind::CopyText {
+            text: raw.into(), toast: lang.pick("✓ 已复制纯文本", "✓ Copied text").into(),
+        });
         if kind == TextKind::Url && let Some(url) = normalize_url(raw) {
             push(&mut actions, lang.pick("打开链接", "Open URL"), LinuxSuperKind::OpenUrl(url));
         }
@@ -188,9 +191,6 @@ pub(super) fn build_linux_super_actions(
             let snip: String = raw.replace(['\r', '\n'], " ").chars().take(180).collect();
             push(&mut actions, lang.pick("存为速记", "Save Note"), LinuxSuperKind::FillLauncher(format!("note + {snip}")));
         }
-        push(&mut actions, lang.pick("复制纯文本", "Copy Text"), LinuxSuperKind::CopyText {
-            text: raw.into(), toast: lang.pick("✓ 已复制纯文本", "✓ Copied text").into(),
-        });
         actions.truncate(6);
         append_pinned_flows(&mut actions, raw, 6);
         return (hdr, actions);
@@ -350,7 +350,11 @@ impl AppCore {
                 let url = tmpl.replace("{q}", &percent_encode_query(&compact));
                 if is_safe_http_url(&url) { let _ = shell_open(&url, None, None); }
             }
-            LinuxSuperKind::CopyText { text, toast } => { let _ = set_clipboard_text(&text); self.show_toast(&toast); }
+            LinuxSuperKind::CopyText { text, toast } => {
+                self.show_toast(if set_clipboard_text(&text) { &toast } else {
+                    self.lang.pick("复制失败，请重试", "Copy failed. Try again.")
+                });
+            }
             LinuxSuperKind::FillLauncher(q) => { self.show_launcher_with_query(Some(&q)); }
             LinuxSuperKind::AttachFiles(paths) => {
                 self.attached = Some(AttachedContext::Files { paths });

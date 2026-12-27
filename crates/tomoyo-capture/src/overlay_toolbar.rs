@@ -49,6 +49,7 @@ pub struct ToolbarHit {
 #[derive(Debug, Clone, Default)]
 pub struct ToolbarLayout {
     pub main_bar: Option<ScreenRect>,
+    pub favorite: Option<ToolbarCmd>,
     pub sub_bar: Option<ScreenRect>,
     pub dividers: Vec<(i32, i32, i32)>,
     pub hits: Vec<ToolbarHit>,
@@ -64,6 +65,7 @@ pub struct ToolbarStyleState {
     pub mosaic_blur: bool,
     pub allow_record: bool,
     pub expanded: bool,
+    pub favorite: Option<ToolbarCmd>,
     pub record_open: bool,
     pub rec_is_gif: bool,
     pub rec_fps: u8,
@@ -83,6 +85,7 @@ impl Default for ToolbarStyleState {
             mosaic_blur: false,
             allow_record: true,
             expanded: false,
+            favorite: None,
             record_open: false,
             rec_is_gif: false,
             rec_fps: 30,
@@ -103,6 +106,28 @@ fn row_width(slice: &[CompactSlot]) -> i32 {
     12 + slice.iter().map(slot_step).sum::<i32>()
 }
 
+// Prefer a group boundary if both rows fit. At very narrow widths add
+// another row instead of clipping the final Copy or Cancel button.
+fn toolbar_rows(slots: &[CompactSlot], max_w: i32) -> Vec<std::ops::Range<usize>> {
+    let mut rows = Vec::new();
+    let mut start = 0;
+    while start < slots.len() {
+        if matches!(slots[start], CompactSlot::Sep) { start += 1; continue; }
+        let mut end = start + 1;
+        while end < slots.len() && row_width(&slots[start..=end]) <= max_w { end += 1; }
+        if end < slots.len()
+            && let Some(boundary) = (start + 1..=end).rev().find(|&i| {
+                matches!(slots[i], CompactSlot::Sep) && row_width(&slots[i + 1..]) <= max_w
+            })
+        {
+            end = boundary;
+        }
+        rows.push(start..end);
+        start = end;
+    }
+    rows
+}
+
 pub fn build_toolbar_layout(
     sel: ScreenRect,
     screen_w: i32,
@@ -112,32 +137,9 @@ pub fn build_toolbar_layout(
 ) -> ToolbarLayout {
     let mut slots = build_main_toolbar_slots(st, hk);
     let max_bar_w = (screen_w - 16).max(200);
-    let total_w = row_width(&slots);
-    let split = if total_w <= max_bar_w {
-        None
-    } else {
-        let best_sep = slots.iter().enumerate()
-            .filter(|(i, s)| matches!(s, CompactSlot::Sep) && *i > 0 && *i + 1 < slots.len())
-            .min_by_key(|&(i, _)| row_width(&slots[..i]).max(row_width(&slots[i + 1..])))
-            .map(|(i, _)| i);
-        if let Some(si) = best_sep.filter(|&i| row_width(&slots[..i]).max(row_width(&slots[i + 1..])) <= max_bar_w) {
-            Some((si, si + 1))
-        } else {
-            let mid_target = total_w / 2;
-            let (mut acc, mut split_at) = (12, slots.len() / 2);
-            for (i, s) in slots.iter().enumerate() {
-                acc += slot_step(s);
-                if acc >= mid_target && i > 0 { split_at = i; break; }
-            }
-            Some((split_at, split_at))
-        }
-    };
-    let raw_w = match split {
-        None => total_w,
-        Some((e0, s1)) => row_width(&slots[..e0]).max(row_width(&slots[s1..])),
-    };
-    let bar_w = raw_w.min(max_bar_w.max(total_w.min(max_bar_w)));
-    let bar_h = if split.is_some() { 74 } else { 40 };
+    let rows = toolbar_rows(&slots, max_bar_w);
+    let bar_w = rows.iter().map(|r| row_width(&slots[r.clone()])).max().unwrap_or(12);
+    let bar_h = 6 + rows.len() as i32 * 34;
     let show_sub = (st.allow_record && st.record_open) || st.active_tool != ToolKind::Select;
     let sub_h = 34;
     let stack_h = if show_sub { bar_h + 6 + sub_h } else { bar_h };
@@ -152,18 +154,13 @@ pub fn build_toolbar_layout(
         ((sel.bottom() - bar_h - 8).max(8), true)
     };
 
-    let main_bar = ScreenRect { x: bar_x, y: bar_y, w: bar_w, h: bar_h };
+    let mut main_bar = ScreenRect { x: bar_x, y: bar_y, w: bar_w, h: bar_h };
     let mut hits = Vec::with_capacity(32);
     let mut dividers = Vec::with_capacity(8);
-    let ranges = match split {
-        None => [(0usize, slots.len()), (0, 0)],
-        Some((e0, s1)) => [(0, e0), (s1, slots.len())],
-    };
-    for (row_idx, (start, end)) in ranges.into_iter().enumerate() {
-        if start >= end { continue; }
+    for (row_idx, range) in rows.into_iter().enumerate() {
         let row_y = bar_y + 5 + (row_idx as i32) * 34;
         let mut cx = bar_x + 7;
-        for s in &mut slots[start..end] {
+        for s in &mut slots[range] {
             match s {
                 CompactSlot::Btn { cmd, tooltip, width, active, accent, danger } => {
                     hits.push(ToolbarHit {
@@ -182,7 +179,8 @@ pub fn build_toolbar_layout(
     }
 
     let sub_y = if sub_above { (bar_y - 6 - sub_h).max(6) } else { (bar_y + bar_h + 6).min(screen_h - sub_h - 6) };
-    let sub_bar = if st.allow_record && st.record_open {
+    let (sub_start, sub_dividers) = (hits.len(), dividers.len());
+    let mut sub_bar = if st.allow_record && st.record_open {
         Some(build_record_sub_bar(bar_x, sub_y, sub_h, screen_w, st, &mut dividers, &mut hits))
     } else if show_sub {
         Some(build_annot_sub_bar(bar_x, sub_y, sub_h, screen_w, st, &mut dividers, &mut hits))
@@ -190,7 +188,30 @@ pub fn build_toolbar_layout(
         None
     };
 
-    ToolbarLayout { main_bar: Some(main_bar), sub_bar, dividers, hits }
+    if let Some(sub) = sub_bar.as_mut().filter(|r| r.w > max_bar_w) {
+        // Wrap the recording and annotation options without shrinking their hit targets.
+        dividers.truncate(sub_dividers);
+        let (mut x, mut y) = (8, 4);
+        sub.x = 8;
+        sub.w = max_bar_w;
+        for hit in &mut hits[sub_start..] {
+            if x + hit.rect.w + 6 > sub.w { x = 8; y += 30; }
+            hit.rect.x = sub.x + x;
+            hit.rect.y = y + (26 - hit.rect.h) / 2;
+            x += hit.rect.w + 2;
+        }
+        sub.h = y + 30;
+        let total_h = bar_h + 6 + sub.h;
+        let top = if sub_above { bar_y - sub.h - 6 } else { bar_y };
+        let top = top.clamp(6, (screen_h - total_h - 6).max(6));
+        sub.y = if sub_above { top } else { top + bar_h + 6 };
+        let new_y = if sub_above { top + sub.h + 6 } else { top };
+        for hit in &mut hits[..sub_start] { hit.rect.y += new_y - bar_y; }
+        for (_, y0, y1) in &mut dividers { *y0 += new_y - bar_y; *y1 += new_y - bar_y; }
+        for hit in &mut hits[sub_start..] { hit.rect.y += sub.y; }
+        main_bar.y = new_y;
+    }
+    ToolbarLayout { main_bar: Some(main_bar), favorite: st.favorite, sub_bar, dividers, hits }
 }
 
 pub fn dim_badge_rect(sel: ScreenRect, screen_w: i32) -> ScreenRect {

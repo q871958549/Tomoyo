@@ -150,8 +150,12 @@ pub fn dry_run_flow_reply(flow: &WorkflowDef, sample_clip: &str) -> String {
                 text.clone()
             }
             FlowStepKind::CaptureTranslate => {
-                effects.push("截图+翻译 (dry-run)".into());
-                "[翻译浮窗]".into()
+                effects.push("截图识字后打开翻译，结束工作流。不会自动覆盖剪贴板".into());
+                text.clear();
+                trace.push(serde_json::json!({
+                    "index": i + 1, "kind": step.kind.label_en(), "output": "[翻译窗口 · 后续步骤不执行]"
+                }));
+                break;
             }
             FlowStepKind::Trim => {
                 text = text.trim().to_string();

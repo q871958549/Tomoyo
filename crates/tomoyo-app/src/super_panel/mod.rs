@@ -74,6 +74,15 @@ pub fn build_actions_for_context(
                     actions.push(act("sp:quick_tr", "译", lang.pick("快捷翻译", "Quick Translate"), SuperActionKind::QuickTranslate));
                 }
             }
+            actions.push(act(
+                "sp:copy_plain",
+                "❐",
+                lang.pick("复制纯文本", "Copy Plain Text"),
+                SuperActionKind::CopyText {
+                    text: raw.clone(),
+                    toast: lang.pick("✓ 已复制纯文本", "✓ Copied plain text").into(),
+                },
+            ));
             if *kind == TextKind::Url
                 && let Some(url) = context_probe::normalize_url(raw)
             {
@@ -117,15 +126,6 @@ pub fn build_actions_for_context(
                 let snip: String = raw.replace(['\r', '\n'], " ").chars().take(180).collect();
                 actions.push(act("sp:save_note", "✎", lang.pick("存为速记", "Save Note"), SuperActionKind::FillLauncher(format!("note + {snip}"))));
             }
-            actions.push(act(
-                "sp:copy_plain",
-                "❐",
-                lang.pick("复制纯文本", "Copy Plain Text"),
-                SuperActionKind::CopyText {
-                    text: raw.clone(),
-                    toast: lang.pick("✓ 已复制纯文本", "✓ Copied plain text").into(),
-                },
-            ));
             let snip: String = raw.replace(['\r', '\n'], " ").chars().take(120).collect();
             actions.push(act("sp:search_tomoyo", "T", lang.pick("送入 Tomoyo", "Send to Tomoyo"), SuperActionKind::FillLauncher(snip)));
         }
@@ -299,6 +299,10 @@ mod tests {
             Lang::Zh,
         );
         assert!(url_acts.iter().any(|a| a.id == "sp:open_url"));
+        for actions in [&text_acts, &url_acts] {
+            assert_eq!(actions[0].id, "sp:open_tr");
+            assert_eq!(actions[1].id, "sp:copy_plain");
+        }
 
         let empty_acts = build_actions_for_context(&SuperContext::Empty, &cfg, &host, Lang::Zh);
         assert!(empty_acts.len() <= 6);

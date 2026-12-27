@@ -79,8 +79,9 @@ pub(super) fn paint_gdi_pass(
                 draw_text_gdi(surface, &fonts.badge, Rgb(0xFF, 0xFF, 0xFF), lbl, dip_rect(text_right - pw, badge_top - 1.0, text_right, badge_top + 22.0, scale), DT_CENTER);
                 text_right -= pw + 8.0;
             } else if is_sel {
-                draw_text_gdi(surface, &fonts.badge, pal.chip_active_text, "Enter", dip_rect(text_right - 44.0, key_top, text_right, key_top + 20.0, scale), DT_CENTER);
-                text_right -= 50.0;
+                let (key, kw) = crate::renderer::footer_hints::selected_action(state.lang, item, compact_row);
+                draw_text_gdi(surface, &fonts.badge, pal.chip_active_text, key, dip_rect(text_right - kw, key_top, text_right, key_top + 20.0, scale), DT_CENTER);
+                text_right -= kw + 6.0;
             } else if !compact_row && slot < 8 {
                 let sc = format!("Alt+{}", slot + 1);
                 draw_text_gdi(surface, &fonts.footer, pal.text_muted, &sc, dip_rect(text_right - 42.0, key_top, text_right, key_top + 20.0, scale), DT_CENTER);

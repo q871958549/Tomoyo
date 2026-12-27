@@ -87,6 +87,7 @@ impl UiCtx {
         if self.view.offline { return Some("采集中断 · 可复制或重连"); }
         if self.hint.is_some_and(|t| Instant::now() < t) { return Some("选区过宽 · 缩窄后可预览"); }
         self.view.note.as_ref().filter(|(_, t)| Instant::now() < *t).map(|(s, _)| s.as_str())
+            .or_else(|| self.view.alignment_lost.then(|| crate::scroll_preview_core::guidance::alignment_hint(self.view.axis)))
     }
 
     fn update_layout(&mut self, hud: ScreenRect) -> bool {
@@ -113,7 +114,7 @@ unsafe extern "C" fn on_ui_draw(ctx_p: *mut c_void, win_id: c_int, cr: *mut c_vo
         let dot = if ctx.alert() { 2 } else if ctx.view.automatic { 1 } else { 0 };
         ctx.buttons = build_hud_buttons(
             ctx.view.axis, ctx.view.automatic, ctx.preview.is_some() && !ctx.collapsed,
-            ctx.view.can_undo, ctx.view.offline,
+            ctx.view.can_undo, ctx.view.offline, w,
         );
         let note = ctx.message().map(str::to_owned);
         let metrics = ctx.view.metrics.clone();
@@ -139,10 +140,11 @@ unsafe extern "C" fn on_ui_mouse(ctx_p: *mut c_void, win_id: c_int, kind: c_int,
     }
     if win_id == 1 {
         if kind == 6 && !ctx.collapsed {
-            let next = (ctx.ratio.unwrap_or(1.0) + if arg > 0 { -0.14 } else { 0.14 }).clamp(0.0, 1.0);
-            ctx.ratio = (next < 0.985).then_some(next);
+            ctx.ratio = crate::scroll_preview_core::guidance::review_ratio(ctx.ratio, arg);
         } else if kind == 1 && arg == 1 && ctx.view.preview.toggle.contains(x, y) {
             ctx.collapsed = !ctx.collapsed;
+        } else if kind == 1 && arg == 1 && ctx.ratio.is_some() {
+            ctx.ratio = None;
         } else { return 0; }
         ctx.mailbox.send(Command::Preview(ctx.collapsed, ctx.ratio));
         return 3;
@@ -185,7 +187,7 @@ fn run_panels(mut worker: Box<Worker>, req: &ScrollRequest, open: &mut bool) -> 
     worker.preview_rect = visible.then_some(pv.rect);
     let mut ctx = UiCtx {
         mailbox: Arc::new(Mailbox::default()), hud_buf: Vec::new(),
-        buttons: build_hud_buttons(view.axis, view.automatic, visible, view.can_undo, view.offline),
+        buttons: build_hud_buttons(view.axis, view.automatic, visible, view.can_undo, view.offline, hud.w),
         needs_permission: worker.src.has_wayland && !worker.src.rd_active,
         region: worker.region, screen: worker.screen,
         hud, preview: worker.preview_rect, overlaps: pv.overlaps_region, open: *open,
@@ -199,7 +201,7 @@ fn run_panels(mut worker: Box<Worker>, req: &ScrollRequest, open: &mut bool) -> 
     let ptr = &mut ctx as *mut UiCtx as *mut c_void;
     unsafe {
         tomoyo_cap_scroll_borders_show(br.x, br.y, br.w, br.h, sw, sh, i32::from(ctx.tone.0), i32::from(ctx.tone.1));
-        tomoyo_cap_scroll_ui_run(br.x, br.y, br.w, br.h, sw, sh, hud.x, hud.y, HUD_W, HUD_H,
+        tomoyo_cap_scroll_ui_run(br.x, br.y, br.w, br.h, sw, sh, hud.x, hud.y, hud.w, hud.h,
             i32::from(visible), pv.rect.x, pv.rect.y, pw, ph, ptr, on_ui_draw, on_ui_mouse, on_ui_tick);
         tomoyo_cap_rec_borders_hide();
     }
@@ -240,7 +242,8 @@ fn reopen(worker: &mut Worker, req: &mut ScrollRequest) {
 
 pub fn run_scroll_capture(mut req: ScrollRequest) -> Result<ScrollOutcome, String> {
     let (mon_reg0, mon_scr0, _, sy0) = compute_mon_metrics(req.rect, req.snap_w, req.snap_h);
-    let hud_pl0 = place_hud_outside(mon_reg0, mon_scr0, HUD_W, HUD_H);
+    let (w, h) = crate::scroll_preview_core::guidance::hud_size(mon_scr0.w, HUD_W, HUD_H);
+    let hud_pl0 = place_hud_outside(mon_reg0, mon_scr0, w, h);
     let mut hud_inset = false;
     if hud_pl0.overlaps_region {
         let rem_h = (hud_pl0.rect.y - 6).min(mon_reg0.bottom()) - mon_reg0.y;
@@ -255,7 +258,8 @@ pub fn run_scroll_capture(mut req: ScrollRequest) -> Result<ScrollOutcome, Strin
         Err(e) => return Err(e.message().to_owned()),
     };
     let (region, screen, _, _) = compute_mon_metrics(src.border, req.snap_w, req.snap_h);
-    let hud = place_hud_outside(region, screen, HUD_W, HUD_H).rect;
+    let (w, h) = crate::scroll_preview_core::guidance::hud_size(screen.w, HUD_W, HUD_H);
+    let hud = place_hud_outside(region, screen, w, h).rect;
     let mut session = ScrollSession::new(ScrollAxis::Vertical, src.fw, src.fh, first);
     if hud_inset { session.set_note("选区近底边 · 已自动避让控制条", 2400); }
     let auto = AutoScrollState::new(session.canvas.axis, region);

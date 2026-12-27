@@ -74,7 +74,7 @@ static void on_dbus_call(
     if (kp && strcmp(method, "Report") == 0) {
         const gchar *payload = NULL;
         g_variant_get(params, "(&s)", &payload);
-        if (payload && strncmp(payload, "fg:", 3) == 0) {
+        if (payload && (!strncmp(payload, "fg:", 3) || !strncmp(payload, "fu:", 3))) {
             int fg_fs = 0, fg_w = 0, fg_h = 0, consumed = 0;
             const char *rest = payload + 3;
             if (sscanf(rest, "%d:%d:%d:%n", &fg_fs, &fg_w, &fg_h, &consumed) == 3 && consumed > 0) {
@@ -97,7 +97,9 @@ static void on_dbus_call(
                 g_fg_title[0] = '\0';
             }
             pthread_mutex_unlock(&g_fg_mu);
-            if (kp->cb) kp->cb(kp->ctx, (-2147483647 - 1), fg_fs, 0, 0);
+            // A caption update may change lobby/session classification, but is
+            // not a new activation and must not discard a manual host switch.
+            if (kp->cb) kp->cb(kp->ctx, (-2147483647 - 1), fg_fs, payload[1] == 'u', 0);
         } else if (payload && strncmp(payload, "zone:", 5) == 0) {
             int z = atoi(payload + 5);
             pthread_mutex_lock(&g_fg_mu); g_pointer_zone = z; pthread_mutex_unlock(&g_fg_mu);
@@ -286,7 +288,7 @@ static int load_and_run_kwin_script(kwin_pos_t *kp, int has_pos, int init_x, int
         "  }\n"
         "  if (z !== lastZone) { lastZone = z; callDBus(BUS, OBJ_PATH, IFACE, \"Report\", \"zone:\" + z); }\n"
         "}\n"
-        "function reportFg(w) {\n"
+        "function reportFg(w, refresh) {\n"
         "  refreshDocks(); lastZone = -1;\n"
         "  if (!w || w.desktopWindow || w.dock || isTomoyoApp(w)) {\n"
         "    fgWin = null; callDBus(BUS, OBJ_PATH, IFACE, \"Report\", \"fg:0:0:0:\\t\"); return;\n"
@@ -296,13 +298,13 @@ static int load_and_run_kwin_script(kwin_pos_t *kp, int has_pos, int init_x, int
         "  var g = w.frameGeometry, gw = g ? Math.round(g.width) : 0, gh = g ? Math.round(g.height) : 0;\n"
         "  var cap = String(w.caption || \"\").replace(/[\\t\\r\\n]+/g, \" \").slice(0, 140);\n"
         "  var fs = w.fullScreen ? \"1\" : \"0\";\n"
-        "  callDBus(BUS, OBJ_PATH, IFACE, \"Report\", \"fg:\" + fs + \":\" + gw + \":\" + gh + \":\" + app + \"\\t\" + cap);\n"
+        "  callDBus(BUS, OBJ_PATH, IFACE, \"Report\", (refresh ? \"fu:\" : \"fg:\") + fs + \":\" + gw + \":\" + gh + \":\" + app + \"\\t\" + cap);\n"
         "}\n"
         "function watchFg(w) {\n"
         "  if (!w || w._tomoyoFgHooked) return;\n"
         "  w._tomoyoFgHooked = true;\n"
-        "  if (w.fullScreenChanged) w.fullScreenChanged.connect(function() { if (workspace.activeWindow === w) reportFg(w); });\n"
-        "  if (w.captionChanged) w.captionChanged.connect(function() { if (workspace.activeWindow === w) reportFg(w); });\n"
+        "  if (w.fullScreenChanged) w.fullScreenChanged.connect(function() { if (workspace.activeWindow === w) reportFg(w, true); });\n"
+        "  if (w.captionChanged) w.captionChanged.connect(function() { if (workspace.activeWindow === w) reportFg(w, true); });\n"
         "}\n"
         "workspace.windowActivated.connect(function(w) { watchFg(w); reportFg(w); });\n"
         "if (workspace.cursorPosChanged) workspace.cursorPosChanged.connect(checkCursorZone);\n"

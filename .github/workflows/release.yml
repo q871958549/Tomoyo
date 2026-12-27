@@ -79,12 +79,12 @@ jobs:
       - name: Stage Linux x86_64 Suite Bundle, SHA-256 & Packaging Manifests
         run: |
           tag="${GITHUB_REF_NAME:-}"
-          case "$tag" in v*) ;; *) tag="v4.0.1" ;; esac
+          case "$tag" in v*) ;; *) tag="v4.1.0" ;; esac
           rm -rf dist/out dist/manifests
           mkdir -p dist/out dist/manifests
 
           tgz="dist/out/Tomoyo-${tag}-linux-x86_64.tar.gz"
-          bash scripts/package-linux-tarball.sh "$tag" "x86_64" "$tgz" --verify
+          bash scripts/gen-linux-tarball.sh "$tag" "x86_64" "$tgz" --verify
           (cd dist/out && sha256sum "$(basename "$tgz")" > sha256-linux-x86_64.txt)
           cat dist/out/sha256-linux-x86_64.txt
 
@@ -139,11 +139,11 @@ jobs:
       - name: Stage Linux ARM64 Suite Bundle & SHA-256
         run: |
           tag="${GITHUB_REF_NAME:-}"
-          case "$tag" in v*) ;; *) tag="v4.0.1" ;; esac
+          case "$tag" in v*) ;; *) tag="v4.1.0" ;; esac
           rm -rf dist/out
           mkdir -p dist/out
           tgz="dist/out/Tomoyo-${tag}-linux-arm64.tar.gz"
-          bash scripts/package-linux-tarball.sh "$tag" "arm64" "$tgz" --verify
+          bash scripts/gen-linux-tarball.sh "$tag" "arm64" "$tgz" --verify
           (cd dist/out && sha256sum "$(basename "$tgz")" > sha256-linux-arm64.txt)
           cat dist/out/sha256-linux-arm64.txt
 
@@ -211,7 +211,7 @@ jobs:
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
-          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { "v4.0.1" }
+          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { "v4.1.0" }
           $ver = $tag.TrimStart("v")
           $stage = "dist/stage"
           Remove-Item -Recurse -Force $stage, "dist/out", "dist/manifests" -ErrorAction SilentlyContinue
@@ -337,7 +337,7 @@ jobs:
       - name: Package Windows ARM64 Portable ZIP & SHA-256
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { "v4.0.1" }
+          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { "v4.1.0" }
           $stage = "dist/stage-arm64"
           Remove-Item -Recurse -Force $stage, "dist/out" -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force -Path $stage, "$stage/assets/fonts", "$stage/assets/plugin-icons", "$stage/registry", "dist/out" | Out-Null

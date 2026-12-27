@@ -21,7 +21,7 @@ declare global {
       theme?: string;
       isDarkColors?: () => boolean;
       callPlugin?: <T = unknown>(method: string, params?: unknown) => Promise<T>;
-      onEnter?: (cb: (action: { code?: string; type?: string; payload?: string }) => void) => void;
+      onEnter?: (cb: (action: { code?: string; type?: string; payload?: string; initial?: boolean }) => void) => void;
     };
   }
 }

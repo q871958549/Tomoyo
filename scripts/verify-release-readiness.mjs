@@ -62,7 +62,7 @@ const requiredFiles = [
   'packaging/winget/TomoyoContributors.Tomoyo.locale.en-US.yaml',
   'packaging/winget/TomoyoContributors.Tomoyo.locale.zh-CN.yaml',
   'scripts/install-local.sh',
-  'scripts/package-linux-tarball.sh',
+  'scripts/gen-linux-tarball.sh',
 ];
 requiredFiles.forEach(assertExists);
 
@@ -209,13 +209,13 @@ const installSh = readText('scripts/install-local.sh');
 if (!installSh.includes('"$REPO_ROOT/tomoyo"') || !installSh.includes('"$REPO_ROOT/VERSION"') || !installSh.includes('tomoyo-icon-transparent.png')) {
   fail('scripts/install-local.sh must support unpacked root binaries, VERSION file, and transparent icon fallback');
 }
-const pkgLinuxSh = readText('scripts/package-linux-tarball.sh');
+const pkgLinuxSh = readText('scripts/gen-linux-tarball.sh');
 const relYml = readText('.github/workflows/release.yml');
 if (!pkgLinuxSh.includes('tomoyo-icon-transparent.png') || !pkgLinuxSh.includes('$STAGE/VERSION') || !pkgLinuxSh.includes('install-local.sh')) {
-  fail('scripts/package-linux-tarball.sh must stage transparent icon, VERSION, and test unpacked install-local.sh');
+  fail('scripts/gen-linux-tarball.sh must stage transparent icon, VERSION, and test unpacked install-local.sh');
 }
-if (!relYml.includes('package-linux-tarball.sh "$tag" "x86_64" "$tgz" --verify') || !relYml.includes('package-linux-tarball.sh "$tag" "arm64" "$tgz" --verify')) {
-  fail('.github/workflows/release.yml must package & verify both x86_64 and arm64 tarballs via package-linux-tarball.sh');
+if (!relYml.includes('gen-linux-tarball.sh "$tag" "x86_64" "$tgz" --verify') || !relYml.includes('gen-linux-tarball.sh "$tag" "arm64" "$tgz" --verify')) {
+  fail('.github/workflows/release.yml must package & verify both x86_64 and arm64 tarballs via gen-linux-tarball.sh');
 }
 
 console.log(`[OK] Release readiness & anti-drift verified (v${wsVersion}, ${requiredFiles.length} docs/manifests, ${publicCrates.length} public crates, ${totalShardPlugins} registry plugins across ${regIndex.shards.length} shards, dry-run sync).`);

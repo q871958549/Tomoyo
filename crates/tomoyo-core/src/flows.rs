@@ -144,6 +144,8 @@ pub use crate::flows_llm::text_matches_keywords;
 pub struct FlowRunPlan {
     pub final_text: String,
     pub copy_text: Option<String>,
+    /// Populated only by asynchronous native executors. Never serialized.
+    pub copy_revision: Option<u32>,
     pub paste_after_hide: bool,
     pub open_url: Option<String>,
     pub open_path: Option<String>,
@@ -177,6 +179,7 @@ pub fn sanitize_workflows(raw: Vec<WorkflowDef>) -> Vec<WorkflowDef> {
         let hk = f.hotkey.trim();
         f.hotkey = if !hk.is_empty() && crate::parse_hotkey(hk).is_some() { hk.to_string() } else { String::new() };
         f.description = f.description.trim().chars().take(120).collect();
+        crate::flows_llm::upgrade_stock_capture(&mut f);
         f.steps.truncate(MAX_FLOW_STEPS);
         for s in &mut f.steps {
             s.value = s.value.chars().take(320).collect();
@@ -300,7 +303,13 @@ where
             FlowStepKind::ReadClipboard => if input.trim().is_empty() { text = clipboard.to_string(); },
             FlowStepKind::CaptureRegion => plan.capture_mode = Some("region".into()),
             FlowStepKind::CaptureOcr => plan.capture_mode = Some("ocr".into()),
-            FlowStepKind::CaptureTranslate => plan.capture_mode = Some("translate".into()),
+            // The asynchronous capture hands off to a different process. No
+            // following step can consume a translation that does not exist yet.
+            FlowStepKind::CaptureTranslate => {
+                plan.capture_mode = Some("translate".into());
+                text.clear();
+                break;
+            }
             FlowStepKind::Trim => text = text.trim().to_string(),
             FlowStepKind::SingleLine => text = text.split_whitespace().collect::<Vec<_>>().join(" "),
             FlowStepKind::TrimLines => {

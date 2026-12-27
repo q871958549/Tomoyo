@@ -3,7 +3,7 @@
 use crate::actions::{
     clipboard_has_rich_attachment, clipboard_source_app_name, execute_action, is_clipboard_confidential,
     paste_into_previous_window_async, read_clipboard_files, read_clipboard_image_png, read_clipboard_text,
-    set_clipboard_text, shell_open,
+    shell_open,
 };
 use crate::linux::ipc::schedule_on_ui;
 use crate::linux::shell_state::{with_current_core, AppCore};
@@ -124,6 +124,7 @@ impl AppCore {
             self.show_toast(&format!("未找到工作流：{flow_id}"));
             return;
         };
+        let revision = crate::actions::flow_copy::revision();
         let clip = read_clipboard_text().unwrap_or_default();
         if flow.has_llm_step() {
             let tr = self.config.read().map(|c| c.translate.clone()).unwrap_or_default();
@@ -132,7 +133,7 @@ impl AppCore {
             let _ = std::thread::Builder::new().name("tomoyo-flow-llm".into()).spawn(move || {
                 let res = run_flow_pipeline_with_llm(&flow, &inp, &clip, |p, t| run_flow_llm_transform(&tr, p, t));
                 schedule_on_ui(move || with_current_core(|st| match res {
-                    Ok(plan) => st.apply_flow_plan(plan),
+                    Ok(mut plan) => { plan.copy_revision = Some(revision); st.apply_flow_plan(plan); }
                     Err(e) => st.show_toast(&format!("⚠ {e}")),
                 }));
             });
@@ -148,7 +149,13 @@ impl AppCore {
             self.show_toast(&e);
             return;
         }
-        if let Some(t) = plan.copy_text.as_deref() { let _ = set_clipboard_text(t); }
+        if let Some(text) = plan.copy_text.as_deref() {
+            match crate::actions::flow_copy::commit(text, plan.copy_revision) {
+                Some(true) => {}
+                Some(false) => { self.show_toast("剪贴板写入失败，已停止后续操作"); return; }
+                None => return,
+            }
+        }
         if let Some(u) = plan.open_url.as_deref() && is_safe_http_url(u) { let _ = shell_open(u, None, None); }
         if let Some(p) = plan.open_path.as_deref() && std::path::Path::new(p).exists() { let _ = shell_open(p, None, None); }
         if let Some(preset) = plan.window_layout.as_deref() {

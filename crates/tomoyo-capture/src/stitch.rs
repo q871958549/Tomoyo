@@ -35,6 +35,8 @@ pub struct StitchCanvas {
     pub height: u32,
     pub bgra: Vec<u8>,
     pub frames: usize,
+    pub(crate) alignment_lost: bool,
+    initial_extent: u32,
     prev_frame: Vec<u8>,
     first_frame: Vec<u8>,
     init_luma: u8,
@@ -56,11 +58,17 @@ impl StitchCanvas {
         Self {
             axis, width, height,
             prev_frame: first_frame.clone(), first_frame: first_frame.clone(), bgra: first_frame,
-            frames: 1, init_luma, chrome_locked: false,
+            frames: 1, init_luma, chrome_locked: false, alignment_lost: false,
+            initial_extent: if axis == ScrollAxis::Vertical { height } else { width },
             act_x0: 0, act_x1: width, act_y0: 0, act_y1: height,
             has_fixed_left: false, has_fixed_right: false,
             sidebar_fill_row: Vec::new(), last_diag: String::new(), undo_stack: Vec::new(),
         }
+    }
+
+    pub(crate) fn added_extent(&self) -> u32 {
+        let total = if self.axis == ScrollAxis::Vertical { self.height } else { self.width };
+        total.saturating_sub(self.initial_extent)
     }
 
     pub fn is_light_content(&self) -> bool { self.init_luma >= 140 }
@@ -115,6 +123,7 @@ impl StitchCanvas {
                 self.bgra = restored;
             }
         }
+        self.alignment_lost = false;
         self.width = u.prev_width;
         self.height = u.prev_height;
         self.prev_frame = u.prev_frame;
@@ -136,7 +145,9 @@ impl StitchCanvas {
             ScrollAxis::Vertical => self.push_vertical(frame, fw, fh),
             ScrollAxis::Horizontal => self.push_horizontal(frame, fw, fh),
         };
-        if !matches!(result, StitchOutcome::Appended { .. }) {
+        if matches!(result, StitchOutcome::Appended { .. }) {
+            self.alignment_lost = false;
+        } else {
             (self.act_x0, self.act_x1, self.act_y0, self.act_y1) = area;
             (self.has_fixed_left, self.has_fixed_right) = fixed;
             if !self.chrome_locked { self.sidebar_fill_row.clear(); }

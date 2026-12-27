@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "name": "Tomoyo Registry Shard (official)",
-  "updated_at": "2026-12-16",
+  "updated_at": "2026-12-27",
   "total_count": null,
   "shards": [],
   "plugins": [
@@ -34,7 +34,7 @@
         "clipboard"
       ],
       "source": "plugins/builtin-ocr",
-      "sha256": "a3b19e7907d0f3caf9a81b8c4ecd8de3c24527e1728dd889b66d5d203f88569a",
+      "sha256": "a4a715867214e1e074a9ee4b6e2cf518bbf1d169276dea8a45f372a9a8bb1157",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": null,
@@ -137,7 +137,7 @@
         "shell_exec"
       ],
       "source": "plugins/official-capture",
-      "sha256": "cc7798988b50688ff373f0330edc229da340777032cce5b8d2ce0648b7ef6676",
+      "sha256": "4b8be8714253b0fb74875b8cd7c790f99b01c8c804fc9564e762630b735e96c7",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",
@@ -176,7 +176,7 @@
         "filesystem_write"
       ],
       "source": "plugins/official-clipboard",
-      "sha256": "21461c467ce01b56d4ed15f4ec27dfaa06774c380635ab2ed58f28574316275e",
+      "sha256": "479da500ae8b97d5827d16815426e28ecaea64c2a4e2152948533efec35d6b3c",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",
@@ -297,7 +297,7 @@
         "filesystem_write"
       ],
       "source": "plugins/official-notes",
-      "sha256": "33b856b42b78c620b04e59e591e81f4d089732b57189b378e900292ceb01bdfb",
+      "sha256": "2eef640d0fbe3ab5405022211f208db6f669f923374d4d58c3be67f275f0d794",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": null,
@@ -446,7 +446,7 @@
         "selection_read"
       ],
       "source": "plugins/official-translate",
-      "sha256": "e905e014d8f40f9f09b7102a55887a17b3adc9e4e6f967ad9d6b3c56725b6ee1",
+      "sha256": "daf4f5599e305323d58a6f9f1d26d5812e0b9c624c64f3558a8e3a393ea35474",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",

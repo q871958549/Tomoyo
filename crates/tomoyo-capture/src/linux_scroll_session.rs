@@ -1,7 +1,7 @@
 //! Pure-Rust frame settlement, streaming stitch session & auto-scroll state machine for Linux.
 
 use crate::screen::ScreenRect;
-use crate::scroll_preview_core::pick_scroll_target;
+use crate::scroll_preview_core::{guidance::{alignment_hint, distributed_change}, pick_scroll_target};
 use crate::stitch::{frame_changed_ratio, ScrollAxis, StitchCanvas, StitchOutcome};
 use std::time::{Duration, Instant};
 
@@ -21,6 +21,7 @@ pub(crate) fn normalize_frame_bgra(buf: &mut [u8], is_rgb0: bool) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FrameFeed {
     Idle,
+    Realigned,
     Stitched(StitchOutcome),
     Missed(&'static str),
 }
@@ -126,7 +127,14 @@ impl ScrollSession {
     pub fn settle(&mut self, streaming: bool) -> FrameFeed {
         if self.pending_since.take().is_none() || self.limit_hit { return FrameFeed::Idle; }
         let delta = frame_changed_ratio(self.canvas.prev_frame_slice(), &self.last_raw, self.frame_w, self.frame_h);
-        if delta <= CHANGE { return FrameFeed::Idle; }
+        if delta <= CHANGE {
+            if !self.canvas.alignment_lost { return FrameFeed::Idle; }
+            self.canvas.alignment_lost = false;
+            self.consecutive_miss = 0;
+            self.alert_until = None;
+            self.set_note("已对齐 · 可继续滚动", 1200);
+            return FrameFeed::Realigned;
+        }
         let start = Instant::now();
         self.attempts += 1;
         let outcome = self.try_stitch(streaming, delta);
@@ -166,7 +174,8 @@ impl ScrollSession {
                     self.consecutive_miss = self.consecutive_miss.saturating_add(1);
                     if self.consecutive_miss >= if streaming { 3 } else { 1 } {
                         self.alert_until = Some(Instant::now() + Duration::from_millis(900));
-                        let msg = "滚动过快或无重叠 · 请放慢并略回滚";
+                        self.canvas.alignment_lost = true;
+                        let msg = alignment_hint(self.canvas.axis);
                         self.set_note(msg, 1800);
                         return FrameFeed::Missed(msg);
                     }
@@ -178,25 +187,6 @@ impl ScrollSession {
 }
 
 const CHANGE: f32 = 0.0005;
-
-fn distributed_change(a: &[u8], b: &[u8], w: u32, h: u32, axis: ScrollAxis) -> bool {
-    let vertical = axis == ScrollAxis::Vertical;
-    let extent = if vertical { h } else { w };
-    let (mut lo, mut hi) = (extent, 0);
-    for y in (0..h).step_by(2) {
-        for x in (0..w).step_by(2) {
-            let i = (y as usize * w as usize + x as usize) * 4;
-            if (0..3).map(|k| a[i+k].abs_diff(b[i+k]) as u32).sum::<u32>() > 12 {
-                let p = if vertical { y } else { x };
-                lo = lo.min(p);
-                hi = hi.max(p);
-                if hi - lo >= extent / 3 { return true; }
-                if vertical { break; }
-            }
-        }
-    }
-    false
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AutoAction {
@@ -286,7 +276,8 @@ impl AutoScrollState {
             _ => {
                 // More wheel events can only widen an unaligned gap.
                 self.enabled = false;
-                let msg = "未对齐，已暂停 · 请回滚续拼";
+                session.canvas.alignment_lost = true;
+                let msg = alignment_hint(axis);
                 session.set_note(msg, 3000);
                 (true, AutoAction::Stop(msg))
             }

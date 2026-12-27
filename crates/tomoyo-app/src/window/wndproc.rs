@@ -2,7 +2,7 @@
 
 use super::clipboard_ctrl::TIMER_CLIP_DEBOUNCE;
 use super::commands::{dispatch_menu_id, dispatch_wm_command};
-use super::input::{register_all_hotkeys, unregister_all_hotkeys};
+use super::input::unregister_all_hotkeys;
 use super::super_panel_ctrl::{
     TIMER_SP_HOLD, WM_APP_SP_ARM, WM_APP_SP_EXEC, WM_APP_SP_EXEC_DONE, WM_APP_SP_FIRE,
     WM_APP_SP_PROBED,
@@ -130,15 +130,7 @@ pub(super) unsafe extern "system" fn main_wndproc(
                 }
                 4 => {
                     if !app.hotkeys_paused {
-                        app.hotkeys_auto_yielded = false;
-                        let cfg = app.config.read().unwrap().clone();
-                        unregister_all_hotkeys(hwnd);
-                        let (active, _, plug_hks, flow_hks) =
-                            register_all_hotkeys(hwnd, &cfg, &app.plugin_host);
-                        app.plugin_hotkeys = plug_hks;
-                        app.flow_hotkeys = flow_hks;
-                        if let Some(t) = app.tray.as_mut() { t.update_tooltip(&active); }
-                        app.sync_auto_yield_hotkeys();
+                        app.sync_hotkey_context_from_fg(true);
                     }
                 }
                 3 => { app.hotkeys_auto_yielded = false; unregister_all_hotkeys(hwnd); }
@@ -362,9 +354,11 @@ fn handle_tray_callback(hwnd: HWND, app: &mut AppShell, lparam: LPARAM) -> LRESU
             .filter(|c| c.super_panel.enabled && !c.super_panel.hotkey.trim().is_empty())
             .map(|c| c.super_panel.hotkey.trim().to_string());
         let chosen = app.tray.as_ref().and_then(|tray| {
+            let active = !app.hotkeys_paused && !app.hotkeys_auto_yielded;
             tray.show_context_menu(
                 app.lang, app.theme, app.dpi_scale, app.font_regular, app.font_medium,
-                app.hotkeys_paused, sp_hk.as_deref(),
+                app.hotkeys_paused, &app.shortcut_context_line(),
+                active.then_some(app.hotkey_label.as_str()), sp_hk.as_deref().filter(|_| active),
                 upd_info.as_ref().map(|(v, dl)| (v.as_str(), *dl)), &app.tray_plugin_actions,
             )
         });

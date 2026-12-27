@@ -31,6 +31,38 @@ pub fn write_flow_note(title: &str, body: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+// Only the old stock template advertised a copy that could race the capture.
+// Keep custom steps, labels, bindings and duplicate template numbers intact.
+pub(crate) fn upgrade_stock_capture(f: &mut WorkflowDef) {
+    let Some(tail) = f.id.strip_prefix("tpl_shot_ocr_zh") else { return };
+    let suffix = if tail.is_empty() {
+        String::new()
+    } else if let Some(n) = tail.strip_prefix('_').and_then(|v| v.parse::<u32>().ok()).filter(|n| *n >= 2) {
+        format!(" #{n}")
+    } else {
+        return;
+    };
+    let [capture, copy, toast] = f.steps.as_slice() else { return };
+    if capture.kind != FlowStepKind::CaptureTranslate || !capture.value.is_empty()
+        || copy.kind != FlowStepKind::CopyText || !copy.value.is_empty() || toast.kind != FlowStepKind::Toast {
+        return;
+    }
+    if f.name == format!("截图识字并译成中文{suffix}")
+        && f.description == "框选屏幕 → 离线 OCR 识字 → 自动拉起中文翻译与复制通知"
+        && toast.value == "已完成截图识字并打开中文翻译" {
+        f.name = format!("截图识字，打开翻译{suffix}");
+        f.description = "框选后离线识字，再打开翻译。自行选择复制原文或译文。".into();
+    } else if f.name == format!("Capture OCR & Translate to Chinese{suffix}")
+        && f.description == "Capture screen region → offline OCR → translate to Chinese & notify"
+        && toast.value == "Captured OCR & opened Chinese translation" {
+        f.name = format!("Capture text and open translator{suffix}");
+        f.description = "Select a region for offline OCR, then choose what to copy in Translator.".into();
+    } else {
+        return;
+    }
+    f.steps.truncate(1);
+}
+
 /// Seeds 6 practical zero-bloat built-in declarative workflows on first run.
 pub fn default_workflows() -> Vec<WorkflowDef> {
     vec![
@@ -39,7 +71,7 @@ pub fn default_workflows() -> Vec<WorkflowDef> {
             name: "截图识字并多源翻译".into(),
             keyword: "shottr".into(),
             hotkey: String::new(),
-            description: "框选屏幕区域 → WinRT 离线 OCR → 立即打开多源翻译对比".into(),
+            description: "框选屏幕区域 → 离线识字 → 打开翻译并选择复制内容".into(),
             enabled: true, pin_to_super_panel: false,
             steps: vec![FlowStep { kind: FlowStepKind::CaptureTranslate, value: String::new() }],
         },

@@ -2,6 +2,7 @@
   import Icon from '../../lib/ui/Icon.svelte';
   import { FLOW_SCENARIO_TEMPLATES, STEP_META, appendFlowFromTemplate } from '../../lib/flow_templates';
   import { postHost } from '../../lib/ipc';
+  import { flowExample, flowEffects } from '../../lib/flowPreview';
   import { tr, type Lang } from '../../lib/i18n';
   import type { SettingsRuntimeState } from '../../lib/settingsOps';
   import type { McpProbeResult, McpServerEntry, SelectOption, SnippetEntry, WorkflowDef, WorkflowStep } from '../../lib/types';
@@ -38,6 +39,7 @@
   const FLOW_HK_PRESETS: SelectOption[] = ['Alt+Shift+V', 'Alt+Shift+T', 'Alt+Shift+N', 'Alt+Shift+A', 'F2', 'F3'].map((v) => ({ value: v, label: v }));
   let stepOptions = $derived<SelectOption[]>(STEP_META.map((s) => ({ value: s.value, label: isEn ? s.en : s.zh })));
 
+  let deleteId = $state<string | null>(null);
   let draftName = $state(''), draftKeyword = $state(''), draftDesc = $state('');
   let draftSteps = $state<WorkflowStep[]>([{ kind: 'read_clipboard', value: '' }, { kind: 'single_line', value: '' }, { kind: 'copy_text', value: '' }]);
 
@@ -178,9 +180,17 @@
         <div class="pack-item" data-flow-tpl={tpl.id}>
           <div class="pack-top"><span class="pack-name">{isEn ? tpl.enName : tpl.zhName}</span><span class="t-pill {added ? 'is-ok' : ''}">{added ? t('✓ 已添加', '✓ Added') : tpl.keyword}</span></div>
           <div class="pack-desc">{isEn ? tpl.enDesc : tpl.zhDesc}</div>
+          <div class="t-desc">{flowEffects(tpl.steps(isEn), isEn)}</div>
+          <details class="flow-preview">
+            <summary>{t('预览示例', 'Preview example')}</summary>
+            {#each flowExample(tpl.id, isEn) as value, i}
+              <div>{i ? t('示例结果', 'Example output') : t('输入', 'Input')}<code>{value}</code></div>
+            {/each}
+            <div class="t-desc">{t('仅演示，不执行、不读剪贴板', 'Example only. No access to your clipboard.')}</div>
+          </details>
           <div class="tpl-foot">
             <div class="step-chain" style="margin-top:0">{#each tpl.steps(isEn) as stp, si}{#if si > 0}<span>→</span>{/if}<span class="step-chip">{stepLabel(stp.kind)}</span>{/each}</div>
-            <button class="cfg-pill is-pri" disabled={fls.length >= 32} data-add-flow-tpl={tpl.id} onclick={() => { const next = appendFlowFromTemplate(tpl.id, fls, lang); if (next.length !== fls.length) onSaveFlows(next); }}><Icon name="Plus" size={11} />{t('一键添加', 'One-Click Add')}</button>
+            <button class="cfg-pill" disabled={fls.length >= 32} data-add-flow-tpl={tpl.id} onclick={() => { const next = appendFlowFromTemplate(tpl.id, fls, lang); if (next.length !== fls.length) onSaveFlows(next); }}><Icon name="Plus" size={11} />{t('一键添加', 'One-Click Add')}</button>
           </div>
         </div>
       {/each}
@@ -200,6 +210,7 @@
               <button class="hk-pill {f.hotkey || editingHk ? 'is-bound' : ''}" data-flow-hk={f.id} onclick={() => (hkEditId = editingHk ? null : f.id)}><Icon name="Keyboard" size={11} /><span>{f.hotkey || t('绑定全局热键', 'Bind Hotkey')}</span></button>
             </div>
             {#if f.description}<div class="t-desc">{f.description}</div>{/if}
+            {#if flowEffects(f.steps, isEn)}<div class="t-desc">{flowEffects(f.steps, isEn)}</div>{/if}
             <div class="step-chain">{#each f.steps as s, si}{#if si > 0}<span>→</span>{/if}<span class="step-chip">{stepLabel(s.kind)}</span>{/each}</div>
           </div>
           <div class="flow-ops">
@@ -207,9 +218,16 @@
             <button class="hk-pill" onclick={() => { dryId = dryId === f.id ? null : f.id; if (dryId === f.id) runDry(f); }}>{t('试跑', 'Dry')}</button>
             <button class="hk-pill" onclick={() => editFlow(f)}>{t('编辑', 'Edit')}</button>
             <Switch checked={f.enabled} ariaLabel={f.name} onchange={(v) => onSaveFlows(fls.map((x, k) => (k === i ? { ...x, enabled: v } : x)))} />
-            <button class="t-btn t-btn-ghost t-btn-sm" onclick={() => onSaveFlows(fls.filter((_, k) => k !== i))}><Icon name="Trash2" /></button>
+            <button class="t-btn t-btn-ghost t-btn-sm" aria-label={t('删除工作流', 'Delete workflow')} onclick={() => deleteId = deleteId === f.id ? null : f.id}><Icon name="Trash2" /></button>
           </div>
         </div>
+        {#if deleteId === f.id}
+          <div class="hk-drawer">
+            <span>{t('确认删除这条工作流？', 'Delete this workflow?')}</span>
+            <button class="hk-pill" onclick={() => deleteId = null}>{t('保留', 'Keep')}</button>
+            <button class="hk-pill" onclick={() => { deleteId = null; onSaveFlows(fls.filter(x => x.id !== f.id)); }}>{t('删除', 'Delete')}</button>
+          </div>
+        {/if}
         {#if dryId === f.id}
           <div class="hk-drawer" style="flex-direction:column;align-items:stretch;gap:6px">
             <div style="display:flex;align-items:center;gap:8px">
@@ -235,6 +253,7 @@
     <div class="creator-title">{t('新建动作工作流', 'Create Action Workflow')}</div>
     <div class="creator-grid"><input class="s-inp" bind:value={draftName} placeholder={t('工作流名称', 'Flow name')} style="font-family:inherit" /><input class="s-inp" bind:value={draftKeyword} placeholder={t('快捷触发词（可选）', 'Keyword (optional)')} /></div>
     <input class="s-inp" bind:value={draftDesc} placeholder={t('简要说明（可选）', 'Description (optional)')} style="font-family:inherit" />
+    {#if flowEffects(draftSteps, isEn)}<div class="t-desc">{flowEffects(draftSteps, isEn)}</div>{/if}
     <div class="steps-editor">
       {#each draftSteps as step, idx}
         {@const m = stepMeta(step.kind)}
@@ -257,3 +276,14 @@
   </div>
   {#if flowsPath}{@render tomlDev(flowsPath, 'flows.toml', 'flows')}{/if}
 {/if}
+
+<style>
+  .tpl-grid .pack-desc { flex: initial; }
+  .tpl-grid .tpl-foot { align-items: end; margin-top: auto; }
+  .tpl-foot .step-chain { flex: 1 1 160px; }
+  .tpl-foot button { margin-inline-start: auto; }
+  .flow-preview { font-size: 12px; line-height: 1.5; min-width: 0; }
+  .flow-preview summary { color: var(--accent); cursor: pointer; }
+  .flow-preview code { display: block; padding: 4px 8px; overflow-wrap: anywhere; white-space: pre-wrap; background: var(--canvas); border-radius: 5px; }
+  .flow-preview > div { margin-top: 6px; }
+</style>

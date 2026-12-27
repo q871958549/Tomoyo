@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { copyResult, saveResultNote, openTranslation } from '../../lib/resultActions';
   import {
     Copy, Download, ExternalLink, FileCode2, Languages, ListX, Pin, RefreshCw,
     Scissors, Settings, SlidersHorizontal, Sparkles, Table2, WrapText, X,
@@ -122,31 +123,37 @@
     }
   }
 
+  let noteBusy = $state(false);
+  let actionSeq = 0;
+  async function commitResult(content: string, label: string, note = false) {
+    if (!content || (note && noteBusy)) return;
+    const id = ++actionSeq;
+    if (note) noteBusy = true;
+    const message = note ? await saveResultNote(content, lang === 'en') : await copyResult(content, label, lang === 'en');
+    if (note) noteBusy = false;
+    if (id === actionSeq) toast = message;
+  }
+
   function copyAll() {
-    if (!text) return;
-    postHost({ cmd: 'copy_text', text });
-    toast = wbPick(lang, `✓ 已复制全部 ${text.length} 字`, `✓ Copied all ${text.length} chars`);
+    void commitResult(text, wbPick(lang, '全文', 'full text'));
   }
 
   function copySelection() {
     const sel = taEl ? text.substring(taEl.selectionStart, taEl.selectionEnd) : '';
     if (!sel) { toast = wbPick(lang, '请先在右侧文本框划选文字', 'Select text on the right first'); return; }
-    postHost({ cmd: 'copy_text', text: sel });
-    toast = wbPick(lang, `✓ 已复制选中（${sel.length} 字）`, `✓ Copied selection (${sel.length} chars)`);
+    void commitResult(sel, wbPick(lang, '选中文字', 'selection'));
     moreToolsOpen = false;
   }
 
   function copyTsv() {
     const out = formatOcrTsv(boot.tsv_text, text);
     if (!out.trim()) { toast = wbPick(lang, '当前没有可复制的表格内容', 'No table content to copy'); return; }
-    postHost({ cmd: 'copy_text', text: out });
-    toast = wbPick(lang, '✓ 已复制表格内容（可直接粘贴到表格软件）', '✓ Copied as TSV table');
+    void commitResult(out, wbPick(lang, '表格', 'table'));
     moreToolsOpen = false;
   }
 
   function copyBox(b: OcrBox) {
-    postHost({ cmd: 'copy_text', text: b.text });
-    toast = wbPick(lang, `✓ 已复制「${b.text.slice(0, 24)}」`, `✓ Copied "${b.text.slice(0, 24)}"`);
+    void commitResult(b.text, wbPick(lang, '文字块', 'text block'));
   }
 
   function focusBox(i: number, copyNow = false) {
@@ -163,12 +170,13 @@
     toast = wbPick(lang, `定位第 ${lineIdx + 1} 行：${b.text.slice(0, 28)}`, `Line ${lineIdx + 1}: ${b.text.slice(0, 28)}`);
   }
 
-  function translateText() {
+  async function translateText() {
     const sel = taEl ? text.substring(taEl.selectionStart, taEl.selectionEnd).trim() : '';
     const target = sel || text.trim();
     if (!target) { toast = wbPick(lang, '当前没有可翻译的文字', 'No text available to translate'); return; }
-    postHost({ cmd: 'open_plugin_ui', plugin_id: 'dev.tomoyo.translate', query: target });
-    toast = wbPick(lang, `已发送 ${target.length} 字到翻译工作台`, `Sent ${target.length} chars to Translator`);
+    const id = ++actionSeq;
+    const message = await openTranslation(target, lang === 'en');
+    if (id === actionSeq) toast = message;
   }
 
   function polishWithAi() {
@@ -187,7 +195,7 @@
     applyThemeClass(window.tomoyo?.theme || boot.theme || 'dark');
     if (window.tomoyo?.callPlugin) {
       void hydrateFromPlugin(window.tomoyo.initialQuery || boot.image_path || '');
-      window.tomoyo.onEnter?.((action) => { if (action?.payload) void hydrateFromPlugin(action.payload); });
+      window.tomoyo.onEnter?.((action) => { if (action?.initial) return; if (action?.payload) void hydrateFromPlugin(action.payload); });
     }
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
@@ -218,6 +226,7 @@
       <Button variant="primary" size="sm" disabled={!hasText} onclick={copyAll}><Copy size={13} />{wbPick(lang, '复制全文', 'Copy all')}</Button>
       {#if hasTsvTable}<Button variant="secondary" size="sm" onclick={copyTsv}><Table2 size={13} />{wbPick(lang, '复制表格', 'Copy table')}</Button>{/if}
       <Button variant="secondary" size="sm" disabled={!hasText} onclick={translateText}><Languages size={13} />{wbPick(lang, '一键翻译', 'Translate')}</Button>
+      <Button variant="ghost" size="sm" disabled={!hasText || noteBusy} onclick={() => void commitResult(text, '', true)}>{wbPick(lang, '存为便签', 'Save to Notes')}</Button>
       <div class="more-wrap">
         <Button variant="ghost" size="sm" active={moreToolsOpen} onclick={() => (moreToolsOpen = !moreToolsOpen)}>
           <SlidersHorizontal size={13} />{wbPick(lang, '更多处理', 'Tools')}

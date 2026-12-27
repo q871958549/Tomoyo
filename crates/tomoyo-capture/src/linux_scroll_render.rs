@@ -52,12 +52,13 @@ pub(crate) fn build_hud_buttons(
     preview_open: bool,
     can_undo: bool,
     offline: bool,
+    width: i32,
 ) -> [HudBtn; 10] {
     let ax = scroll_axis_label(axis);
     let au = scroll_auto_label(auto_scroll, offline);
     let pv = if preview_open { "收起" } else { "预览" };
     let y = 32;
-    [
+    let mut buttons = [
         HudBtn { cmd: ScrollCmd::Axis, rect: ScreenRect { x: 10, y, w: 46, h: 28 }, label: ax, accent: false, active: !offline, enabled: !offline, danger: false },
         HudBtn { cmd: ScrollCmd::Auto, rect: ScreenRect { x: 61, y, w: 68, h: 28 }, label: au, accent: false, active: auto_scroll && !offline, enabled: true, danger: false },
         HudBtn { cmd: ScrollCmd::Preview, rect: ScreenRect { x: 134, y, w: 44, h: 28 }, label: pv, accent: false, active: preview_open, enabled: true, danger: false },
@@ -66,9 +67,13 @@ pub(crate) fn build_hud_buttons(
         HudBtn { cmd: ScrollCmd::Pin, rect: ScreenRect { x: 281, y, w: 44, h: 28 }, label: "贴图", accent: false, active: false, enabled: true, danger: false },
         HudBtn { cmd: ScrollCmd::Text, rect: ScreenRect { x: 330, y, w: 44, h: 28 }, label: "取字", accent: false, active: false, enabled: true, danger: false },
         HudBtn { cmd: ScrollCmd::Translate, rect: ScreenRect { x: 379, y, w: 44, h: 28 }, label: "翻译", accent: false, active: false, enabled: true, danger: false },
-        HudBtn { cmd: ScrollCmd::Copy, rect: ScreenRect { x: 430, y, w: 84, h: 28 }, label: "复制完成", accent: true, active: false, enabled: true, danger: false },
+        HudBtn { cmd: ScrollCmd::Copy, rect: ScreenRect { x: 430, y, w: 84, h: 28 }, label: "复制长图", accent: true, active: false, enabled: true, danger: false },
         HudBtn { cmd: ScrollCmd::Cancel, rect: ScreenRect { x: 519, y, w: 31, h: 28 }, label: "✕", accent: false, active: false, enabled: true, danger: true },
-    ]
+    ];
+    if width < HUD_W {
+        crate::scroll_preview_core::guidance::wrap_buttons(buttons.iter_mut().map(|b| &mut b.rect), 5);
+    }
+    buttons
 }
 
 #[inline]
@@ -178,7 +183,8 @@ pub(crate) fn paint_linux_hud(
         rgb_u32(pal.muted)
     };
     if let Ok(cs) = CString::new(status_txt) {
-        unsafe { tomoyo_cap_pango_draw(cr, sm_fnt.as_ptr(), hint_rgb, 2, 0, cs.as_ptr(), 222.0, 6.0, (w - 234).max(40) as f64, 22.0); }
+        let (x, y, align) = if w < HUD_W { (12, 27, 0) } else { (222, 6, 2) };
+        unsafe { tomoyo_cap_pango_draw(cr, sm_fnt.as_ptr(), hint_rgb, align, 0, cs.as_ptr(), x as f64, y as f64, (w - x - 12).max(40) as f64, 22.0); }
     }
     for b in btns {
         let rgb = if !b.enabled { rgb_u32(pal.muted) } else if b.accent { 0xFFFFFF } else if b.danger { if is_light { 0xDC2626 } else { 0xFCA5A5 } } else if b.active { rgb_u32((pal.accent.0, pal.accent.1, pal.accent.2)) } else { rgb_u32(pal.text) };
@@ -236,13 +242,14 @@ pub(crate) fn render_preview(canvas: &StitchCanvas, screen: ScreenRect, collapse
         let tx = PV_PAD + ((lo.view_w - tw) as f32 * lo.scroll_pos).round() as i32;
         paint_rr_premul(buf, w, h, ScreenRect { x: tx, y: ty, w: tw, h: PV_TRACK }, 2.0, Some((pal.accent, 1.0)), None);
     }
+    let info = crate::scroll_preview_core::guidance::preview_caption(buf, w, PV_PAD, canvas, &lo);
     let badge_w = (w - PV_PAD * 2 - 28).clamp(84, 152);
-    let by = h - PV_PAD - 22 - if canvas.axis == ScrollAxis::Horizontal { PV_TRACK + 3 } else { 0 };
+    let by = if canvas.alignment_lost && canvas.axis == ScrollAxis::Vertical { PV_PAD + 2 }
+        else { h - PV_PAD - 22 - if canvas.axis == ScrollAxis::Horizontal { PV_TRACK + 3 } else { 0 } };
     let badge = ScreenRect { x: PV_PAD + 4, y: by, w: badge_w, h: 20 };
     let tog = ScreenRect { x: w - PV_PAD - 22, y: PV_PAD + 2, w: 20, h: 20 };
     paint_rr_premul(buf, w, h, badge, 5.0, Some((pill, 0.90)), None);
     paint_rr_premul(buf, w, h, tog, 5.0, Some((pill, 0.90)), None);
-    let info = if scroll_ratio.is_some() { format!("{}帧 · 回看中", canvas.frames) } else { format!("{}帧 · {}×{}", canvas.frames, canvas.width, canvas.height) };
     Preview { w, h, pixels, toggle: tog, light, badge: Some(badge), info }
 }
 

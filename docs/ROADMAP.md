@@ -1,5 +1,13 @@
 # Tomoyo 长期演进蓝图与分阶段替代计划 (Long-Term Roadmap)
 
+## 现在可以用到什么
+
+| 已发布 | 主干可试 | 仍需验证 |
+|---|---|---|
+| [v4.0.1](https://github.com/q871958549/Tomoyo/releases/tag/v4.0.1) 是当前正式包 | [v4.1.0 候选版](RELEASE_NOTES_NEXT.md) 包含截图翻译保护、设置直达、远控状态、长截图提示和工作流预览 | Windows 实机、不同缩放比例的多屏，以及 RustDesk 双机收键与断线重连 |
+
+下文阶段号用于归类研发方向。阶段内的实现、自动化检查和正式发布分开记录。发布范围以对应版本的发布说明为准。
+
 > **终极定位（North Star）**：Tomoyo 的终极目标是成为陪伴开发者与效率用户一生的**「跨操作系统、零账号、本地优先的个人计算中枢（Personal Computing Shell）」**——只要桌面计算范式尚未发生颠覆式改变，它就是用户快捷键肌肉记忆、高频指令、代码片段、工作流与本地数字资产不依赖任何商业厂商、可零成本跨系统长期持有的个人计算外壳。
 > **两大长期准入原则**：任何新能力进入 Tomoyo 前必须通过两道自检——① *「这个能力我 5 年后还会每天用吗？」* ② *「这个能力能否放在按需隔离插件里，而不是塞进微内核？」*
 > **基线与核心目标**：`v3.2.1` + `v3.3.0 (Milestone 1 & 2 已全量交付 ✅)` 已完成按需短命 WebView 宿主分离、远程桌面穿透、磁吸防闪烁截图、双机分层配置、原生端口查杀、按需分类侧栏、纯 Rust Fluent 标签弹窗、离线自然语言文件筛选、`?` / `/` 命令中心，以及 Linux 全套原生体验拉齐（OS 原生字体栈与一键Preset、Cairo RGB 次像素抗锯齿、8 向缩放与 KWin 6.8 Wayland 位置记忆、2px 光标精修、可拖动 Fluent 滚动条、`PRIMARY` 零剪贴板优先取词、原生零 WebView 超级面板 `Alt+Q`、`.xlsx` 首表对齐预览、30 秒可跳过首装引导卡、跨机 PBKDF2-HMAC-SHA256 加密凭据导入导出及混合 DPI 多屏贴图坐标加固）。`tomoyo` 始终坚守极简、低占用、毫秒唤起的微内核原则，高频重型工具一律作为按需隔离插件提供。
@@ -28,16 +36,16 @@
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│  v5.0+ · [Stage 8 ✅] 十年纯文本资产 Schema 迁移测试集 · doctor 资产/合成器体检│
+│  v5.0+ · [Stage 8 规划] 十年纯文本资产 Schema 迁移测试集 · doctor 资产/合成器体检│
 │          (公开发版/crates.io/签名仓库严格按用户确认手动触发，严禁擅自推 Tag)  │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│  v4.5 · [Stage 7 ✅] 三平台肌肉记忆完全体: macOS CG/CoreText/WKWebView/TCC 闭环│
+│  v4.5 · [Stage 7 规划] 三平台肌肉记忆完全体: macOS CG/CoreText/WKWebView/TCC 闭环│
 │         Linux Hyprland/Sway/GNOME xdg_activation_v1 + 贴图规则 + Portal 全覆盖 │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│  v4.2 · [Stage 6 ✅] 超级面板 + Flows 3.5 条件分支与挂载 · 本地统一知识中枢     │
+│  v4.2 · [Stage 6 规划] 超级面板 + Flows 3.5 条件分支与挂载 · 本地统一知识中枢     │
 │         cross-OS OCR TSV/长截图/AI RPC 回归护城河                            │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│  v4.0.2 · [Linux 齐平与工程降压 ✅] 零轮询全屏/远控热键避让 · 长截图实时预览│
+│  v4.1.0 · [候选版 · Linux 与体验改进] 零轮询全屏/远控热键避让 · 长截图实时预览│
 │           与快捷键 · 超级面板焦点/Wayland选区修复 · 7热点拆解(棘轮≤45)      │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  v4.1~v5.0 · [Stage 5 · Wave 1~4 ✅] 统一纯 CPU DirectWrite · 双端 LF 契约 │
@@ -588,22 +596,24 @@
       - **Windows ↔ Linux 跨端零差异工程治理闭环（[`.gitattributes`](../.gitattributes) + [`.editorconfig`](../.editorconfig) + [`check_hygiene.mjs`](../scripts/check_hygiene.mjs) + [`setup-governance.mjs`](../scripts/setup-governance.mjs)）**：全面收紧跨端文本/前端/插件 LF 契约并在 [`build-all.mjs`](../frontend/scripts/build-all.mjs) 构建期强制剥除外壳 CR 字节（规整 `builtin-ocr`/`official-clipboard`/`official-translate` 历史 CRLF 混入）；统一 Windows `check_hygiene.ps1` 透传至单一 JS 门禁引擎（8 门禁），自动校验全仓 `eol=lf` 零漂移、全部 `HostAction.async_*` 异步工人双端派发与全部跨端 `reload:N` 热重载信号（含字体热安装 `reload:8` + Fontconfig 多族名枚举）100% 对称。
       - **精简 Release 分发体验、无隐私 README 重塑与双端 CRLF 收口（`v4.0.1` + [`installer.rs`](../crates/tomoyo-core/src/updater/installer.rs)）**：[`release.yml`](../.github/workflows/release.yml) 将发版附件由 47 个收敛为 6 个清晰文件（5 个主流平台包 + 统一 `SHA256SUMS.txt` + 中英双语下载选型表），包管理器清单迁至 Workflow Artifacts；重写 5 张零私人应用泄露的 `@2x` README 宣传图；显式补齐 `*.ps1`/`*.iss`/`packaging/winget/*.yaml` `eol=crlf` 契约与 `setup-governance.mjs --fix-eol` 一键安全刷新，并修复 Linux ARM64 自动更新挑选与统一 `SHA256SUMS.txt` 单测覆盖。
       - **Linux 旗舰对齐与超级面板全链路修复（`17b3cdf` / `e36c8da` / `9f6f6eb`）**：落地 Linux 超级面板内联极速翻译、贴图右键菜单/`Ctrl+Wheel` 透明度/`Alt+X` 点击穿透/方向键微调/多格式另存、OCR 2.2 TSV 框标注、PP-OCRv4 ONNX 双引擎 (`dlopen libonnxruntime.so`)、PipeWire/X11 手动滚动长截图；全面根治 KDE Wayland 超级面板聚焦/几何钳制/多槽 `data_offer` 竞争、`Ctrl+C` 近期剪贴板兜底及设置页 `Alt+Q` 快捷键直改。
-      - **Linux 零摩擦收口与防膨胀棘轮下沉（`v4.0.2`）**：新增 Linux 零轮询全屏/远程桌面热键避让（[`hotkey_avoid.rs`](../crates/tomoyo-app/src/linux/hotkey_avoid.rs) + KWin `windowActivated`/`fullScreenChanged` D-Bus 推送 + Hyprland/Sway/X11 回退，自动 `.exe` 脱缀对齐跨端名单）；Linux 滚动长截图补齐可折叠实时拼接预览条与 `Ctrl+Z` / `H` / `P` / `Enter` 快捷键；拆解 7 处超 380 行热点并将全仓软水位棘轮压降至 **`≤ 45`**。
+      - **Linux 热键与资源检查（纳入 `v4.1.0` 候选版）**：新增 Linux 零轮询全屏/远程桌面热键避让（[`hotkey_avoid.rs`](../crates/tomoyo-app/src/linux/hotkey_avoid.rs) + KWin `windowActivated`/`fullScreenChanged` D-Bus 推送 + Hyprland/Sway/X11 回退，自动 `.exe` 脱缀对齐跨端名单）；Linux 滚动长截图补齐可折叠实时拼接预览条与 `Ctrl+Z` / `H` / `P` / `Enter` 快捷键；拆解 7 处超 380 行热点并将全仓软水位棘轮压降至 **`≤ 45`**。
 
 ---
 
 ## 六、下一代长期演进规划 (`v4.2 → v5.0+` · Stage 6 – Stage 8)
 
+> **阶段说明**　已有代码的条目仍需逐平台核验。尤其是 macOS 原生交互、跨合成器热键和公开分发，以下列出目标范围。
+>
 > **准入铁律复核**：以下所有新增能力均须同时满足 ① *五年高频使用价值* 与 ② *按需插件化 / 零常驻内存增量*。
 
-1. **Stage 6 (`v4.2`) · [已完成 ✅] 跨插件工作流协同与本地知识中枢（从「工具集合」进化为「个人流管线」）**：
+1. **Stage 6 (`v4.2`) · [分项验证] 跨插件工作流协同与本地知识中枢（从「工具集合」进化为「个人流管线」）**：
    - **超级面板 + Flows 3.5 直达链路 ✅**：新增 `FlowStepKind::IfContains` / `Fallback` 条件回退原语与 `WorkflowDef.pin_to_super_panel`（支持 Windows & Linux 超级面板自动挂载前 2 条置顶工作流，设置中心 [`FlowsTab.svelte`](../frontend/src/apps/settings/FlowsTab.svelte) 一键固定 + 干跑追踪与 `SaveNote` 实时落盘）。
    - **本地个人知识统一检索（Local Knowledge Hub ✅）**：[`official-clipboard`](../plugins/official-clipboard/src/db_stats.rs) 自动镜像收藏剪贴板至 `pinned_clips.json`（仅内存无落盘敏感条），[`official-ai`](../plugins/official-ai/src/semantic.rs) 新增 `kb` / `kb <词>` 指令按需联合检索 `notes/`、`snippets.toml`、收藏剪贴板与 `dev.tomoyo.projects` 目录文档（零向量库/零重依赖）。
    - **跨端自动化回归护城河 ✅**：新增 OCR 4 列中英混合 TSV 黄金回归（[`ocr_tsv.rs`](../crates/tomoyo-plugin-ocr/src/ocr_tsv.rs)）、长截图 5 步撤销与横向拼接确定性回归（[`stitch_tests.rs`](../crates/tomoyo-capture/src/stitch_tests.rs)）及 CI 双端 `official-ai` RPC/KB 冒烟校验。
-2. **Stage 7 (`v4.5`) · [已完成 ✅] 三平台肌肉记忆完全体（macOS 原生闭环 + Linux 多合成器一等公民）**：
+2. **Stage 7 (`v4.5`) · [分项验证] 三平台肌肉记忆完全体（macOS 原生闭环 + Linux 多合成器一等公民）**：
    - **macOS 原生壳层闭环 ✅**：在 [`tomoyo-ui-macos`](../crates/tomoyo-ui-macos/src/macos_render.m) 补全 CoreGraphics/CoreText 原生列表渲染、短命按需 [`MacWebViewHost`](../crates/tomoyo-ui-macos/src/render.rs) (`WKWebView`)、[`probe_macos_permissions`](../crates/tomoyo-ui-macos/src/permissions.rs) TCC 辅助功能/录屏权限引导、`Info.plist` 显示名与 Spotlight 应用限定查询（保持 Linux/Windows 零增量及 macOS CI 全绿）。
    - **Linux 多合成器一等公民化 ✅**：新增 Wayland `xdg_activation_v1` C 桥接（[`wl_activate.c`](../crates/tomoyo-app/src/linux/wl_activate.c)）与 [`compositor.rs`](../crates/tomoyo-app/src/linux/compositor.rs) / [`linux_pin_wm.rs`](../crates/tomoyo-capture/src/linux_pin_wm.rs)，打通 KDE Plasma 6 / Hyprland / Sway / GNOME Wayland 下的启动器/超级面板激活、居中、贴图浮动置顶（`pin`/`sticky`）与 `GlobalShortcuts` Portal 全链路。
-3. **Stage 8 (`v5.0+`) · [已完成 ✅] 十年可持有性保障与按需公开生态（公开发版按用户确认手动开启）**：
+3. **Stage 8 (`v5.0+`) · [分项验证] 十年可持有性保障与按需公开生态（公开发版按用户确认手动开启）**：
    - **跨年代纯文本资产兼容保障 ✅**：新增 [`schema_migration_durability.rs`](../crates/tomoyo-core/tests/schema_migration_durability.rs) 十年跨版本迁移测试集（`config.toml` v1/v2 升级+未来未知键前向兼容+双机 `config.local.toml` 分层、`flows.toml` v2→v3.5 管道兼容性）与 [`doctor_assets.rs`](../crates/tomoyo-cli/src/doctor_assets.rs) / `tomoyo-cli doctor` 纯文本 Schema + 多合成器运维体检。
    - **公开发版与生态分发就绪（严格按用户节奏手动开启 ✅）**：代码签名、[`release.yml`](../.github/workflows/release.yml)、[`publish-sdk.yml`](../.github/workflows/publish-sdk.yml)、[`packaging/macos/build-app-bundle.sh`](../packaging/macos/build-app-bundle.sh)（含 `MacLauncherApp` 闭环）、AUR/Winget/Scoop 清单与 `verify-release-readiness.mjs` / `daily-smoke-check.mjs` 均已就绪，严格遵守「仅在日常环境稳定且经用户明确确认后手动推 `v*` tag / 发版」策略。
    - **P0–P3 长寿工程硬化与微内核封板 ✅**：修复 Windows/ARM64 全端 CI 达 **5/5 全绿**、完成 `write_flow_note` 复用去重与 `kb` 工作台一键入口、拆分 11 处 `> 380` 行 C/Rust 热点并将全仓软水位棘轮压降至 **`≤ 35`（`33/35`）**、建立双端自动拦截守卫并正式签署 [十年维护与内核冻结宪章](GOVERNANCE.md)。

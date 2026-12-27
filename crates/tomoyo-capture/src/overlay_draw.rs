@@ -167,10 +167,13 @@ pub fn compose_overlay_hud(
                 AnnotColor(0xCB, 0xD5, 0xE1)
             };
             draw_toolbar_icon(dst, w, h, cx, cy, btn.cmd, fg);
+            if Some(btn.cmd) == layout.favorite {
+                fill_circle_aa(dst, w, h, cx + 10.0, cy - 10.0, 2.4, AnnotColor(0x60, 0xA5, 0xFA), 1.0);
+            }
         }
     }
 
-    if let Some(cmd) = hovered_cmd
+    if wheel_hud.is_none() && let Some(cmd) = hovered_cmd
         && let Some(btn) = layout.hits.iter().find(|b| b.cmd == cmd)
             && let Some(tr) = tooltip_rect_for(btn, w, h) {
                 fill_rounded_rect_aa(dst, w, h, tr, 6.0, AnnotColor(0x0E, 0x10, 0x16), 0.95);

@@ -140,10 +140,7 @@ impl LivePreviewStrip {
 
     pub fn scroll_review(&mut self, wheel_delta: i16, canvas: &StitchCanvas, font: Option<&DWriteFont>) {
         if self.collapsed { return; }
-        let cur = self.scroll_ratio.unwrap_or(1.0);
-        let step = if wheel_delta > 0 { -0.14 } else { 0.14 };
-        let next = (cur + step).clamp(0.0, 1.0);
-        self.scroll_ratio = if next >= 0.985 { None } else { Some(next) };
+        self.scroll_ratio = crate::scroll_preview_core::guidance::review_ratio(self.scroll_ratio, wheel_delta.into());
         self.redraw(canvas, font);
     }
 
@@ -196,18 +193,16 @@ impl LivePreviewStrip {
                 let tx = PAD + ((lo.view_w - tw) as f32 * lo.scroll_pos).round() as i32;
                 crate::overlay_icons::fill_rounded_rect_aa(dst, MAX_DIB_W, MAX_DIB_H, ScreenRect { x: tx, y: ty, w: tw, h: TRACK_T }, 2.0, pal.accent, 1.0);
             }
+            let info = crate::scroll_preview_core::guidance::preview_caption(dst, MAX_DIB_W, PAD, canvas, &lo);
             let badge_w = (pw - PAD * 2 - 28).clamp(84, 152);
-            let badge = ScreenRect { x: PAD + 4, y: ph - PAD - 22 - if canvas.axis == ScrollAxis::Horizontal { TRACK_T + 3 } else { 0 }, w: badge_w, h: 20 };
+            let by = if canvas.alignment_lost && canvas.axis == ScrollAxis::Vertical { PAD + 2 }
+                else { ph - PAD - 22 - if canvas.axis == ScrollAxis::Horizontal { TRACK_T + 3 } else { 0 } };
+            let badge = ScreenRect { x: PAD + 4, y: by, w: badge_w, h: 20 };
             crate::overlay_icons::fill_rounded_rect_aa(dst, MAX_DIB_W, MAX_DIB_H, badge, 5.0, pill_bg, 0.90);
             let tog = ScreenRect { x: pw - PAD - 22, y: PAD + 2, w: 20, h: 20 };
             crate::overlay_icons::fill_rounded_rect_aa(dst, MAX_DIB_W, MAX_DIB_H, tog, 5.0, pill_bg, 0.90);
             self.ctx.toggle_rect = tog;
             if let Some(font) = font {
-                let info = if self.scroll_ratio.is_some() {
-                    format!("{}帧 · 回看中", canvas.frames)
-                } else {
-                    format!("{}帧 · {}×{}", canvas.frames, canvas.width, canvas.height)
-                };
                 draw_text(dst, MAX_DIB_W, MAX_DIB_H, font, pal.text, &info, RECT { left: badge.x + 6, top: badge.y, right: badge.right() - 4, bottom: badge.bottom() }, DWriteAlign::Left);
                 draw_text(dst, MAX_DIB_W, MAX_DIB_H, font, pal.muted, "−", RECT { left: tog.x, top: tog.y, right: tog.right(), bottom: tog.bottom() }, DWriteAlign::Center);
             }
@@ -233,6 +228,8 @@ unsafe extern "system" fn preview_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, 
             let (x, y) = ((lparam.0 & 0xFFFF) as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as i16 as i32);
             if ctx.toggle_rect.contains(x, y) {
                 unsafe { let _ = PostMessageW(Some(ctx.hud_hwnd), WM_APP_PREVIEW_TOGGLE, WPARAM(0), LPARAM(0)); }
+            } else {
+                unsafe { let _ = PostMessageW(Some(ctx.hud_hwnd), WM_APP_PREVIEW_WHEEL, WPARAM(0), LPARAM(0)); }
             }
             LRESULT(0)
         }

@@ -157,28 +157,36 @@ pub fn read_clipboard_files_or_text_once() -> (Option<Vec<String>>, Option<Strin
 }
 
 pub fn set_clipboard_text(text: &str) -> bool {
+    set_guarded(text, None).unwrap_or(false)
+}
+
+pub(super) fn set_guarded(text: &str, revision: Option<u32>) -> Option<bool> {
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let byte_len = wide.len() * std::mem::size_of::<u16>();
     unsafe {
-        if !open_clipboard_owned(4) {
-            return false;
+        if !open_clipboard_owned(4) { return Some(false); }
+        if !super::flow_copy::unchanged(revision) {
+            let _ = CloseClipboard();
+            return None;
         }
-        let _ = EmptyClipboard();
         let ok = match GlobalAlloc(GMEM_MOVEABLE, byte_len) {
             Ok(hmem) => {
                 let ptr = GlobalLock(hmem) as *mut u16;
                 if !ptr.is_null() {
                     std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
                     let _ = GlobalUnlock(hmem);
-                    SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(hmem.0))).is_ok()
-                } else {
-                    false
+                    if EmptyClipboard().is_ok() && SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(hmem.0))).is_ok() {
+                        let _ = CloseClipboard();
+                        return Some(true);
+                    }
                 }
+                let _ = windows::Win32::Foundation::GlobalFree(Some(hmem));
+                false
             }
             Err(_) => false,
         };
         let _ = CloseClipboard();
-        ok
+        Some(ok)
     }
 }
 

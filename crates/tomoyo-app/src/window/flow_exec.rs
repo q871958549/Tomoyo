@@ -3,7 +3,7 @@
 
 use super::{AppShell, WM_APP_FLOW_DONE};
 use crate::actions::{
-    paste_into_previous_window_async, read_clipboard_text, set_clipboard_text, shell_open,
+    paste_into_previous_window_async, read_clipboard_text, shell_open,
 };
 use std::ffi::c_void;
 use std::sync::Arc;
@@ -21,6 +21,7 @@ impl AppShell {
             self.show_toast(&format!("未找到工作流：{flow_id}"));
             return;
         };
+        let revision = crate::actions::flow_copy::revision();
         let clip_text = read_clipboard_text().unwrap_or_default();
 
         if flow.has_llm_step() {
@@ -36,7 +37,7 @@ impl AppShell {
                         run_flow_llm_transform(&tr_cfg, prompt, txt)
                     });
                     if let Ok(mut g) = slot.lock() {
-                        *g = Some(res);
+                        *g = Some(res.map(|mut plan| { plan.copy_revision = Some(revision); plan }));
                     }
                     unsafe {
                         let _ = PostMessageW(
@@ -72,8 +73,12 @@ impl AppShell {
                 self.show_toast(&e);
                 return;
             }
-        if let Some(txt) = plan.copy_text.as_deref() {
-            let _ = set_clipboard_text(txt);
+        if let Some(text) = plan.copy_text.as_deref() {
+            match crate::actions::flow_copy::commit(text, plan.copy_revision) {
+                Some(true) => {}
+                Some(false) => { self.show_toast("剪贴板写入失败，已停止后续操作"); return; }
+                None => return,
+            }
         }
         if let Some(url) = plan.open_url.as_deref()
             && is_safe_http_url(url) {

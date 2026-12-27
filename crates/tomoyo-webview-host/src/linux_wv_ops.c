@@ -94,13 +94,33 @@ int tomoyo_wv_toggle_topmost(tomoyo_wv_t *h) {
     return h->topmost;
 }
 
-void tomoyo_wv_set_clipboard(const char *text) {
-    if (!text) return;
+// GTK dispatches both the WebView message and owner changes on the UI thread.
+static uint32_t clipboard_revision = 0;
+static void clipboard_owner_changed(GtkClipboard *cb, GdkEventOwnerChange *event, gpointer data) {
+    (void)cb; (void)event; (void)data;
+    if (++clipboard_revision == 0) clipboard_revision = 1;
+}
+
+uint32_t tomoyo_wv_clipboard_revision(void) {
     GtkClipboard *cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
-    if (cb) {
-        gtk_clipboard_set_text(cb, text, -1);
-        gtk_clipboard_store(cb);
+    if (!cb || !gdk_display_supports_selection_notification(gtk_clipboard_get_display(cb))) return 0;
+    if (!clipboard_revision) {
+        g_signal_connect(cb, "owner-change", G_CALLBACK(clipboard_owner_changed), NULL);
+        clipboard_revision = 1;
     }
+    return clipboard_revision;
+}
+
+int tomoyo_wv_set_clipboard(const char *text) {
+    if (!text) return 0;
+    GtkClipboard *cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+    if (!cb) return 0;
+    gtk_clipboard_set_text(cb, text, -1);
+    gtk_clipboard_store(cb);
+    gchar *saved = gtk_clipboard_wait_for_text(cb);
+    int ok = saved && strcmp(text, saved) == 0;
+    g_free(saved);
+    return ok;
 }
 
 void tomoyo_wv_set_clipboard_image(const char *path) {

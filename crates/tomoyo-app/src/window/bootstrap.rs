@@ -148,6 +148,7 @@ impl AppShell {
 
         let mut hotkey_label = cfg_snap.hotkey.clone();
         let mut hotkey_conflict = None;
+        let mut host_toggle_registered = false;
         let mut plugin_hotkeys = Vec::new();
         let mut flow_hotkeys = Vec::new();
         let has_clip_subs = plugin_host.has_event_subscriber(PluginEventKind::ClipboardText)
@@ -160,7 +161,7 @@ impl AppShell {
                     tracing::warn!("Initial AddClipboardFormatListener failed; will retry on session restore");
                 }
             }
-            let (active, conflict, plug_hks, flow_hks) = register_all_hotkeys(hwnd, &cfg_snap, &plugin_host);
+            let (active, conflict, plug_hks, flow_hks) = register_all_hotkeys(hwnd, &cfg_snap, &plugin_host, &mut host_toggle_registered);
             hotkey_label = active;
             hotkey_conflict = conflict;
             plugin_hotkeys = plug_hks;
@@ -220,6 +221,7 @@ impl AppShell {
             hotkey_conflict,
             hotkeys_paused: false,
             hotkeys_auto_yielded: false,
+            host_toggle_registered,
             hotkey_ctx: tomoyo_core::HotkeyContextState::new(),
             plugin_hotkeys,
             tray_plugin_actions: Vec::new(),

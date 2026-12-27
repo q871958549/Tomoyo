@@ -188,9 +188,10 @@ fn paint_sdf_pass_inner(
             canvas.fill_rounded_rect(text_right - pw, badge_top - 1.0, text_right, badge_top + 22.0, 6.0, pill_col);
             text_right -= pw + 8.0;
         } else if is_sel {
-            canvas.fill_rounded_rect(text_right - 44.0, key_top, text_right, key_top + 20.0, 5.0, pal.chip_active_bg);
-            canvas.stroke_rounded_rect(text_right - 44.0, key_top, text_right, key_top + 20.0, 5.0, pal.chip_active_border);
-            text_right -= 50.0;
+            let (_, kw) = crate::renderer::footer_hints::selected_action(state.lang, item, compact_row);
+            canvas.fill_rounded_rect(text_right - kw, key_top, text_right, key_top + 20.0, 5.0, pal.chip_active_bg);
+            canvas.stroke_rounded_rect(text_right - kw, key_top, text_right, key_top + 20.0, 5.0, pal.chip_active_border);
+            text_right -= kw + 6.0;
         } else if !compact_row && slot < 8 {
             canvas.fill_rounded_rect(text_right - 42.0, key_top, text_right, key_top + 20.0, 5.0, pal.pill_bg);
             canvas.stroke_rounded_rect(text_right - 42.0, key_top, text_right, key_top + 20.0, 5.0, pal.divider);

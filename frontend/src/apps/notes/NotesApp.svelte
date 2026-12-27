@@ -249,7 +249,7 @@
     installErrorTelemetry('notes_workbench');
     applyThemeClass(window.tomoyo?.theme || 'dark');
     void reloadList(window.tomoyo?.initialQuery || '');
-    window.tomoyo?.onEnter?.((action) => { void reloadList(action?.payload || ''); });
+    window.tomoyo?.onEnter?.((action) => { if (action?.initial) return; void reloadList(action?.payload || ''); });
 
     const onKey = (e: KeyboardEvent) => handleNotesKeydown(e, {
       notes,

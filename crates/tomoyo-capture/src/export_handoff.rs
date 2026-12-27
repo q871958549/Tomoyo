@@ -72,6 +72,10 @@ fn spawn_webview_host(
         "--height", size.1,
     ]);
     if let Some(q) = query {
+        if plugin_id == "dev.tomoyo.translate" {
+            return tomoyo_core::workbench_query::launch(&mut cmd, q)
+                .map_err(|e| format!("无法向翻译窗口发送识别结果: {e}"));
+        }
         cmd.args(["--query", q]);
     }
     cmd.spawn().map(|_| ()).map_err(|e| format!("拉起 {title} 窗口失败: {e}"))
@@ -89,8 +93,9 @@ pub fn spawn_translate_hybrid_viewer(text: &str) -> Result<(), String> {
     let _ = std::fs::write(req_dir.join("last_translate_req.json"), payload.to_string());
     let ui_entry = locate_plugin_ui("official-translate")
         .ok_or("未安装官方翻译插件（请在设置中心→插件市场安装「多源对照翻译」）")?;
-    let query = (trimmed.chars().count() <= 2000).then_some(trimmed);
-    spawn_webview_host("dev.tomoyo.translate", &ui_entry, "Tomoyo 多源翻译", &cfg.theme, query, ("820", "620"))
+    // The request file above remains for compatibility only. Always pass
+    // this capture's own payload, including OCR text that looks like JSON.
+    spawn_webview_host("dev.tomoyo.translate", &ui_entry, "Tomoyo 多源翻译", &cfg.theme, Some(&payload.to_string()), ("820", "620"))
 }
 
 #[cfg(target_os = "linux")]

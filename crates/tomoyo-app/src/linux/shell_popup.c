@@ -34,9 +34,72 @@ static void on_popup_done(GtkMenuShell *ms, gpointer ud) {
     g_idle_add(destroy_menu_idle, ms);
 }
 
-void tomoyo_linux_tray_set_title(tomoyo_app_t *a, const char *title) {
+static void show_tray_binding(GtkWidget *menu, const char *slot, int local) {
+    GtkMenuItem *row = g_object_get_data(G_OBJECT(menu), slot);
+    if (!row) return;
+    const char *label = g_object_get_data(G_OBJECT(row), local ? "with-key" : "without-key");
+    if (label && g_strcmp0(gtk_menu_item_get_label(row), label))
+        gtk_menu_item_set_label(row, label);
+}
+
+void tomoyo_linux_tray_set_title(tomoyo_app_t *a, const char *title, const char *status, int local) {
     if (!a || !a->tray || !title) return;
     app_indicator_set_title(a->tray, title);
+    if (!a->tray_menu || !status) return;
+    GtkMenuItem *row = g_object_get_data(G_OBJECT(a->tray_menu), "context-status");
+    if (row && g_strcmp0(gtk_menu_item_get_label(row), status) != 0)
+        gtk_menu_item_set_label(row, status);
+    show_tray_binding(a->tray_menu, "main", local);
+    show_tray_binding(a->tray_menu, "panel", local);
+}
+
+// Transient notifications never take focus. A capture may start before the
+// desktop has acknowledged Notify, so also dismiss out-of-date replies.
+static guint hint_serial, hint_id;
+static gint64 hint_started;
+static const char *hint_service = "org.freedesktop.Notifications";
+static const char *hint_path = "/org/freedesktop/Notifications";
+
+static void close_hint(GDBusConnection *bus, guint id) {
+    if (id) g_dbus_connection_call(bus, hint_service, hint_path, hint_service,
+        "CloseNotification", g_variant_new("(u)", id), NULL,
+        G_DBUS_CALL_FLAGS_NO_AUTO_START, 500, NULL, NULL, NULL);
+}
+
+static void on_hint_sent(GObject *src, GAsyncResult *result, gpointer data) {
+    GDBusConnection *bus = G_DBUS_CONNECTION(src);
+    GVariant *reply = g_dbus_connection_call_finish(bus, result, NULL);
+    if (!reply) return;
+    guint id = 0;
+    g_variant_get(reply, "(u)", &id);
+    g_variant_unref(reply);
+    if (GPOINTER_TO_UINT(data) == hint_serial) hint_id = id;
+    else close_hint(bus, id);
+}
+
+void tomoyo_linux_context_hint(const char *status) {
+    ++hint_serial;
+    gint64 now = g_get_monotonic_time();
+    if (now - hint_started > 3 * G_USEC_PER_SEC) hint_id = 0;
+    if (!hint_id && !status) return;
+    GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    if (!bus) return;
+    if (status) {
+        hint_started = now;
+        GVariantBuilder hints;
+        g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
+        g_variant_builder_add(&hints, "{sv}", "transient", g_variant_new_boolean(TRUE));
+        g_variant_builder_add(&hints, "{sv}", "suppress-sound", g_variant_new_boolean(TRUE));
+        g_dbus_connection_call(bus, hint_service, hint_path, hint_service,
+            "Notify", g_variant_new("(susssasa{sv}i)", "Tomoyo", hint_id, "input-keyboard",
+                                    status, "", NULL, &hints, 1800),
+            G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 1000, NULL,
+            on_hint_sent, GUINT_TO_POINTER(hint_serial));
+    } else {
+        close_hint(bus, hint_id);
+    }
+    hint_id = 0;
+    g_object_unref(bus);
 }
 
 void tomoyo_linux_tray_set_menu(tomoyo_app_t *a, const tomoyo_menu_item_t *items, size_t n) {
@@ -50,6 +113,15 @@ void tomoyo_linux_tray_set_menu(tomoyo_app_t *a, const tomoyo_menu_item_t *items
         GtkWidget *mi = items[i].checked
             ? gtk_check_menu_item_new_with_label(items[i].label)
             : gtk_menu_item_new_with_label(items[i].label);
+        if (!items[i].cmd) g_object_set_data(G_OBJECT(menu), "context-status", mi);
+        if (items[i].cmd == 1 || items[i].cmd == 5) {
+            const char *end = strstr(items[i].label, " (");
+            if (end) {
+                g_object_set_data(G_OBJECT(menu), items[i].cmd == 1 ? "main" : "panel", mi);
+                g_object_set_data_full(G_OBJECT(mi), "with-key", g_strdup(items[i].label), g_free);
+                g_object_set_data_full(G_OBJECT(mi), "without-key", g_strndup(items[i].label, end - items[i].label), g_free);
+            }
+        }
         if (items[i].checked) gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(mi), TRUE);
         if (items[i].disabled) gtk_widget_set_sensitive(mi, FALSE);
         menu_pick_t *p = (menu_pick_t *)malloc(sizeof(menu_pick_t));

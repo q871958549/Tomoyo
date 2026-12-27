@@ -132,23 +132,22 @@ pub(super) fn empty_result_item(
     ResultItem {
         id: "everything.empty".into(),
         provider_id: provider_id.into(),
-        title: if search_text.is_empty() {
-            format!("No matching {scope_label} items")
-        } else {
-            format!("[{scope_label}] 未找到匹配 `{search_text}` 的文件")
+        title: match lang {
+            Lang::Zh => format!("[{scope_label}] 未找到匹配的文件 {search_text}"),
+            Lang::En => format!("No matching {scope_label} items for {search_text}"),
         },
-        subtitle: lang
-            .pick(
-                "试试自然语言：f 今天 pdf · f 大文件 · f 下载目录 · @pdf",
-                "Try: f today pdf · f large · f downloads · @pdf",
-            )
-            .into(),
+        subtitle: lang.pick("回车查看搜索示例，或换个关键词", "Enter for examples, or try another term").into(),
         category: ResultCategory::File,
         score: 100,
         icon: IconSpec::Monogram("FILE".into()),
         badge: Some("0 hits".into()),
         copy_text: None,
-        actions: vec![],
+        actions: vec![ActionSpec {
+            id: "file_examples".into(),
+            label: lang.pick("查看文件搜索示例", "Show file search examples").into(),
+            shortcut: Some("Enter".into()),
+            kind: ActionKind::FillQuery { query: "f ".into() },
+        }],
         preview: Some(everything_syntax_preview(lang)),
     }
 }

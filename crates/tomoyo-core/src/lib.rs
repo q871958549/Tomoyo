@@ -42,6 +42,7 @@ pub mod sync_snapshots;
 pub mod telemetry;
 pub mod translate;
 pub mod updater;
+pub mod workbench_query;
 #[cfg(windows)]
 pub mod wic_encode;
 pub mod wic_thumb;

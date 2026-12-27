@@ -289,6 +289,14 @@ pub fn dispatch_async_workers(
     if let Some(spec) = act.async_probe_hotkey {
         spawn_hotkey_probe_worker(spec, parent_hwnd, tx.clone(), hwnd_raw, notify_msg);
     }
+    if let Some((id, text)) = act.async_result_note {
+        let pid = plugin_id.to_string();
+        let tx_c = tx.clone();
+        let _ = std::thread::Builder::new().name("tomoyo-note".into()).spawn(move || {
+            let reply = crate::plugin_rpc::save_result_note(&pid, &id, &text);
+            push_evt(&tx_c, hwnd_raw, notify_msg, reply);
+        });
+    }
     if let Some((req_id, method, params)) = act.async_plugin_rpc {
         let pid = plugin_id.to_string();
         let tx_c = tx.clone();

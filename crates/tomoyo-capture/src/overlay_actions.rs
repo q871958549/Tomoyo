@@ -132,7 +132,7 @@ impl OverlayState {
         if !matches!(cmd, ToolbarCmd::More | ToolbarCmd::Color(_) | ToolbarCmd::Thickness(_) | ToolbarCmd::TextBold(_)) {
             self.commit_text_if_open(hwnd);
         }
-        if crate::toolbar_compact::apply_compact_cmd(&mut self.toolbar_expanded, cmd) {
+        if crate::toolbar_compact::apply_compact_cmd(&mut self.toolbar_expanded, cmd, self.favorite) {
             self.hovered_cmd = None;
             unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
             return;

@@ -39,20 +39,20 @@
 <div class="tab-head"><h2>{tr(lang, 'h_general')}</h2><p class="tab-lead">{tr(lang, 'lead_general')}</p></div>
 
 <div class="t-card">
-  <SettingRow label={tr(lang, 'lbl_lang')} desc={tr(lang, 'desc_lang')}>
+  <SettingRow setting="lang" label={tr(lang, 'lbl_lang')} desc={tr(lang, 'desc_lang')}>
     <Segmented value={lang} options={[{ value: 'zh', label: '简体中文' }, { value: 'en', label: 'English' }]} onchange={(v) => onLanguageChange(v === 'en' ? 'en' : 'zh')} />
   </SettingRow>
-  <SettingRow label={tr(lang, 'lbl_hotkey')} desc={tr(lang, 'desc_hotkey')}>
+  <SettingRow setting="main_hk" label={tr(lang, 'lbl_hotkey')} desc={tr(lang, 'desc_hotkey')}>
     <HotkeyRecorder {lang} value={st.cfg.hotkey} presets={mainPresets} status={st.hotkeyHealth.main} {onJumpDoctor} onchange={(v) => { st.cfg.hotkey = v; onSave(0); }} />
   </SettingRow>
-  <SettingRow label={tr(lang, 'lbl_autostart')} desc={tr(lang, 'desc_autostart')} checked={st.autostart} ontoggle={onAutostartChange} />
-  <SettingRow label={tr(lang, 'lbl_autopreview')} desc={tr(lang, 'desc_autopreview')} checked={st.cfg.auto_preview} ontoggle={(v) => { st.cfg.auto_preview = v; onSave(0); }} />
-  <SettingRow label={tr(lang, 'lbl_filter_bar')} desc={tr(lang, 'desc_filter_bar')} checked={st.cfg.show_filter_bar} ontoggle={(v) => { st.cfg.show_filter_bar = v; onSave(0); }} />
-  <SettingRow label={tr(lang, 'lbl_hibernate')} desc={tr(lang, 'desc_hibernate')} slider={[st.cfg.hibernate_delay_secs, 5, 120, 5]} format={(v) => `${v} s`} onslide={(v) => { st.cfg.hibernate_delay_secs = v; onSave(180); }} />
+  <SettingRow setting="autostart" label={tr(lang, 'lbl_autostart')} desc={tr(lang, 'desc_autostart')} checked={st.autostart} ontoggle={onAutostartChange} />
+  <SettingRow setting="autopreview" label={tr(lang, 'lbl_autopreview')} desc={tr(lang, 'desc_autopreview')} checked={st.cfg.auto_preview} ontoggle={(v) => { st.cfg.auto_preview = v; onSave(0); }} />
+  <SettingRow setting="filter_bar" label={tr(lang, 'lbl_filter_bar')} desc={tr(lang, 'desc_filter_bar')} checked={st.cfg.show_filter_bar} ontoggle={(v) => { st.cfg.show_filter_bar = v; onSave(0); }} />
+  <SettingRow setting="hibernate" label={tr(lang, 'lbl_hibernate')} desc={tr(lang, 'desc_hibernate')} slider={[st.cfg.hibernate_delay_secs, 5, 120, 5]} format={(v) => `${v} s`} onslide={(v) => { st.cfg.hibernate_delay_secs = v; onSave(180); }} />
 </div>
 
 <div class="t-card" style="margin-top:14px">
-  <SettingRow
+  <SettingRow setting="super_panel"
     label={isLinux ? t('原生超级面板（全局快捷键唤起）', 'Native Super Panel (Global Shortcut)') : t('原生超级面板（鼠标长按唤起）', 'Native Super Panel (Mouse Trigger)')}
     desc={isLinux ? t('光标旁呼出快捷浮层，自动读取选中文本即刻翻译', 'Cursor popup via global shortcut or tray with instant translate') : t('光标旁无痕读取选中文本/文件即刻翻译，全屏远控自动避让', 'Cursor popup with selection translate & fullscreen auto-yield')}
     checked={sp.enabled}
@@ -76,7 +76,7 @@
 </div>
 
 <div class="t-card" style="margin-top:14px" data-sync-card>
-  <SettingRow
+  <SettingRow setting="sync_dir"
     label={t('免账号本地同步目录（OneDrive / 坚果云 / Git）', 'Zero-Account Local Sync Folder')}
     desc={st.syncDir ? t(`当前同步：${st.syncDir}（密钥与剪贴板留在本机）`, `Active: ${st.syncDir} (keys stay local)`) : t('将配置、短语与备忘录托管至本地网盘或 Git 跨机同步', 'Sync config, snippets & notes via local cloud/Git folder')}
   >
@@ -122,7 +122,7 @@
     </div>
   {/if}
 
-  <SettingRow label={t('脱敏配置备份与一键换机迁移', 'Desensitized Config Backup')} desc={t('单文件 JSON 导出配置与短语（自动剥离加密密钥）', 'Single-file JSON export (API keys stripped)')}>
+  <SettingRow setting="backup" label={t('脱敏配置备份与一键换机迁移', 'Desensitized Config Backup')} desc={t('单文件 JSON 导出配置与短语（自动剥离加密密钥）', 'Single-file JSON export (API keys stripped)')}>
     <div class="bak-acts">
       <button class="t-btn t-btn-secondary t-btn-sm btn-export-backup" onclick={() => postHost({ cmd: 'export_config_backup' })}><Icon name="Download" />{t('导出备份', 'Export')}</button>
       <button class="t-btn t-btn-secondary t-btn-sm" onclick={() => fileInput?.click()}><Icon name="Upload" />{t('导入恢复', 'Import')}</button>

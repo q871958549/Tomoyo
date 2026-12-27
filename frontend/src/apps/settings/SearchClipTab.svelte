@@ -105,8 +105,8 @@ today|今日|Today|@today||dm:today`.split('\n').map((r) => r.split('|'));
 
 <div class="t-card">
   <SettingRow label={tr(lang, 'lbl_apps_org')} desc={tr(lang, 'desc_apps_org')} checked={cfg.apps.auto_detect_desktop_organizers} ontoggle={(v) => { cfg.apps.auto_detect_desktop_organizers = v; onSave(0); }} />
-  <SettingRow label={tr(lang, 'lbl_apps_depth')} desc={tr(lang, 'desc_apps_depth')} slider={[cfg.apps.extra_scan_depth, 1, 12, 1]} format={(v) => t(`${v} 层`, `${v} lvl`)} onslide={(v) => { cfg.apps.extra_scan_depth = v; onSave(160); }} />
-  <div class="t-row col-row">
+  <SettingRow setting="app_depth" label={tr(lang, 'lbl_apps_depth')} desc={tr(lang, 'desc_apps_depth')} slider={[cfg.apps.extra_scan_depth, 1, 12, 1]} format={(v) => t(`${v} 层`, `${v} lvl`)} onslide={(v) => { cfg.apps.extra_scan_depth = v; onSave(160); }} />
+  <div class="t-row col-row" data-setting="app_dirs">
     <div class="col-head">
       <div><div class="t-label">{tr(lang, 'lbl_apps_dirs')}</div><div class="t-desc">{tr(lang, 'desc_apps_dirs')}</div></div>
       <button class="t-btn t-btn-secondary t-btn-md" onclick={() => postHost({ cmd: 'pick_folder' })}><Icon name="FolderPlus" size={14} />{tr(lang, 'btn_browse_dir')}</button>
@@ -124,16 +124,16 @@ today|今日|Today|@today||dm:today`.split('\n').map((r) => r.split('|'));
 </div>
 
 <div class="t-card" style="margin-top:14px">
-  <SettingRow label={tr(lang, 'lbl_ev_global')} desc={tr(lang, 'desc_ev_global')} slider={[cfg.everything.max_global_results, 0, 10, 1]} format={(v) => (v === 0 ? t('关闭', 'Off') : t(`${v} 条`, `${v}`))} onslide={(v) => { cfg.everything.max_global_results = v; onSave(160); }} />
+  <SettingRow setting="ev_limits" label={tr(lang, 'lbl_ev_global')} desc={tr(lang, 'desc_ev_global')} slider={[cfg.everything.max_global_results, 0, 10, 1]} format={(v) => (v === 0 ? t('关闭', 'Off') : t(`${v} 条`, `${v}`))} onslide={(v) => { cfg.everything.max_global_results = v; onSave(160); }} />
   <SettingRow label={tr(lang, 'lbl_ev_ded')} desc={tr(lang, 'desc_ev_ded')} slider={[cfg.everything.max_dedicated_results, 10, 50, 5]} format={(v) => t(`${v} 条`, `${v}`)} onslide={(v) => { cfg.everything.max_dedicated_results = v; onSave(160); }} />
-  <div class="t-row col-row">
+  <div class="t-row col-row" data-setting="ev_filter">
     <div><div class="t-label">{tr(lang, 'lbl_ev_filter')}</div><div class="t-desc">{tr(lang, 'desc_ev_filter')}</div></div>
     <div class="chip-grid">
       {#each evPresets as p}
         <button class="t-chip {activeEvTokens.has(p.tok) ? 'is-on' : ''}" onclick={() => toggleEvToken(p.tok)}>{activeEvTokens.has(p.tok) ? '✓ ' : '+ '}{lang === 'en' ? p.en : p.zh}</button>
       {/each}
     </div>
-    <details class="adv-sub" data-ev-advanced>
+    <details class="adv-sub" data-ev-advanced data-setting="ev_syntax">
       <summary class="adv-sum"><span class="adv-sum-left">{t('高级自定义过滤语法', 'Advanced Filter Syntax')}</span>{#if cfg.everything.extra_filter.trim()}<span class="t-pill">{t('已启用', 'Active')}</span>{/if}</summary>
       <div class="adv-body">
         <input class="s-inp" value={cfg.everything.extra_filter} placeholder="!*.tmp !node_modules" oninput={(e) => { cfg.everything.extra_filter = (e.currentTarget as HTMLInputElement).value; onSave(180); }} />
@@ -155,7 +155,7 @@ today|今日|Today|@today||dm:today`.split('\n').map((r) => r.split('|'));
       {#each BUILTINS as b}{@const on = !hiddenSet.has(b.id)}<button class="t-chip {on ? 'fc-on' : 'fc-off'}" onclick={() => toggleBuiltin(b.id)}>{on ? '✓ ' : ''}{lang === 'en' ? b.en : b.zh}</button>{/each}
     </div>
   </div>
-  <div class="t-row col-row">
+  <div class="t-row col-row" data-setting="custom_tabs">
     <div class="fc-head">
       <div><div class="t-label">{t('自定义扩展标签', 'Custom Filter Tabs')} <span class="t-pill" style="margin-left:6px">{customTabs.length} / {MAX_CUSTOM}</span></div><div class="t-desc">{t('搜索框打 @词 即刻过滤，支持后缀列表或 Everything 规则', 'Type @tag to filter by extensions or Everything rules')}</div></div>
       <div class="row-actions">

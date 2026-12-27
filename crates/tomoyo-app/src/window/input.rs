@@ -215,7 +215,9 @@ impl AppShell {
     pub(super) fn apply_registered_hotkeys(&mut self) {
         let cfg = self.config.read().map(|c| c.clone()).unwrap_or_default();
         unregister_all_hotkeys(self.hwnd);
-        let (active, conflict, plug_hks, flow_hks) = register_all_hotkeys(self.hwnd, &cfg, &self.plugin_host);
+        let (active, conflict, plug_hks, flow_hks) = register_all_hotkeys(
+            self.hwnd, &cfg, &self.plugin_host, &mut self.host_toggle_registered,
+        );
         self.hotkey_label = active; self.hotkey_conflict = conflict;
         self.plugin_hotkeys = plug_hks; self.flow_hotkeys = flow_hks;
         if let Some(tray) = &mut self.tray { tray.update_tooltip(&self.hotkey_label); }
@@ -239,14 +241,15 @@ impl AppShell {
     }
 
     pub(super) fn sync_auto_yield_hotkeys(&mut self) {
-        self.sync_hotkey_context_from_fg();
+        self.sync_hotkey_context_from_fg(false);
     }
 
     pub(super) fn on_wts_session_restored(&mut self) {
         if self.hotkeys_paused { self.resync_clipboard_listener_after_session_change(); return; }
         let target = super::hotkey_avoid::query_yield_target(self.hwnd);
         self.hotkey_ctx.on_foreground_activated(target);
-        self.apply_hotkey_context();
+        // Unlock/reconnection can invalidate registrations without changing focus.
+        self.apply_hotkey_context(true);
         self.sync_super_panel_hook();
         self.resync_clipboard_listener_after_session_change();
     }
@@ -293,22 +296,20 @@ pub(super) fn unregister_all_hotkeys(hwnd: HWND) {
     }
 }
 
-pub(super) fn unregister_yieldable_hotkeys_keep_host(hwnd: HWND, cfg: &TomoyoConfig) {
+pub(super) fn unregister_yieldable_hotkeys_keep_host(hwnd: HWND, cfg: &TomoyoConfig) -> bool {
     unregister_all_hotkeys(hwnd);
     let spec = cfg.hotkey_local_toggle.trim();
-    if spec.is_empty() { return; }
-    if !register_optional_hotkey(hwnd, super::HOTKEY_LOCAL_TOGGLE_ID, spec)
-        && cfg.override_conflict_hotkeys
-        && let Some(p) = parse_hotkey(spec)
-    {
-        let _ = sync_conflict_override_hook(hwnd, &[(super::HOTKEY_LOCAL_TOGGLE_ID, p.modifiers, p.vk)]);
-    }
+    if register_optional_hotkey(hwnd, super::HOTKEY_LOCAL_TOGGLE_ID, spec) { return true; }
+    cfg.override_conflict_hotkeys && parse_hotkey(spec).is_some_and(|p| {
+        sync_conflict_override_hook(hwnd, &[(super::HOTKEY_LOCAL_TOGGLE_ID, p.modifiers, p.vk)])
+    })
 }
 
 pub(super) fn register_all_hotkeys(
     hwnd: HWND,
     cfg: &TomoyoConfig,
     plugin_host: &tomoyo_plugin_host::PluginHost,
+    host_toggle_registered: &mut bool,
 ) -> (String, Option<String>, Vec<tomoyo_plugin_host::ActivePluginHotkey>, Vec<String>) {
     super::hotkey_avoid::sync_hotkey_avoidance(cfg.suspend_hotkeys_in_fullscreen, &cfg.hotkey_excluded_apps);
     let lang = cfg.lang();
@@ -364,15 +365,17 @@ pub(super) fn register_all_hotkeys(
     {
         override_entries.push((HOTKEY_SUPER_PANEL_ID, p.modifiers, p.vk));
     }
-    if !cfg.hotkey_local_toggle.trim().is_empty()
-        && !register_optional_hotkey(hwnd, super::HOTKEY_LOCAL_TOGGLE_ID, &cfg.hotkey_local_toggle)
+    *host_toggle_registered = register_optional_hotkey(hwnd, super::HOTKEY_LOCAL_TOGGLE_ID, &cfg.hotkey_local_toggle);
+    if !*host_toggle_registered
         && allow_override
         && let Some(p) = parse_hotkey(&cfg.hotkey_local_toggle)
     {
         override_entries.push((super::HOTKEY_LOCAL_TOGGLE_ID, p.modifiers, p.vk));
     }
 
-    if !sync_conflict_override_hook(hwnd, &override_entries) {
+    if sync_conflict_override_hook(hwnd, &override_entries) {
+        *host_toggle_registered |= override_entries.iter().any(|(id, _, _)| *id == super::HOTKEY_LOCAL_TOGGLE_ID);
+    } else {
         tracing::warn!("Failed to install low-level conflict override hook; conflicted hotkeys inactive");
         if main_status.overridden {
             main_status.ok = false;

@@ -31,7 +31,7 @@ pub(crate) fn paint_overlay_window(st: &mut OverlayState, hwnd: HWND) {
         shape_filled: st.shape_filled,
         mosaic_blur: st.mosaic_blur,
         allow_record: true,
-        expanded: st.toolbar_expanded,
+        expanded: st.toolbar_expanded, favorite: st.favorite,
         record_open: st.record_open,
         rec_is_gif: st.rec_is_gif,
         rec_fps: st.rec_fps,
@@ -143,7 +143,7 @@ pub fn paint_overlay_dwrite_labels(
         draw_text(dst, w, h, font, (0xE0, 0xF2, 0xFE), &txt, rc, DWriteAlign::Center);
     }
 
-    if let Some(cmd) = hovered_cmd
+    if wheel_hud.is_none() && let Some(cmd) = hovered_cmd
         && let Some(btn) = layout.hits.iter().find(|b| b.cmd == cmd)
         && let Some(tr) = tooltip_rect_for(btn, w, h)
     {

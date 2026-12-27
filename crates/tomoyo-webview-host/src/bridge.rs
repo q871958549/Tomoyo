@@ -4,7 +4,8 @@ use crate::bridge_ops::{
     handle_clear_logs, handle_copy_diag_bundle, handle_open_logs_dir, handle_read_logs,
     handle_set_plugin_permission, handle_uninstall_plugin,
 };
-use crate::bridge_os::{notify_parent_mode, set_clipboard_text, shell_open};
+use crate::bridge_os::{notify_parent_mode, shell_open};
+use crate::result_actions;
 use crate::db::PluginDb;
 use serde::Deserialize;
 use serde_json::Value;
@@ -12,7 +13,9 @@ use serde_json::Value;
 #[derive(Debug, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum HostMessage {
-    CopyText { text: String },
+    CopyText { text: String, #[serde(default)] req_id: String, #[serde(default)] revision: Option<u32> },
+    ClipboardGuard { req_id: String },
+    SaveResultNote { req_id: String, text: String },
     CopyAndPaste { text: String },
     CopyImage { path: String },
     CopyFiles { paths: Vec<String> },
@@ -33,7 +36,7 @@ pub enum HostMessage {
     PickPluginPackage,
     PickPluginPath { plugin_id: String, key: String, #[serde(default)] kind: String },
     PluginRpc { req_id: String, method: String, #[serde(default)] params: Value },
-    OpenPluginUi { plugin_id: String, #[serde(default)] query: String },
+    OpenPluginUi { plugin_id: String, #[serde(default)] query: String, #[serde(default)] req_id: String },
     ClearSyncDir,
     SyncTheme { theme: String },
     TogglePinTopmost,
@@ -88,6 +91,7 @@ pub struct HostAction {
     pub pick_plugin_path: Option<(String, String, bool)>,
     /// Protocol v3: `(req_id, method, params)` Hybrid WebView → Plugin backend RPC call.
     pub async_plugin_rpc: Option<(String, String, Value)>,
+    pub async_result_note: Option<(String, String)>,
     pub reply_json: Option<String>,
     pub extra_reply_json: Option<String>,
     pub async_check_updates: Option<String>,
@@ -115,9 +119,15 @@ pub fn handle_host_message(raw: &str, db: &mut PluginDb, notify_hwnd: Option<isi
         }
     };
     match msg {
-        HostMessage::CopyText { text } => { set_clipboard_text(&text); HostAction::default() }
+        HostMessage::CopyText { text, req_id, revision } => {
+            result_actions::reply(&req_id, result_actions::copy(&text, revision), None)
+        }
+        HostMessage::ClipboardGuard { req_id } => result_actions::guard(&req_id),
+        HostMessage::SaveResultNote { req_id, text } => HostAction {
+            async_result_note: Some((req_id, text)), ..Default::default()
+        },
         HostMessage::CopyAndPaste { text } => {
-            set_clipboard_text(&text);
+            if result_actions::copy(&text, None) != "copied" { return HostAction::default(); }
             HostAction { should_close: true, paste_after_close: true, ..Default::default() }
         }
         HostMessage::CopyImage { path } => {
@@ -210,9 +220,9 @@ pub fn handle_host_message(raw: &str, db: &mut PluginDb, notify_hwnd: Option<isi
             async_plugin_rpc: Some((req_id, method, params)),
             ..Default::default()
         },
-        HostMessage::OpenPluginUi { plugin_id, query } => {
-            crate::plugin_rpc::open_plugin_ui(&plugin_id, &query, notify_hwnd);
-            HostAction::default()
+        HostMessage::OpenPluginUi { plugin_id, query, req_id } => {
+            let ok = crate::plugin_rpc::open_plugin_ui(&plugin_id, &query, notify_hwnd);
+            result_actions::reply(&req_id, if ok { "opened" } else { "failed" }, None)
         }
         HostMessage::ClearSyncDir => {
             let (reply, ok) = crate::backup::clear_sync_dir_reply();

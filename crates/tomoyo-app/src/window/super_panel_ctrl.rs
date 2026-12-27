@@ -217,12 +217,9 @@ impl AppShell {
                 self.spawn_open_translator_async(text);
             }
             SuperActionKind::CopyText { text, toast } => {
-                let ok = set_clipboard_text(&text);
-                if !ok {
-                    tracing::warn!("Super Panel set_clipboard_text failed");
-                } else {
-                    tracing::debug!(toast = %toast, "Super Panel copied text");
-                }
+                self.show_toast(if set_clipboard_text(&text) { &toast } else {
+                    self.lang.pick("复制失败，请重试", "Copy failed. Try again.")
+                });
             }
             SuperActionKind::OpenUrl(url) => {
                 if is_safe_http_url(&url) && !shell_open(&url, None, None) {

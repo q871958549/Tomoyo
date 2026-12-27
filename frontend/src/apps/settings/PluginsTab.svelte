@@ -4,7 +4,8 @@
   import { postHost } from '../../lib/ipc';
   import { tr, type Lang } from '../../lib/i18n';
   import type { SettingsRuntimeState } from '../../lib/settingsOps';
-  import type { PluginEntry, PluginHotkeyDecl, PluginSettingField, SelectOption } from '../../lib/types';
+  import { pluginFieldValue, visiblePluginFields } from '../../lib/settings_search';
+  import type { PluginEntry, PluginHotkeyDecl, SelectOption } from '../../lib/types';
   import HotkeyRecorder from '../../lib/ui/HotkeyRecorder.svelte';
   import Input from '../../lib/ui/Input.svelte';
   import Segmented from '../../lib/ui/Segmented.svelte';
@@ -59,12 +60,6 @@
     p.granted_permissions = [...next];
     postHost({ cmd: 'set_plugin_permission', plugin_id: p.id, permission: perm, allowed });
   }
-  function currentVal(p: PluginEntry, f: PluginSettingField): string | number | boolean {
-    const pidLow = p.id.toLowerCase(), bag = (st.cfg.plugin_settings || {})[pidLow] || (st.cfg.plugin_settings || {})[p.id];
-    if (bag && f.key in bag) return bag[f.key]!;
-    if (f.default !== undefined) return f.default;
-    return f.type === 'bool' ? false : f.type === 'number' ? (f.min ?? 0) : '';
-  }
   function saveSecretField(pidLow: string, fieldKey: string) {
     const val = (secretDrafts[fieldKey] || '').trim();
     if (!val) return;
@@ -94,8 +89,7 @@
   {@const pidLow = p.id.toLowerCase()}
   {@const enabled = isPluginEnabled(st.cfg, p.id)}
   {@const hotkeys = p.declared_hotkeys || []}
-  {@const fields = p.settings_schema || []}
-  {@const visibleFields = fields.filter((f) => { if (!f.visible_if) return true; const tg = fields.find((x) => x.key === f.visible_if!.key); return (tg ? currentVal(p, tg) : ((st.cfg.plugin_settings || {})[pidLow] || {})[f.visible_if.key]) === f.visible_if.equals; })}
+  {@const visibleFields = visiblePluginFields(st.cfg, p)}
   {@const events = p.declared_events || []}
   {@const defLabel = p.display_mode === 'inline' ? t('默认(内嵌)', 'Auto(Inline)') : p.display_mode === 'window' ? t('默认(独立窗)', 'Auto(Window)') : t('默认', 'Auto')}
   {@const plugSec = st.secretsStatus.plugins || {}}
@@ -158,10 +152,10 @@
           <div class="v2-sec-title"><Icon name="SlidersHorizontal" /><span>{t('插件参数', 'Parameters')}</span></div>
           {#each visibleFields as f, idx}
             {#if f.section && f.section !== (idx > 0 ? (visibleFields[idx - 1]?.section || '') : '')}<div class="v3-section">{f.section}</div>{/if}
-            {@const val = currentVal(p, f)}
+            {@const val = pluginFieldValue(st.cfg, p, f)}
             {@const sKey = `plugin:${pidLow}:${f.key}`}
             {@const secretConfigured = f.type === 'secret' && !!plugSec[sKey]}
-            <div class="v2-row">
+            <div class="v2-row" data-setting={'param:' + pidLow + ':' + f.key}>
               <div class="v2-meta">
                 <div class="v2-lbl-row">
                   <span class="v2-lbl">{f.label}</span>
