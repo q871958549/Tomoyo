@@ -90,10 +90,22 @@ impl HotkeyContextState {
         prev != self.should_yield()
     }
 
+    /// Pointer/taskbar auto-restore is strictly scoped to remote-desktop (`excluded_app`) sessions,
+    /// never fullscreen games or videos where edge-panning overlaps hidden OS panels.
+    pub fn allows_pointer_restore(&self) -> bool {
+        matches!(
+            &self.ctx,
+            HotkeyContext::Remote { reason, .. } | HotkeyContext::LocalOverride { reason, .. }
+                if *reason == "excluded_app"
+        )
+    }
+
     /// User clicked taskbar/desktop/titlebar or dwelled in the taskbar zone.
     pub fn on_local_pointer_intent(&mut self) -> bool {
         let prev = self.should_yield();
-        if let HotkeyContext::Remote { app, reason } = self.ctx.clone() {
+        if let HotkeyContext::Remote { app, reason } = self.ctx.clone()
+            && reason == "excluded_app"
+        {
             self.ctx = HotkeyContext::LocalOverride {
                 app,
                 reason,
@@ -238,5 +250,34 @@ mod tests {
         // Leaving remote desktop returns to Local.
         assert!(sm.on_foreground_activated(None));
         assert_eq!(sm.context(), &HotkeyContext::Local);
+    }
+
+    #[test]
+    fn fullscreen_games_never_restore_on_pointer_intent_but_allow_host_key() {
+        let mut sm = HotkeyContextState::new();
+        for reason in ["fullscreen", "fullscreen_quns", "borderless_fullscreen"] {
+            let game = Some(("dota2".to_string(), reason));
+            assert!(sm.on_foreground_activated(game.clone()));
+            assert!(!sm.allows_pointer_restore());
+            assert!(!sm.on_local_pointer_intent());
+            assert!(sm.should_yield());
+
+            // Explicit Host Key still toggles temporary local override on demand.
+            assert!(sm.on_host_key_pressed(game.clone()));
+            assert!(sm.is_local_override());
+            assert!(!sm.allows_pointer_restore());
+            assert!(!sm.on_remote_canvas_intent(false));
+            assert!(sm.is_local_override());
+            assert!(sm.on_foreground_activated(game));
+            assert!(sm.should_yield());
+            assert!(sm.on_foreground_activated(None));
+        }
+
+        // Windowed remote-desktop apps keep taskbar/outside pointer restore active.
+        assert!(sm.on_foreground_activated(Some(("rustdesk".to_string(), "excluded_app"))));
+        assert!(sm.allows_pointer_restore());
+        assert!(sm.on_local_pointer_intent());
+        assert!(!sm.should_yield());
+        assert!(sm.is_pointer_override());
     }
 }

@@ -273,7 +273,7 @@ static int load_and_run_kwin_script(kwin_pos_t *kp, int has_pos, int init_x, int
         "  });\n"
         "}\n"
         "function checkCursorZone() {\n"
-        "  if (!fgWin) return;\n"
+        "  if (!fgWin || fgWin.fullScreen) { lastZone = -1; return; }\n"
         "  var p = workspace.cursorPos; if (!p) return;\n"
         "  var z = 2;\n"
         "  for (var i = 0; i < docks.length; i++) {\n"

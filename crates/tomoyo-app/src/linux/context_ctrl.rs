@@ -75,7 +75,11 @@ impl AppCore {
             .read()
             .map(|c| c.hotkey_yield_taskbar_restore)
             .unwrap_or(true);
-        if !restore_enabled || self.hotkeys.is_paused() || self.is_visible() {
+        if !restore_enabled
+            || self.hotkeys.is_paused()
+            || self.is_visible()
+            || !self.hotkey_ctx.allows_pointer_restore()
+        {
             unsafe { tomoyo_kwin_zone_timer_cancel(); }
             return;
         }

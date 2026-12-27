@@ -3,7 +3,6 @@
 use super::hotkey_avoid;
 use super::input::unregister_yieldable_hotkeys_keep_host;
 use super::{AppShell, WM_APP_POINTER_CLICK};
-use tomoyo_core::HotkeyContext;
 use windows::Win32::Foundation::POINT;
 
 impl AppShell {
@@ -28,7 +27,7 @@ impl AppShell {
         let active = self.tray.is_some()
             && !self.hotkeys_paused
             && restore_enabled
-            && !matches!(self.hotkey_ctx.context(), HotkeyContext::Local);
+            && self.hotkey_ctx.allows_pointer_restore();
         crate::super_panel::trigger::set_remote_click_watch(self.hwnd, WM_APP_POINTER_CLICK, active);
     }
 
@@ -70,7 +69,7 @@ impl AppShell {
     }
 
     pub(super) fn on_pointer_click_event(&mut self, x: i32, y: i32) {
-        if self.hotkeys_paused || matches!(self.hotkey_ctx.context(), HotkeyContext::Local) {
+        if self.hotkeys_paused || !self.hotkey_ctx.allows_pointer_restore() {
             return;
         }
         let restore_enabled = self
