@@ -1,6 +1,6 @@
-# Tomoyo v4.1.0 candidate
+# Tomoyo v4.1.0
 
-The current [published package](https://github.com/q871958549/Tomoyo/releases/latest) is v4.0.1. These notes describe the development branch. A version tag and a public release each require explicit approval.
+[Download for Windows and Linux](https://github.com/q871958549/Tomoyo/releases/tag/v4.1.0) · [Changes since v4.0.1](https://github.com/q871958549/Tomoyo/compare/v4.0.1...v4.1.0)
 
 ## Changes to try first
 
@@ -59,13 +59,8 @@ The current [published package](https://github.com/q871958549/Tomoyo/releases/la
 
 ---
 
-## Verification before publishing
+## Verification and known limits
 
-| Area | Gate |
-|---|---|
-| Desktop and UI | Run the workspace tests, Clippy, frontend tests, type checks and the compiled UI smoke test. Validate the actual capture and translation windows with disposable text. |
-| Local data | Cancel, retry, change the clipboard during translation, and verify the selected text and saved note. Test an existing three-step template as well as a new one. |
-| Distribution | Verify registry content, binary and bundle budgets, clean Linux tarball installation and all five CI jobs for the exact candidate commit. |
-| Field checks | Confirm Windows and KDE shortcuts using two real computers, reconnect after a disconnect and test mixed-DPI scrolling on actual monitors. Local key registration alone cannot establish remote delivery. |
-
-The live size and interface counts come from `node scripts/check_hygiene.mjs --check-binaries`. Check the [CI run for the candidate commit](https://github.com/q871958549/Tomoyo/actions/workflows/ci.yml) before publishing.
+- The [tested code](https://github.com/q871958549/Tomoyo/actions/runs/52123112905) passed all five platform checks. The Linux tarball was unpacked and installed in a clean directory.
+- In an isolated KDE Wayland session, manual scrolling, automatic scrolling and reconnecting after cancelling automatic control produced identical 730 × 1466 images.
+- Remote shortcut tests covered local registration with a simulated remote window. Check delivery on the other computer separately. Windows desktop interactions and physical monitors with mixed scaling still need field testing.

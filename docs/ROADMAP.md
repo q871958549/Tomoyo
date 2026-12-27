@@ -2,9 +2,9 @@
 
 ## 现在可以用到什么
 
-| 已发布 | 主干可试 | 仍需验证 |
+| 已发布 | 本版重点 | 仍需验证 |
 |---|---|---|
-| [v4.0.1](https://github.com/q871958549/Tomoyo/releases/tag/v4.0.1) 是当前正式包 | [v4.1.0 候选版](RELEASE_NOTES_NEXT.md) 包含截图翻译保护、设置直达、远控状态、长截图提示和工作流预览 | Windows 实机、不同缩放比例的多屏，以及 RustDesk 双机收键与断线重连 |
+| [v4.1.0](https://github.com/q871958549/Tomoyo/releases/tag/v4.1.0) | [截图翻译保护、设置直达、远控状态、长截图提示和工作流预览](RELEASE_NOTES_NEXT.md) | Windows 实机、多屏混合缩放、RustDesk 双机收键与重连 |
 
 下文阶段号用于归类研发方向。阶段内的实现、自动化检查和正式发布分开记录。发布范围以对应版本的发布说明为准。
 
@@ -45,7 +45,7 @@
 │  v4.2 · [Stage 6 规划] 超级面板 + Flows 3.5 条件分支与挂载 · 本地统一知识中枢     │
 │         cross-OS OCR TSV/长截图/AI RPC 回归护城河                            │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│  v4.1.0 · [候选版 · Linux 与体验改进] 零轮询全屏/远控热键避让 · 长截图实时预览│
+│  v4.1.0 · [已发布 · Linux 与体验改进] 零轮询全屏/远控热键避让 · 长截图实时预览│
 │           与快捷键 · 超级面板焦点/Wayland选区修复 · 7热点拆解(棘轮≤45)      │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  v4.1~v5.0 · [Stage 5 · Wave 1~4 ✅] 统一纯 CPU DirectWrite · 双端 LF 契约 │
@@ -596,7 +596,7 @@
       - **Windows ↔ Linux 跨端零差异工程治理闭环（[`.gitattributes`](../.gitattributes) + [`.editorconfig`](../.editorconfig) + [`check_hygiene.mjs`](../scripts/check_hygiene.mjs) + [`setup-governance.mjs`](../scripts/setup-governance.mjs)）**：全面收紧跨端文本/前端/插件 LF 契约并在 [`build-all.mjs`](../frontend/scripts/build-all.mjs) 构建期强制剥除外壳 CR 字节（规整 `builtin-ocr`/`official-clipboard`/`official-translate` 历史 CRLF 混入）；统一 Windows `check_hygiene.ps1` 透传至单一 JS 门禁引擎（8 门禁），自动校验全仓 `eol=lf` 零漂移、全部 `HostAction.async_*` 异步工人双端派发与全部跨端 `reload:N` 热重载信号（含字体热安装 `reload:8` + Fontconfig 多族名枚举）100% 对称。
       - **精简 Release 分发体验、无隐私 README 重塑与双端 CRLF 收口（`v4.0.1` + [`installer.rs`](../crates/tomoyo-core/src/updater/installer.rs)）**：[`release.yml`](../.github/workflows/release.yml) 将发版附件由 47 个收敛为 6 个清晰文件（5 个主流平台包 + 统一 `SHA256SUMS.txt` + 中英双语下载选型表），包管理器清单迁至 Workflow Artifacts；重写 5 张零私人应用泄露的 `@2x` README 宣传图；显式补齐 `*.ps1`/`*.iss`/`packaging/winget/*.yaml` `eol=crlf` 契约与 `setup-governance.mjs --fix-eol` 一键安全刷新，并修复 Linux ARM64 自动更新挑选与统一 `SHA256SUMS.txt` 单测覆盖。
       - **Linux 旗舰对齐与超级面板全链路修复（`17b3cdf` / `e36c8da` / `9f6f6eb`）**：落地 Linux 超级面板内联极速翻译、贴图右键菜单/`Ctrl+Wheel` 透明度/`Alt+X` 点击穿透/方向键微调/多格式另存、OCR 2.2 TSV 框标注、PP-OCRv4 ONNX 双引擎 (`dlopen libonnxruntime.so`)、PipeWire/X11 手动滚动长截图；全面根治 KDE Wayland 超级面板聚焦/几何钳制/多槽 `data_offer` 竞争、`Ctrl+C` 近期剪贴板兜底及设置页 `Alt+Q` 快捷键直改。
-      - **Linux 热键与资源检查（纳入 `v4.1.0` 候选版）**：新增 Linux 零轮询全屏/远程桌面热键避让（[`hotkey_avoid.rs`](../crates/tomoyo-app/src/linux/hotkey_avoid.rs) + KWin `windowActivated`/`fullScreenChanged` D-Bus 推送 + Hyprland/Sway/X11 回退，自动 `.exe` 脱缀对齐跨端名单）；Linux 滚动长截图补齐可折叠实时拼接预览条与 `Ctrl+Z` / `H` / `P` / `Enter` 快捷键；拆解 7 处超 380 行热点并将全仓软水位棘轮压降至 **`≤ 45`**。
+      - **Linux 热键与资源检查（纳入 `v4.1.0`）**：新增 Linux 零轮询全屏/远程桌面热键避让（[`hotkey_avoid.rs`](../crates/tomoyo-app/src/linux/hotkey_avoid.rs) + KWin `windowActivated`/`fullScreenChanged` D-Bus 推送 + Hyprland/Sway/X11 回退，自动 `.exe` 脱缀对齐跨端名单）；Linux 滚动长截图补齐可折叠实时拼接预览条与 `Ctrl+Z` / `H` / `P` / `Enter` 快捷键；拆解 7 处超 380 行热点并将全仓软水位棘轮压降至 **`≤ 45`**。
 
 ---
 
