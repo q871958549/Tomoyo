@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 unsafe extern "C" {
     fn tomoyo_cap_clip_set_bgra(bgra: *const u8, w: i32, h: i32) -> i32;
+    fn tomoyo_cap_hold_image() -> i32;
     fn tomoyo_cap_clip_set_text(txt: *const std::ffi::c_char);
     fn tomoyo_cap_clip_get_image_bgra(ow: *mut u32, oh: *mut u32, olen: *mut usize) -> *mut u8;
     fn tomoyo_cap_free(p: *mut std::ffi::c_void);
@@ -39,7 +40,7 @@ pub fn save_and_copy_dialog(save_dir: &str, width: u32, height: u32, bgra: &[u8]
 }
 
 pub fn copy_or_notify(w: u32, h: u32, bgra: &[u8]) {
-    if let Err(e) = copy_bgra_to_clipboard(w, h, bgra) {
+    if let Err(e) = copy_before_exit(w, h, bgra, "") {
         let _ = Command::new("notify-send").args(["Tomoyo 复制失败", &e]).spawn();
     }
 }
@@ -63,9 +64,37 @@ fn handoff_image(dir: &std::path::Path, png: &[u8], timeout: Duration) -> bool {
     false
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ImageOwner { Persistent, ThisWindow }
+
+/// A pin already stays alive. A short-lived capture needs a paste window
+/// when it is the only clipboard owner. Do not report a durable copy then.
+pub(crate) fn copy_before_exit(w: u32, h: u32, bgra: &[u8], save_dir: &str) -> Result<ImageOwner, String> {
+    let owner = write_image(w, h, bgra)?;
+    if owner == ImageOwner::ThisWindow {
+        while unsafe { tomoyo_cap_hold_image() } != 0 {
+            if let Some(path) = crate::save_dialog::prompt_save_image_path(save_dir) {
+                match crate::export::save_bgra_by_path(&path, w, h, bgra) {
+                    Ok(()) => break,
+                    Err(e) => { let _ = Command::new("notify-send").args(["Tomoyo 保存失败", &e]).spawn(); }
+                }
+            }
+        }
+    }
+    Ok(owner)
+}
+
+// Non-interactive clients such as image merge exit immediately.
 pub fn copy_bgra_to_clipboard(width: u32, height: u32, bgra: &[u8]) -> Result<(), String> {
+    match write_image(width, height, bgra)? {
+        ImageOwner::Persistent => Ok(()),
+        ImageOwner::ThisWindow => Err("请启动 Tomoyo 主程序或安装 wl-clipboard 后重试".into()),
+    }
+}
+
+pub(crate) fn write_image(width: u32, height: u32, bgra: &[u8]) -> Result<ImageOwner, String> {
     let png_bytes = encode_bgra_png_fast(width, height, bgra)?;
-    if handoff_image(&runtime_dir(), &png_bytes, Duration::from_millis(2500)) { return Ok(()); }
+    if handoff_image(&runtime_dir(), &png_bytes, Duration::from_millis(2500)) { return Ok(ImageOwner::Persistent); }
     if let Ok(mut child) = Command::new("wl-copy")
         .args(["--type", "image/png"])
         .stdin(Stdio::piped())
@@ -75,15 +104,18 @@ pub fn copy_bgra_to_clipboard(width: u32, height: u32, bgra: &[u8]) -> Result<()
     {
         let sent = child.stdin.take().is_some_and(|mut stdin| stdin.write_all(&png_bytes).is_ok());
         if child.wait().is_ok_and(|s| s.success()) && sent {
-            return Ok(());
+            return Ok(ImageOwner::Persistent);
         }
     }
 
-    let ok = unsafe { tomoyo_cap_clip_set_bgra(bgra.as_ptr(), width as i32, height as i32) };
-    if ok != 0 {
-        Ok(())
-    } else {
-        Err("写入 Linux 剪贴板图片失败".into())
+    native_owner(unsafe { tomoyo_cap_clip_set_bgra(bgra.as_ptr(), width as i32, height as i32) })
+}
+
+fn native_owner(status: i32) -> Result<ImageOwner, String> {
+    match status {
+        1 => Ok(ImageOwner::Persistent),
+        2 => Ok(ImageOwner::ThisWindow),
+        _ => Err("写入 Linux 剪贴板图片失败".into()),
     }
 }
 
@@ -183,6 +215,14 @@ mod tests {
         drop(sock);
         std::fs::remove_file(dir.join("tomoyo-ipc.sock")).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn standalone_clipboard_requires_a_live_owner() {
+        assert_eq!(native_owner(1), Ok(ImageOwner::Persistent));
+        assert_eq!(native_owner(2), Ok(ImageOwner::ThisWindow));
+        assert!(native_owner(0).is_err());
+        assert!(native_owner(-1).is_err());
     }
 
     #[test]

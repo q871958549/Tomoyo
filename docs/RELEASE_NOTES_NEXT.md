@@ -16,6 +16,7 @@ The current [published package](https://github.com/q871958549/Tomoyo/releases/la
 
 ### Reliability and compatibility
 
+- Standalone captures on Wayland keep a small paste window open when neither Tomoyo nor `wl-copy` can hold the image and GTK has no clipboard persistence. Switch to the destination and paste before closing it, or save the image from that window.
 - Capture and OCR hand text to the intended translator window through a bounded private pipe. Concurrent launches keep separate input.
 - Linux plugin children remain available when a short-lived request thread exits. Translation and Notes use the configured data directory in isolated installations.
 - Protocol v3 continues to serve plugins. Upgrade the desktop host and bundled workbenches together for clipboard acknowledgments and note saving.

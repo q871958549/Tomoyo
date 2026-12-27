@@ -1,7 +1,7 @@
 //! Native Linux Pin-to-Desktop window & PangoCairo clipboard sticky/color card rasterizer.
 
 use crate::export::{
-    copy_bgra_to_clipboard, copy_text_to_clipboard, handoff_text_to_translator,
+    copy_text_to_clipboard, handoff_text_to_translator,
     handoff_to_ocr_or_translate, load_png_as_bgra, read_clipboard_image_bgra, save_bgra_by_path,
 };
 use crate::region_prefs::{register_pin_pid, PinPidGuard};
@@ -199,7 +199,7 @@ impl PinState {
         match cmd {
             1 => {
                 if let Some(txt) = &self.source_text { copy_text_to_clipboard(txt); }
-                else { let _ = copy_bgra_to_clipboard(self.w, self.h, &self.bgra); }
+                else { let _ = crate::linux_clip::write_image(self.w, self.h, &self.bgra); }
             }
             2 => {
                 if let Some(dest) = prompt_save_image_path(&self.save_dir) {

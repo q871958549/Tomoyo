@@ -1,6 +1,6 @@
 //! Live Linux Wayland (`libpipewire-0.3` + `RemoteDesktop`) & X11 (`XTest`) scrolling capture.
 
-use crate::export::{copy_bgra_to_clipboard, handoff_ocr_copy_direct, handoff_to_ocr_or_translate};
+use crate::export::{handoff_ocr_copy_direct, handoff_to_ocr_or_translate};
 use crate::linux_portal::SourceError;
 use crate::linux_scroll_input::{log_scroll_event, open_initial_source, reopen_rd_or_screencast};
 use crate::linux_scroll_worker::{Command, Mailbox, Snapshot, Worker};
@@ -292,8 +292,11 @@ pub fn run_scroll_capture(mut req: ScrollRequest) -> Result<ScrollOutcome, Strin
                 Ok(ScrollOutcome::Done)
             }
             ScrollCmd::Copy => {
-                copy_bgra_to_clipboard(width, height, &bgra).map_err(|e| format!("复制失败 · {e}"))?;
-                let _ = std::process::Command::new("notify-send").args(["Tomoyo 长截图已复制", &format!("{width}×{height}（{}帧）", c.frames)]).spawn();
+                let owner = crate::linux_clip::copy_before_exit(width, height, &bgra, &req.save_dir)
+                    .map_err(|e| format!("复制失败 · {e}"))?;
+                if owner == crate::linux_clip::ImageOwner::Persistent {
+                    let _ = std::process::Command::new("notify-send").args(["Tomoyo 长截图已复制", &format!("{width}×{height}（{}帧）", c.frames)]).spawn();
+                }
                 Ok(ScrollOutcome::Done)
             }
             _ => Ok(ScrollOutcome::Done),

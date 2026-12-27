@@ -74,8 +74,27 @@ int tomoyo_cap_clip_set_bgra(const uint8_t *bgra, int w, int h) {
         if (d) gdk_display_flush(d);
         for (int i = 0; i < 20 && gtk_events_pending(); i++) gtk_main_iteration_do(FALSE);
     }
-    if (pb) g_object_unref(pb);
-    return (cb && pb) ? 1 : 0;
+    if (!pb) return 0;
+    g_object_unref(pb);
+    if (!cb) return 0;
+    // A Wayland selection is served by its owner. GTK's store() cannot
+    // acknowledge a transfer when there is no persistence service.
+    GdkDisplay *display = gtk_clipboard_get_display(cb);
+    return GDK_IS_WAYLAND_DISPLAY(display) && !gdk_display_supports_clipboard_persistence(display) ? 2 : 1;
+}
+
+// Only used by a standalone capture when both the host and wl-copy are
+// unavailable. Keep serving transfers while another app has keyboard focus.
+int tomoyo_cap_hold_image(void) {
+    GtkWidget *d = gtk_message_dialog_new(NULL, 0, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE,
+        "%s", "请在关闭此窗口前粘贴图片");
+    gtk_window_set_title(GTK_WINDOW(d), "Tomoyo");
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s",
+        "主程序未接收图片。切到目标窗口粘贴，或将图片另存为文件。");
+    gtk_dialog_add_buttons(GTK_DIALOG(d), "另存为…", GTK_RESPONSE_ACCEPT, "关闭", GTK_RESPONSE_CLOSE, NULL);
+    int response = gtk_dialog_run(GTK_DIALOG(d));
+    gtk_widget_destroy(d);
+    return response == GTK_RESPONSE_ACCEPT;
 }
 
 void tomoyo_cap_clip_set_text(const char *txt) {

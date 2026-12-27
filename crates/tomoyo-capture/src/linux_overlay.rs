@@ -3,7 +3,7 @@
 use crate::annotate::{Annotation, AnnotationStack, ToolKind};
 use crate::annotate_render::render_annotations;
 use crate::export::{
-    copy_bgra_to_clipboard, handoff_ocr_copy_direct, handoff_to_ocr_or_translate,
+    handoff_ocr_copy_direct, handoff_to_ocr_or_translate,
 };
 use crate::linux_overlay_draw::on_draw;
 use crate::linux_overlay_input::{on_key_cb, on_mouse_cb};
@@ -357,7 +357,7 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
         match cmd {
             ToolbarCmd::Pin => return Ok(CaptureOutcome::Pin { width, height, bgra, screen_x, screen_y }),
             ToolbarCmd::Save => return Ok(CaptureOutcome::SaveAs { width, height, bgra, save_dir }),
-            ToolbarCmd::Copy => copy_bgra_to_clipboard(width, height, &bgra)?,
+            ToolbarCmd::Copy => { crate::linux_clip::copy_before_exit(width, height, &bgra, &save_dir)?; }
             ToolbarCmd::OcrCopy => handoff_ocr_copy_direct(width, height, &bgra)?,
             ToolbarCmd::Ocr | ToolbarCmd::Translate =>
                 handoff_to_ocr_or_translate(width, height, &bgra, cmd == ToolbarCmd::Translate)?,
