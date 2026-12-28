@@ -362,6 +362,10 @@ mod tests {
         ov.begin_drag(0, 40);
         ov.update_drag(180, 80);
         assert_eq!(ov.extract_selected_text(), Some(("ColA\tColB".into(), true)));
+        let mut buf = vec![0u8; 200 * 100 * 4];
+        paint_ocr_overlay_f32(&mut buf, 200, 100, 1.0, 0.0, 0.0, &ov, None);
+        assert!(buf.iter().any(|&v| v != 0), "marquee rect must paint even when !overlay.active");
+        ov.end_drag();
     }
 
     #[test]

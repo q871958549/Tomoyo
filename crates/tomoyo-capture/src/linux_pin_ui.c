@@ -270,7 +270,7 @@ void tomoyo_cap_pin_popup_menu(
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
     add_pin_menu_item(menu, "100% 原始尺寸 (1 / 0)", 0, 0, cb, ctx, 20);
     add_pin_menu_item(menu, "适配屏幕 (Shift+0)", 0, 0, cb, ctx, 14);
-    add_pin_menu_item(menu, "迷你缩略图 (双击)", 1, mini_thumb, cb, ctx, 15);
+    add_pin_menu_item(menu, "迷你缩略图 (M)", 1, mini_thumb, cb, ctx, 15);
     add_pin_menu_item(menu, filt_item, 0, 0, cb, ctx, 16);
     add_pin_menu_item(menu, "高倍显示像素网格 (>=400%)", 1, show_grid, cb, ctx, 17);
     add_pin_menu_item(menu, op_dec, 0, 0, cb, ctx, 6);
@@ -278,7 +278,7 @@ void tomoyo_cap_pin_popup_menu(
     add_pin_menu_item(menu, "鼠标穿透 (Alt+X)", 1, click_through, cb, ctx, 8);
     add_pin_menu_item(menu, "重置 100% 与不透明度 (R)", 0, 0, cb, ctx, 5);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-    add_pin_menu_item(menu, "关闭贴图 (中键 / Esc)", 0, 0, cb, ctx, 9);
+    add_pin_menu_item(menu, "关闭贴图 (双击 / 中键 / Esc)", 0, 0, cb, ctx, 9);
 
     gtk_widget_show_all(menu);
     gtk_menu_popup_at_pointer(GTK_MENU(menu), NULL);

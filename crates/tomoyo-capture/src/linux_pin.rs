@@ -216,17 +216,14 @@ unsafe extern "C" fn on_pin_key(ctx: *mut c_void, kv: u32, state: u32) -> c_int 
     let alt = (state & (1 << 3)) != 0;
     if kv == 0xFFE1 || kv == 0xFFE2 {
         st.shift_held = !released;
-        if released {
-            if !st.ocr.active && !st.ocr.has_selection() && st.ocr_hovered.is_some() {
-                st.ocr_hovered = None;
+        if st.drag.mode == crate::linux_pin_actions::DragMode::None {
+            if let Some((px, py)) = st.hover_pt {
+                st.update_hover_at(px, py, st.shift_held, true);
+            } else {
+                if released && !st.ocr.active && !st.ocr.has_selection() { st.ocr_hovered = None; }
+                unsafe { tomoyo_cap_win_redraw(); }
             }
-            if !st.ocr.active && st.mini_thumb.is_none() { unsafe { tomoyo_cap_set_cursor(2); } }
-        } else if !st.ocr.boxes.is_empty() && st.mini_thumb.is_none() && let Some((px, py)) = st.hover_pt {
-            let (ix, iy) = pin_view::screen_to_image_f32(px, py, st.scale, st.view_x, st.view_y);
-            st.ocr_hovered = st.ocr.hit_box_at(ix, iy);
-            unsafe { tomoyo_cap_set_cursor(if st.ocr_hovered.is_some() { 7 } else { 2 }); }
         }
-        unsafe { tomoyo_cap_win_redraw(); }
         return 0;
     }
     if kv == 0x0020 {
@@ -255,6 +252,7 @@ unsafe extern "C" fn on_pin_key(ctx: *mut c_void, kv: u32, state: u32) -> c_int 
         0x006C | 0x004C if !ctrl => st.start_async_translate(),
         0x0063 | 0x0043 if !ctrl => st.copy_color(shift),
         0x0070 | 0x0050 if !ctrl => st.exec_menu_cmd(16),
+        0x006D | 0x004D if !ctrl => st.toggle_mini_thumb(),
         0x0072 | 0x0052 if !ctrl => st.exec_menu_cmd(5),
         0x002B | 0x003D | 0xFFAB => st.apply_zoom(pin_view::zoom_keyboard_step(st.scale, true), None),
         0x002D | 0xFFAD => st.apply_zoom(pin_view::zoom_keyboard_step(st.scale, false), None),

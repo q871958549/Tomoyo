@@ -89,7 +89,7 @@ impl PinState {
             let _ = AppendMenuW(menu, MF_STRING, CMD_ZOOM_100 as usize, w!("100% 原始尺寸 (1 / 0)"));
             let _ = AppendMenuW(menu, MF_STRING, CMD_FIT as usize, w!("适配屏幕 (Shift+0)"));
             let mini_flag = if self.mini_thumb.is_some() { MF_STRING | MF_CHECKED } else { MF_STRING | MF_UNCHECKED };
-            let _ = AppendMenuW(menu, mini_flag, CMD_MINI as usize, w!("迷你缩略图 (双击)"));
+            let _ = AppendMenuW(menu, mini_flag, CMD_MINI as usize, w!("迷你缩略图 (M)"));
             let filt_lbl = wide_z(&format!("渲染模式: {} (P)", self.filter_mode.label()));
             let _ = AppendMenuW(menu, MF_STRING, CMD_FILTER as usize, PCWSTR(filt_lbl.as_ptr()));
             let grid_flag = if self.show_pixel_grid { MF_STRING | MF_CHECKED } else { MF_STRING | MF_UNCHECKED };
@@ -105,7 +105,7 @@ impl PinState {
             let _ = AppendMenuW(menu, MF_STRING, CMD_RESET as usize, w!("重置 100% 与不透明度 (R)"));
             let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("Alt+拖局部复制 · 空格/中键拖漫游 · +/- 缩放"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, CMD_CLOSE as usize, w!("关闭贴图 (中键 / Esc)"));
+            let _ = AppendMenuW(menu, MF_STRING, CMD_CLOSE as usize, w!("关闭贴图 (双击 / 中键 / Esc)"));
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
@@ -157,7 +157,7 @@ impl PinState {
         if (nx - self.view_x).abs() > 0.2 || (ny - self.view_y).abs() > 0.2 {
             (self.view_x, self.view_y) = (nx, ny);
             self.schedule_hq_refine(hwnd);
-            self.present_layered(hwnd, true);
+            self.request_present(hwnd, true);
         }
     }
 
@@ -168,7 +168,7 @@ impl PinState {
                 self.opacity_pct = next;
                 self.apply_opacity(hwnd);
             }
-            self.show_toast(hwnd, format!("透明度 {}%", self.opacity_pct));
+            self.show_toast_throttled(hwnd, format!("透明度 {}%", self.opacity_pct));
             return;
         }
         let (can_x, can_y) = pin_view::can_scroll(self.img_w, self.img_h, self.scale, self.win_w, self.win_h);

@@ -157,6 +157,13 @@ impl PinState {
         self.present_layered(hwnd, self.hq_refine_at.is_some());
     }
 
+    pub(crate) fn show_toast_throttled(&mut self, hwnd: HWND, msg: impl Into<String>) {
+        self.toast_text = msg.into();
+        self.toast_until = Some(Instant::now() + Duration::from_millis(880));
+        self.ensure_ui_timer(hwnd);
+        self.request_present(hwnd, self.hq_refine_at.is_some());
+    }
+
     pub(crate) fn trigger_copy_flash(&mut self, hwnd: HWND) {
         self.copy_flash_until = Some(Instant::now() + Duration::from_millis(320));
         self.ensure_ui_timer(hwnd);

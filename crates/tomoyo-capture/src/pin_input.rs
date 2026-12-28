@@ -12,7 +12,7 @@ use crate::pin_window::{
     TIMER_GHOST_PEEK, TIMER_PIN_UI,
 };
 use crate::screen::ScreenRect;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{ScreenToClient, ValidateRect};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -61,7 +61,7 @@ fn cursor_for_edge(edge: ResizeEdge) -> windows::core::PCWSTR {
 
 fn refresh_cursor(hwnd: HWND, st: &PinState) {
     let id = match st.drag.mode {
-        DragMode::MoveWindow => IDC_SIZEALL,
+        DragMode::MoveWindow | DragMode::PendingClose => IDC_SIZEALL,
         DragMode::PanView => IDC_HAND,
         DragMode::ResizeEdge(edge) => cursor_for_edge(edge),
         DragMode::CropSelect => IDC_CROSS,
@@ -74,13 +74,15 @@ fn refresh_cursor(hwnd: HWND, st: &PinState) {
             let edge = if st.mini_thumb.is_none() { pin_view::hit_resize_edge(cp.x, cp.y, cw, ch, EDGE_GRIP) } else { ResizeEdge::None };
             let (ix, iy) = pin_view::screen_to_image_f32(cp.x, cp.y, st.scale, st.view_x, st.view_y);
             let shift = key_down(VK_SHIFT.0);
+            let explicit_select = !st.ocr.boxes.is_empty() && st.mini_thumb.is_none() && (st.ocr.active || shift);
             if pill_hit { IDC_HAND }
             else if edge != ResizeEdge::None { cursor_for_edge(edge) }
             else if key_down(VK_MENU.0) && st.mini_thumb.is_none() { IDC_CROSS }
             else if key_down(VK_SPACE.0) && st.mini_thumb.is_none() { IDC_HAND }
             else if select_mode_ready(st, shift) && st.ocr.hit_box_at(ix, iy).is_some() {
                 if key_down(VK_CONTROL.0) && st.ocr.hit_link_at(ix, iy).is_some() { IDC_HAND } else { IDC_IBEAM }
-            } else { IDC_SIZEALL }
+            } else if explicit_select { IDC_CROSS }
+            else { IDC_SIZEALL }
         }
     };
     if let Ok(h) = unsafe { LoadCursorW(None, id) } { unsafe { SetCursor(Some(h)); } }
@@ -186,6 +188,8 @@ pub(crate) unsafe extern "system" fn pin_wndproc(hwnd: HWND, msg: u32, wparam: W
                 unsafe { let _ = ReleaseCapture(); }
                 return LRESULT(0);
             } else {
+                let explicit_select = !st.ocr.boxes.is_empty() && st.mini_thumb.is_none() && (st.ocr.active || shift);
+                let word_select_ctx = explicit_select || (!st.ocr.boxes.is_empty() && st.mini_thumb.is_none() && st.ocr.has_selection());
                 let now = Instant::now();
                 let near = (cp.x - st.last_click_pt.x).abs() <= 4 && (cp.y - st.last_click_pt.y).abs() <= 4;
                 let streak = if near && st.last_click_at.is_some_and(|t| now.duration_since(t).as_millis() <= 380) {
@@ -193,16 +197,22 @@ pub(crate) unsafe extern "system" fn pin_wndproc(hwnd: HWND, msg: u32, wparam: W
                 } else { 1 };
                 st.click_streak = streak;
                 (st.last_click_at, st.last_click_pt) = (Some(now), cp);
-                if streak == 2 && hit_ocr.is_some() {
-                    focus_pin(hwnd); st.ocr.select_word_at(ix, iy); st.present_layered(hwnd, false); DragMode::OcrSelect
-                } else if streak == 3 && hit_ocr.is_some() {
-                    focus_pin(hwnd); st.ocr.select_line_at(ix, iy); st.present_layered(hwnd, false); DragMode::OcrSelect
-                } else if streak == 2 {
+                if streak == 2 && st.mini_thumb.is_some() {
                     st.click_streak = 0; st.last_click_at = None;
                     unsafe { let _ = ReleaseCapture(); }
                     st.toggle_mini_thumb(hwnd);
                     return LRESULT(0);
-                } else if hit_ocr.is_some() && (st.ocr.active || shift || st.ocr.has_selection()) {
+                } else if streak == 2 && word_select_ctx && hit_ocr.is_some() {
+                    focus_pin(hwnd); st.ocr.select_word_at(ix, iy); st.present_layered(hwnd, false); DragMode::OcrSelect
+                } else if streak == 3 && word_select_ctx && hit_ocr.is_some() {
+                    focus_pin(hwnd); st.ocr.select_line_at(ix, iy); st.present_layered(hwnd, false); DragMode::OcrSelect
+                } else if streak == 2 && !st.ocr.active {
+                    st.click_streak = 0; st.last_click_at = None;
+                    DragMode::PendingClose
+                } else if streak == 2 && st.ocr.active {
+                    if st.ocr.has_selection() { st.ocr.clear_selection(); st.present_layered(hwnd, false); }
+                    DragMode::MoveWindow
+                } else if explicit_select || (hit_ocr.is_some() && st.ocr.has_selection()) {
                     focus_pin(hwnd); st.ocr.begin_drag(ix, iy); st.present_layered(hwnd, false); DragMode::OcrSelect
                 } else { DragMode::MoveWindow }
             };
@@ -241,11 +251,8 @@ pub(crate) unsafe extern "system" fn pin_wndproc(hwnd: HWND, msg: u32, wparam: W
                         (st.win_x, st.win_y, st.win_w, st.win_h, st.scale) = (nr.x, nr.y, nr.w, nr.h, ns);
                         let (vx, vy) = pin_view::clamp_view_f32(st.img_w, st.img_h, ns, nr.w, nr.h, st.view_x, st.view_y);
                         (st.view_x, st.view_y) = (vx, vy);
-                        st.toast_text = format!("{}%", (ns * 100.0).round() as i32);
-                        st.toast_until = Some(Instant::now() + Duration::from_millis(880));
-                        st.ensure_ui_timer(hwnd);
                         st.schedule_hq_refine(hwnd);
-                        st.request_present(hwnd, true);
+                        st.show_toast_throttled(hwnd, format!("{}%", (ns * 100.0).round() as i32));
                     }
                 }
                 DragMode::CropSelect => {
@@ -271,6 +278,7 @@ pub(crate) unsafe extern "system" fn pin_wndproc(hwnd: HWND, msg: u32, wparam: W
             let (mode, moved) = (st.drag.mode, st.drag.moved);
             st.drag.mode = DragMode::None;
             unsafe { let _ = ReleaseCapture(); }
+            if mode == DragMode::PendingClose { unsafe { let _ = DestroyWindow(hwnd); } return LRESULT(0); }
             if matches!(msg, WM_MBUTTONUP | WM_NCMBUTTONUP) && !moved { unsafe { let _ = DestroyWindow(hwnd); } return LRESULT(0); }
             if moved { st.click_streak = 0; st.last_click_at = None; }
             if mode == DragMode::MoveWindow && !moved {
@@ -332,6 +340,7 @@ pub(crate) unsafe extern "system" fn pin_wndproc(hwnd: HWND, msg: u32, wparam: W
                 v if !ctrl && v == b'L' as u16 => st.start_async_translate(hwnd),
                 v if !ctrl && v == b'C' as u16 => st.copy_color_at_cursor(hwnd, shift),
                 v if !ctrl && v == b'P' as u16 => { st.filter_mode = st.filter_mode.next(); st.show_toast(hwnd, format!("渲染: {}", st.filter_mode.label())); }
+                v if !ctrl && v == b'M' as u16 => st.toggle_mini_thumb(hwnd),
                 v if !ctrl && v == b'R' as u16 => st.reset_all(hwnd),
                 0xBB | 0x6B => st.apply_zoom(hwnd, pin_view::zoom_keyboard_step(st.scale, true), None),
                 0xBD | 0x6D => st.apply_zoom(hwnd, pin_view::zoom_keyboard_step(st.scale, false), None),

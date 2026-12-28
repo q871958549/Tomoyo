@@ -22,7 +22,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DragMode { #[default] None, PendingMove, PanView, ResizeEdge(ResizeEdge), CropSelect, OcrSelect }
+pub(crate) enum DragMode { #[default] None, PendingMove, PanView, ResizeEdge(ResizeEdge), CropSelect, OcrSelect, PendingClose }
 
 #[derive(Default)]
 pub(crate) struct DragState {

@@ -41,6 +41,7 @@ pub(crate) enum DragMode {
     ResizeEdge(ResizeEdge),
     CropSelect,
     OcrSelect,
+    PendingClose,
 }
 
 #[derive(Default)]
@@ -145,7 +146,7 @@ impl PinState {
         (self.scale, self.view_x, self.view_y) = (new_scale, vx, vy);
         (self.win_x, self.win_y, self.win_w, self.win_h) = (nx, ny, nw, nh);
         self.schedule_hq_refine(hwnd);
-        self.show_toast(hwnd, format!("{}%", (new_scale * 100.0).round() as i32));
+        self.show_toast_throttled(hwnd, format!("{}%", (new_scale * 100.0).round() as i32));
     }
 
     pub(crate) fn fit_to_screen(&mut self, hwnd: HWND) {

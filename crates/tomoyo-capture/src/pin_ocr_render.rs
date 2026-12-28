@@ -138,7 +138,7 @@ pub(crate) fn paint_ocr_overlay_f32(
     buf: &mut [u8], dw: i32, dh: i32, scale: f32, vx: f32, vy: f32,
     overlay: &PinOcrOverlay, hovered_idx: Option<usize>,
 ) {
-    if !overlay.active && !overlay.has_selection() && hovered_idx.is_none() { return; }
+    if !overlay.active && !overlay.has_selection() && hovered_idx.is_none() && !overlay.is_dragging() { return; }
     for (i, b) in overlay.boxes.iter().enumerate() {
         let (gl, gr) = overlay.glyph_px_bounds(i);
         let (sx0, sy0) = image_to_screen_f32(gl, b.y0 as f32, scale, vx, vy);
