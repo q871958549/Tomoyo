@@ -131,7 +131,7 @@ pub fn execute_ocr_file_action(req: &ExecuteRequest) -> ExecuteResponse {
 }
 
 const MAX_INLINE_IMG_BYTES: u64 = 10 * 1024 * 1024;
-const MAX_SERIALIZED_BOXES: usize = 400;
+const MAX_SERIALIZED_BOXES: usize = 1200;
 
 pub fn build_ocr_snapshot_json(img_path: &Path, out: &OcrOutput) -> Value {
     let boxes: Vec<Value> = out
@@ -139,7 +139,7 @@ pub fn build_ocr_snapshot_json(img_path: &Path, out: &OcrOutput) -> Value {
         .iter()
         .take(MAX_SERIALIZED_BOXES)
         .map(|b| {
-            json!({
+            let mut obj = json!({
                 "x0": b.x0,
                 "y0": b.y0,
                 "x1": b.x1,
@@ -147,7 +147,14 @@ pub fn build_ocr_snapshot_json(img_path: &Path, out: &OcrOutput) -> Value {
                 "text": b.text,
                 "line_idx": b.line_idx,
                 "conf": (b.conf.clamp(0.0, 1.0) * 1000.0).round() / 1000.0,
-            })
+            });
+            if !b.char_xs.is_empty() && let Some(m) = obj.as_object_mut() {
+                let cx: Vec<Value> = b.char_xs.iter()
+                    .map(|p| json!([(p[0].clamp(0.0, 1.0) * 1000.0).round() / 1000.0, (p[1].clamp(0.0, 1.0) * 1000.0).round() / 1000.0]))
+                    .collect();
+                m.insert("cx".into(), Value::Array(cx));
+            }
+            obj
         })
         .collect();
     json!({

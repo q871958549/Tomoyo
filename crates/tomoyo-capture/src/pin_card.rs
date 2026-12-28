@@ -132,36 +132,26 @@ pub fn render_text_or_color_pin_card(text: &str, theme: &str, dpi_scale: f32) ->
 
     let line_cnt = trimmed.lines().count().max(1);
     let char_cnt = trimmed.chars().count();
-    let foot_txt = format!("{line_cnt} 行 · {char_cnt} 字 · Ctrl+C 复制原文 · 双击关闭");
+    let foot_txt = format!("{line_cnt} 行 · {char_cnt} 字 · 划选复制 · Ctrl+C 全文 · 双击收纳");
+    let body_rect = RECT { left: pad_x, top: pad_top, right: w - pad_x, bottom: pad_top + text_h };
 
     let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
     fill_card_chrome(&mut bgra, w, h, pal, (3.0 * scale).round() as i32, foot_h);
-    draw_multiline(
-        &mut bgra,
-        w,
-        h,
-        &body_font,
-        pal.fg,
-        &display,
-        RECT { left: pad_x, top: pad_top, right: w - pad_x, bottom: pad_top + text_h },
-    );
+    draw_multiline(&mut bgra, w, h, &body_font, pal.fg, &display, body_rect);
+    let text_boxes = tomoyo_core::dwrite::layout_multiline_boxes(&body_font, &display, body_rect)
+        .into_iter()
+        .enumerate()
+        .map(|(li, lb)| crate::pin_ocr_select::OcrWordBox {
+            x0: lb.x0, y0: lb.y0, x1: lb.x1, y1: lb.y1, text: lb.text, line_idx: li, char_xs: lb.char_xs,
+        })
+        .collect();
     draw_text(
-        &mut bgra,
-        w,
-        h,
-        &foot_font,
-        pal.muted,
-        &foot_txt,
+        &mut bgra, w, h, &foot_font, pal.muted, &foot_txt,
         RECT { left: pad_x, top: h - foot_h + (1.0 * scale).round() as i32, right: w - pad_x, bottom: h },
         DWriteAlign::Left,
     );
 
-    Some(PinPayload {
-        width: w as u32,
-        height: h as u32,
-        bgra,
-        source_text: Some(text.to_string()),
-    })
+    Some(PinPayload { width: w as u32, height: h as u32, bgra, source_text: Some(text.to_string()), text_boxes })
 }
 
 fn render_color_card(
@@ -176,7 +166,7 @@ fn render_color_card(
     let pad = (16.0 * scale).round() as i32;
     let hex_str = format!("#{:02X}{:02X}{:02X}", rgb.0, rgb.1, rgb.2);
     let rgb_str = format!("RGB({}, {}, {})", rgb.0, rgb.1, rgb.2);
-    let hint = "Ctrl+C 复制色值 · 双击关闭";
+    let hint = "划选/C 复制色值 · 双击收纳";
     let card_pal = CardPalette { accent: rgb, ..pal };
 
     let f_big = create_dwrite_font("Cascadia Mono", 19.0 * scale, 600)?;
@@ -197,27 +187,26 @@ fn render_color_card(
     }
 
     let tx = pad + swatch + (14.0 * scale).round() as i32;
-    draw_text(
-        &mut bgra, w, h, &f_big, pal.fg, &hex_str,
-        RECT { left: tx, top: pad + (6.0 * scale).round() as i32, right: w - pad, bottom: pad + (34.0 * scale).round() as i32 },
-        DWriteAlign::Left,
-    );
-    draw_text(
-        &mut bgra, w, h, &f_sub, pal.muted, &rgb_str,
-        RECT { left: tx, top: pad + (34.0 * scale).round() as i32, right: w - pad, bottom: pad + (58.0 * scale).round() as i32 },
-        DWriteAlign::Left,
-    );
+    let hex_rc = RECT { left: tx, top: pad + (6.0 * scale).round() as i32, right: w - pad, bottom: pad + (34.0 * scale).round() as i32 };
+    let rgb_rc = RECT { left: tx, top: pad + (34.0 * scale).round() as i32, right: w - pad, bottom: pad + (58.0 * scale).round() as i32 };
+    draw_text(&mut bgra, w, h, &f_big, pal.fg, &hex_str, hex_rc, DWriteAlign::Left);
+    draw_text(&mut bgra, w, h, &f_sub, pal.muted, &rgb_str, rgb_rc, DWriteAlign::Left);
     draw_text(
         &mut bgra, w, h, &f_hint, pal.muted, hint,
         RECT { left: pad, top: h - (24.0 * scale).round() as i32, right: w - pad, bottom: h - (4.0 * scale).round() as i32 },
         DWriteAlign::Left,
     );
 
+    let text_boxes = vec![
+        crate::pin_ocr_select::OcrWordBox { x0: hex_rc.left, y0: hex_rc.top, x1: hex_rc.right, y1: hex_rc.bottom, text: hex_str, line_idx: 0, char_xs: Vec::new() },
+        crate::pin_ocr_select::OcrWordBox { x0: rgb_rc.left, y0: rgb_rc.top, x1: rgb_rc.right, y1: rgb_rc.bottom, text: rgb_str, line_idx: 1, char_xs: Vec::new() },
+    ];
     Some(PinPayload {
         width: w as u32,
         height: h as u32,
         bgra,
         source_text: Some(original.to_string()),
+        text_boxes,
     })
 }
 

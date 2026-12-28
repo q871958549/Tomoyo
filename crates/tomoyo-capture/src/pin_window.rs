@@ -1,11 +1,12 @@
-//! Native borderless topmost Pin-to-Desktop (`贴图`) window lifecycle, zoom, mini-thumb & timers.
+//! Native borderless topmost Pin-to-Desktop (`贴图`) window lifecycle, atomic layered zoom,
+//! mini-thumb fold, subpixel viewport & timers.
 
 #![cfg(windows)]
 
 use crate::pin_card::resolve_ui_font_face;
 use crate::pin_clipboard::{clamp_pin_origin, compute_pin_zoom_origin, virtual_desktop_rect};
 use crate::pin_input::pin_wndproc;
-use crate::pin_ocr_select::PinOcrOverlay;
+use crate::pin_ocr_select::{OcrWordBox, PinOcrOverlay};
 use crate::pin_render::PinRenderCache;
 use crate::pin_resample::{ColorCopyFormat, PixelFilterMode};
 use crate::pin_view::{self, MiniThumbState, ResizeEdge};
@@ -15,19 +16,16 @@ use std::time::Instant;
 use tomoyo_core::dwrite::{create_dwrite_font, DWriteFont};
 use tomoyo_core::TomoyoConfig;
 use windows::core::w;
-use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
-use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, InvalidateRect, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, GetClientRect, GetCursorPos, GetMessageW, GetSystemMetrics,
-    GetWindowLongPtrW, GetWindowRect, KillTimer, LoadCursorW, RegisterClassW,
-    SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    CS_DBLCLKS, GWL_EXSTYLE, GWLP_USERDATA, IDC_SIZEALL, LWA_ALPHA, MSG, SM_CXSCREEN, SM_CYSCREEN,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
-    DispatchMessageW,
+    CreateWindowExW, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics,
+    GetWindowLongPtrW, KillTimer, LoadCursorW, RegisterClassW, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, CS_DBLCLKS, GWL_EXSTYLE, GWLP_USERDATA, IDC_SIZEALL, MSG,
+    SM_CXSCREEN, SM_CYSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SW_SHOW, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 pub(crate) const TIMER_GHOST_PEEK: usize = 801;
@@ -51,7 +49,7 @@ pub(crate) struct DragState {
     pub start_cursor: POINT,
     pub start_client: POINT,
     pub start_win: RECT,
-    pub start_view: (i32, i32),
+    pub start_view: (f32, f32),
 }
 
 pub(crate) struct PinState {
@@ -59,9 +57,13 @@ pub(crate) struct PinState {
     pub(crate) img_h: u32,
     pub(crate) bgra: Vec<u8>,
     pub(crate) source_text: Option<String>,
+    pub(crate) win_x: i32,
+    pub(crate) win_y: i32,
+    pub(crate) win_w: i32,
+    pub(crate) win_h: i32,
     pub(crate) scale: f32,
-    pub(crate) view_x: i32,
-    pub(crate) view_y: i32,
+    pub(crate) view_x: f32,
+    pub(crate) view_y: f32,
     pub(crate) is_long_initial: bool,
     pub(crate) mini_thumb: Option<MiniThumbState>,
     pub(crate) opacity_pct: u8,
@@ -80,33 +82,33 @@ pub(crate) struct PinState {
     pub(crate) toast_text: String,
     pub(crate) toast_until: Option<Instant>,
     pub(crate) copy_flash_until: Option<Instant>,
+    pub(crate) hq_refine_at: Option<Instant>,
     pub(crate) hover_pt: Option<(i32, i32)>,
+    pub(crate) pill_hovered: Option<u8>,
     pub(crate) ocr: PinOcrOverlay,
     pub(crate) ocr_hovered: Option<usize>,
+    pub(crate) ocr_silent_load: bool,
     pub(crate) ocr_rx: Option<Receiver<Result<serde_json::Value, String>>>,
     pub(crate) silent_ocr_rx: Option<Receiver<Result<usize, String>>>,
     pub(crate) crop_rect: Option<ScreenRect>,
     pub(crate) ui_timer_on: bool,
     pub(crate) drag: DragState,
+    pub(crate) last_click_at: Option<Instant>,
+    pub(crate) last_click_pt: POINT,
+    pub(crate) click_streak: u8,
 }
 
 impl PinState {
-    pub(crate) fn client_size_px(&self, hwnd: HWND) -> (i32, i32) {
-        let mut rc = RECT::default();
-        unsafe { let _ = GetClientRect(hwnd, &mut rc); }
-        ((rc.right - rc.left).max(1), (rc.bottom - rc.top).max(1))
-    }
-
     pub(crate) fn ensure_ui_timer(&mut self, hwnd: HWND) {
         if !self.ui_timer_on {
             self.ui_timer_on = true;
-            unsafe { let _ = SetTimer(Some(hwnd), TIMER_PIN_UI, 65, None); }
+            unsafe { let _ = SetTimer(Some(hwnd), TIMER_PIN_UI, 60, None); }
         }
     }
 
     pub(crate) fn stop_ui_timer_if_idle(&mut self, hwnd: HWND) {
         let busy = self.toast_until.is_some() || self.copy_flash_until.is_some()
-            || self.ocr_rx.is_some() || self.silent_ocr_rx.is_some();
+            || self.hq_refine_at.is_some() || self.ocr_rx.is_some() || self.silent_ocr_rx.is_some();
         if !busy && self.ui_timer_on {
             self.ui_timer_on = false;
             unsafe { let _ = KillTimer(Some(hwnd), TIMER_PIN_UI); }
@@ -114,18 +116,14 @@ impl PinState {
     }
 
     pub(crate) fn apply_opacity(&self, hwnd: HWND) {
-        let alpha = ((self.opacity_pct as u16 * 255) / 100).clamp(50, 255) as u8;
-        unsafe { let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA); }
+        self.apply_opacity_layered(hwnd);
     }
 
     pub(crate) fn apply_zoom(&mut self, hwnd: HWND, new_scale: f32, cursor: Option<POINT>) {
-        if self.mini_thumb.is_some() {
-            self.toggle_mini_thumb(hwnd);
-        }
+        if self.mini_thumb.is_some() { self.toggle_mini_thumb(hwnd); }
         let old_scale = self.scale;
-        let mut rc = RECT::default();
-        unsafe { let _ = GetWindowRect(hwnd, &mut rc); }
-        let center = POINT { x: rc.left + (rc.right - rc.left) / 2, y: rc.top + (rc.bottom - rc.top) / 2 };
+        let rc = RECT { left: self.win_x, top: self.win_y, right: self.win_x + self.win_w, bottom: self.win_y + self.win_h };
+        let center = POINT { x: rc.left + self.win_w / 2, y: rc.top + self.win_h / 2 };
         let work = work_rect_for(center);
         let (nw, nh) = pin_view::zoom_window(
             self.img_w, self.img_h, new_scale,
@@ -133,62 +131,50 @@ impl PinState {
             ((work.bottom - work.top) as f32 * pin_view::FIT_RATIO) as i32,
         );
         let (nx, ny) = compute_pin_zoom_origin(rc, nw, nh, cursor, virtual_desktop_rect());
-        let inside = cursor.filter(|pt| pt.x >= rc.left && pt.x <= rc.right && pt.y >= rc.top && pt.y <= rc.bottom);
-        let (vx, vy) = match inside {
-            Some(pt) => pin_view::anchored_view(
-                (self.img_w, self.img_h), (self.view_x, self.view_y), (old_scale, new_scale), (pt.x - nx, pt.y - ny), (nw, nh),
-            ),
-            None => (0, 0),
+        let (old_off, new_off) = match cursor.filter(|pt| pt.x >= rc.left && pt.x <= rc.right && pt.y >= rc.top && pt.y <= rc.bottom) {
+            Some(pt) => (((pt.x - rc.left) as f32, (pt.y - rc.top) as f32), ((pt.x - nx) as f32, (pt.y - ny) as f32)),
+            None => ((self.win_w as f32 * 0.5, self.win_h as f32 * 0.5), (nw as f32 * 0.5, nh as f32 * 0.5)),
         };
-        self.scale = new_scale;
-        self.view_x = vx;
-        self.view_y = vy;
-        let same_frame = nw == rc.right - rc.left && nh == rc.bottom - rc.top;
-        unsafe {
-            if !same_frame || nx != rc.left || ny != rc.top {
-                let _ = SetWindowPos(hwnd, None, nx, ny, nw, nh, SWP_NOZORDER | SWP_NOACTIVATE);
-            }
-        }
+        let (vx, vy) = pin_view::anchored_view_f32(
+            (self.img_w, self.img_h), (self.view_x, self.view_y), (old_scale, new_scale), old_off, new_off, (nw, nh),
+        );
+        (self.scale, self.view_x, self.view_y) = (new_scale, vx, vy);
+        (self.win_x, self.win_y, self.win_w, self.win_h) = (nx, ny, nw, nh);
+        self.schedule_hq_refine(hwnd);
         self.show_toast(hwnd, format!("{}%", (new_scale * 100.0).round() as i32));
     }
 
     pub(crate) fn fit_to_screen(&mut self, hwnd: HWND) {
         self.mini_thumb = None;
-        let mut rc = RECT::default();
-        unsafe { let _ = GetWindowRect(hwnd, &mut rc); }
-        let work = work_rect_for(POINT { x: (rc.left + rc.right) / 2, y: (rc.top + rc.bottom) / 2 });
+        let work = work_rect_for(POINT { x: self.win_x + self.win_w / 2, y: self.win_y + self.win_h / 2 });
         let (s, nw, nh) = pin_view::fit_pin(self.img_w, self.img_h, work.right - work.left, work.bottom - work.top);
-        let (nx, ny) = clamp_pin_origin(rc.left, rc.top, nw, nh, virtual_desktop_rect());
-        self.scale = s;
-        self.view_x = 0;
-        self.view_y = 0;
-        unsafe { let _ = SetWindowPos(hwnd, None, nx, ny, nw, nh, SWP_NOZORDER | SWP_NOACTIVATE); }
+        let (nx, ny) = clamp_pin_origin(self.win_x, self.win_y, nw, nh, virtual_desktop_rect());
+        (self.scale, self.view_x, self.view_y) = (s, 0.0, 0.0);
+        (self.win_x, self.win_y, self.win_w, self.win_h) = (nx, ny, nw, nh);
+        self.schedule_hq_refine(hwnd);
         self.show_toast(hwnd, format!("适配 {}%", (s * 100.0).round() as i32));
     }
 
     pub(crate) fn toggle_mini_thumb(&mut self, hwnd: HWND) {
-        let mut rc = RECT::default();
-        unsafe { let _ = GetWindowRect(hwnd, &mut rc); }
         if let Some(prev) = self.mini_thumb.take() {
-            let work = work_rect_for(POINT { x: prev.x, y: prev.y });
+            let work = work_rect_for(POINT { x: self.win_x, y: self.win_y });
             let (nw, nh) = pin_view::zoom_window(
                 self.img_w, self.img_h, prev.scale,
                 ((work.right - work.left) as f32 * pin_view::FIT_RATIO) as i32,
                 ((work.bottom - work.top) as f32 * pin_view::FIT_RATIO) as i32,
             );
-            let (nx, ny) = clamp_pin_origin(prev.x, prev.y, nw, nh, virtual_desktop_rect());
-            self.scale = prev.scale;
-            self.view_x = prev.view_x;
-            self.view_y = prev.view_y;
-            unsafe { let _ = SetWindowPos(hwnd, None, nx, ny, nw, nh, SWP_NOZORDER | SWP_NOACTIVATE); }
+            let (nx, ny) = clamp_pin_origin(self.win_x, self.win_y, nw, nh, virtual_desktop_rect());
+            (self.scale, self.view_x, self.view_y) = (prev.scale, prev.view_x as f32, prev.view_y as f32);
+            (self.win_x, self.win_y, self.win_w, self.win_h) = (nx, ny, nw, nh);
+            self.schedule_hq_refine(hwnd);
             self.show_toast(hwnd, format!("已还原 {}%", (prev.scale * 100.0).round() as i32));
         } else {
             let (tw, th) = pin_view::mini_thumb_size(self.img_w, self.img_h);
-            self.mini_thumb = Some(MiniThumbState { scale: self.scale, view_x: self.view_x, view_y: self.view_y, x: rc.left, y: rc.top });
-            unsafe {
-                let _ = SetWindowPos(hwnd, None, rc.left, rc.top, tw, th, SWP_NOZORDER | SWP_NOACTIVATE);
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
+            self.mini_thumb = Some(MiniThumbState {
+                scale: self.scale, view_x: self.view_x.round() as i32, view_y: self.view_y.round() as i32,
+            });
+            (self.win_w, self.win_h) = (tw, th);
+            self.present_layered(hwnd, false);
         }
     }
 
@@ -198,7 +184,7 @@ impl PinState {
         self.ghost_alt_paused = false;
         if enable {
             self.pre_ghost_opacity = self.opacity_pct;
-            if self.opacity_pct > 80 { self.opacity_pct = 75; self.apply_opacity(hwnd); }
+            if self.opacity_pct > 80 { self.opacity_pct = 75; }
             set_transparent_ex_style(hwnd, true);
             unsafe { let _ = SetTimer(Some(hwnd), TIMER_GHOST_PEEK, 120, None); }
             self.show_toast(hwnd, "鼠标穿透 · 按住 Alt 恢复操作");
@@ -206,7 +192,6 @@ impl PinState {
             unsafe { let _ = KillTimer(Some(hwnd), TIMER_GHOST_PEEK); }
             set_transparent_ex_style(hwnd, false);
             self.opacity_pct = self.pre_ghost_opacity;
-            self.apply_opacity(hwnd);
             self.show_toast(hwnd, "已取消鼠标穿透");
         }
     }
@@ -236,11 +221,12 @@ pub(crate) fn set_transparent_ex_style(hwnd: HWND, transparent: bool) {
 }
 
 pub fn run_pin_window(width: u32, height: u32, bgra: Vec<u8>, screen_x: i32, screen_y: i32) -> Result<(), String> {
-    run_pin_window_with_text(width, height, bgra, screen_x, screen_y, None)
+    run_pin_window_with_boxes(width, height, bgra, screen_x, screen_y, None, Vec::new())
 }
 
-pub fn run_pin_window_with_text(
-    width: u32, height: u32, bgra: Vec<u8>, screen_x: i32, screen_y: i32, source_text: Option<String>,
+pub fn run_pin_window_with_boxes(
+    width: u32, height: u32, bgra: Vec<u8>, screen_x: i32, screen_y: i32,
+    source_text: Option<String>, text_boxes: Vec<OcrWordBox>,
 ) -> Result<(), String> {
     let cfg = TomoyoConfig::load_or_create();
     unsafe {
@@ -259,16 +245,21 @@ pub fn run_pin_window_with_text(
         let py = (if screen_y == i32::MIN { cur.y - init_h / 2 } else { screen_y }).clamp(work.top + 16, (work.bottom - init_h - 16).max(work.top + 16));
         let cap = cfg.capture.with_plugin_overrides(cfg.plugin_settings.get(tomoyo_core::PLUGIN_CAPTURE));
         let init_op = cap.pin_opacity.clamp(30, 100);
+        let ocr = if !text_boxes.is_empty() {
+            PinOcrOverlay::from_boxes(text_boxes, source_text.clone().unwrap_or_default())
+        } else { PinOcrOverlay::default() };
         let mut st = Box::new(PinState {
-            img_w: width, img_h: height, bgra, source_text, scale: init_scale, view_x: 0, view_y: 0,
-            is_long_initial: can_x || can_y, mini_thumb: None, opacity_pct: init_op, topmost: true,
-            click_through: false, ghost_alt_paused: false, pre_ghost_opacity: init_op,
-            toggle_msg: crate::region_prefs::toggle_all_pins_msg(), hidden_by_boss: false, save_dir: cap.save_dir,
-            filter_mode: PixelFilterMode::Auto, show_pixel_grid: true, color_fmt: ColorCopyFormat::Hex,
+            img_w: width, img_h: height, bgra, source_text, win_x: px, win_y: py, win_w: init_w, win_h: init_h,
+            scale: init_scale, view_x: 0.0, view_y: 0.0, is_long_initial: can_x || can_y, mini_thumb: None,
+            opacity_pct: init_op, topmost: true, click_through: false, ghost_alt_paused: false,
+            pre_ghost_opacity: init_op, toggle_msg: crate::region_prefs::toggle_all_pins_msg(),
+            hidden_by_boss: false, save_dir: cap.save_dir, filter_mode: PixelFilterMode::Auto,
+            show_pixel_grid: true, color_fmt: ColorCopyFormat::Hex,
             font: create_dwrite_font(resolve_ui_font_face(), 12.0, 400), render_cache: PinRenderCache::default(),
-            toast_text: String::new(), toast_until: None, copy_flash_until: None, hover_pt: None,
-            ocr: PinOcrOverlay::default(), ocr_hovered: None, ocr_rx: None, silent_ocr_rx: None,
-            crop_rect: None, ui_timer_on: false, drag: DragState::default(),
+            toast_text: String::new(), toast_until: None, copy_flash_until: None, hq_refine_at: None,
+            hover_pt: None, pill_hovered: None, ocr, ocr_hovered: None, ocr_silent_load: false,
+            ocr_rx: None, silent_ocr_rx: None, crop_rect: None, ui_timer_on: false, drag: DragState::default(),
+            last_click_at: None, last_click_pt: POINT::default(), click_streak: 0,
         });
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, cls, w!("Tomoyo Pin"), WS_POPUP,
@@ -276,9 +267,9 @@ pub fn run_pin_window_with_text(
         ).map_err(|e| format!("CreateWindowExW pin failed: {e}"))?;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, &mut *st as *mut PinState as isize);
         crate::overlay_ime::disable_ime_for_window(hwnd);
-        st.apply_opacity(hwnd);
+        st.present_layered(hwnd, false);
         let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = InvalidateRect(Some(hwnd), None, false);
+        st.start_auto_bg_ocr(hwnd);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).into() { DispatchMessageW(&msg); }
     }

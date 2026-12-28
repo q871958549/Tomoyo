@@ -40,7 +40,16 @@ impl EnginePref {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct OcrBox { pub x0: u32, pub y0: u32, pub x1: u32, pub y1: u32, pub text: String, pub line_idx: usize, pub conf: f32 }
+pub struct OcrBox {
+    pub x0: u32,
+    pub y0: u32,
+    pub x1: u32,
+    pub y1: u32,
+    pub text: String,
+    pub line_idx: usize,
+    pub conf: f32,
+    pub char_xs: Vec<[f32; 2]>,
+}
 
 #[derive(Debug, Clone)]
 pub struct OcrOutput {
@@ -223,7 +232,7 @@ pub fn recognize_image_with_engine(
     };
 
     let mut lang_tag = engine.RecognizerLanguage().and_then(|l| l.LanguageTag()).map(|s| s.to_string()).unwrap_or_else(|_| "WinRT".into());
-    let run_with_engine = |eng: &OcrEngine, w: u32, h: u32, bytes: &[u8]| -> Result<Vec<String>, String> {
+    let run_with_engine = |eng: &OcrEngine, w: u32, h: u32, bytes: &[u8], bpad: u32, bsx: f32, bsy: f32| -> Result<(Vec<String>, Vec<OcrBox>), String> {
         let writer = DataWriter::new().map_err(|e| format!("DataWriter 失败: {e}"))?;
         writer.WriteBytes(bytes).map_err(|e| format!("写入位图缓冲失败: {e}"))?;
         let ibuf = writer.DetachBuffer().map_err(|e| format!("DetachBuffer 失败: {e}"))?;
@@ -244,12 +253,16 @@ pub fn recognize_image_with_engine(
             let s = full.to_string();
             if !s.trim().is_empty() { out_lines.push(s); }
         }
-        Ok(out_lines)
+        let wboxes = crate::ocr_winrt_boxes::extract_winrt_word_boxes(&res, bpad, bsx, bsy, src_w, src_h);
+        Ok((out_lines, wboxes))
     };
 
     let bg_rgb = estimate_bg_rgb(&base_bgra, scaled_w, scaled_h);
+    let base_sx = scaled_w as f32 / src_w.max(1) as f32;
+    let base_sy = scaled_h as f32 / src_h.max(1) as f32;
     let (mut proc_w, mut proc_h, mut best_buf) = pad_bgra(&base_bgra, scaled_w, scaled_h, pad, bg_rgb);
-    let mut best_lines = run_with_engine(&engine, proc_w, proc_h, &best_buf)?;
+    let (mut best_pad, mut best_sx, mut best_sy) = (pad, base_sx, base_sy);
+    let (mut best_lines, mut best_boxes) = run_with_engine(&engine, proc_w, proc_h, &best_buf, best_pad, best_sx, best_sy)?;
     let mut best_score = score_ocr_lines(&best_lines);
 
     let orig_bg = estimate_bg_rgb(&orig_bgra, src_w, src_h);
@@ -258,23 +271,24 @@ pub fn recognize_image_with_engine(
     let px_count = (src_w as u64) * (src_h as u64);
     if !raw_mode && px_count <= 450_000 && src_w * 3 + adap_pad * 2 <= max_dim && src_h * 3 + adap_pad * 2 <= max_dim {
         let (w, h, buf) = build_cleartype_subpixel_bgra(&orig_bgra, src_w, src_h, adap_pad, orig_bg);
-        if let Ok(lines) = run_with_engine(&engine, w, h, &buf) {
+        if let Ok((lines, boxes)) = run_with_engine(&engine, w, h, &buf, adap_pad, 3.0, 3.0) {
             let sc = score_ocr_lines(&lines);
-            if (!lines.is_empty() && best_lines.is_empty()) || sc > best_score { best_lines = lines; best_score = sc; proc_w = w; proc_h = h; best_buf = buf; }
+            if (!lines.is_empty() && best_lines.is_empty()) || sc > best_score { best_lines = lines; best_boxes = boxes; best_score = sc; proc_w = w; proc_h = h; best_buf = buf; (best_pad, best_sx, best_sy) = (adap_pad, 3.0, 3.0); }
         }
     }
     if !raw_mode && px_count <= 600_000 && adap_w + adap_pad * 2 <= max_dim && adap_h + adap_pad * 2 <= max_dim {
         let (w, h, buf) = build_green_channel_bgra(&orig_bgra, src_w, src_h, adap_w, adap_h, adap_pad, orig_bg);
-        if let Ok(lines) = run_with_engine(&engine, w, h, &buf) {
+        let (asx, asy) = (adap_w as f32 / src_w.max(1) as f32, adap_h as f32 / src_h.max(1) as f32);
+        if let Ok((lines, boxes)) = run_with_engine(&engine, w, h, &buf, adap_pad, asx, asy) {
             let sc = score_ocr_lines(&lines);
-            if (!lines.is_empty() && best_lines.is_empty()) || sc > best_score { best_lines = lines; best_score = sc; proc_w = w; proc_h = h; best_buf = buf; }
+            if (!lines.is_empty() && best_lines.is_empty()) || sc > best_score { best_lines = lines; best_boxes = boxes; best_score = sc; proc_w = w; proc_h = h; best_buf = buf; (best_pad, best_sx, best_sy) = (adap_pad, asx, asy); }
         }
     }
     if !raw_mode && px_count <= 1_600_000 && (best_lines.is_empty() || orig_bg != (255, 255, 255) || best_score < 200) {
         let (w, h, buf) = build_high_contrast_bgra(&base_bgra, scaled_w, scaled_h, pad, bg_rgb);
-        if let Ok(lines) = run_with_engine(&engine, w, h, &buf) {
+        if let Ok((lines, boxes)) = run_with_engine(&engine, w, h, &buf, pad, base_sx, base_sy) {
             let sc = score_ocr_lines(&lines);
-            if (!lines.is_empty() && best_lines.is_empty()) || sc > best_score { best_lines = lines; best_score = sc; proc_w = w; proc_h = h; best_buf = buf; }
+            if (!lines.is_empty() && best_lines.is_empty()) || sc > best_score { best_lines = lines; best_boxes = boxes; best_score = sc; proc_w = w; proc_h = h; best_buf = buf; (best_pad, best_sx, best_sy) = (pad, base_sx, base_sy); }
         }
     }
 
@@ -288,10 +302,11 @@ pub fn recognize_image_with_engine(
         if ascii_cnt >= 4 && han_cnt * 10 <= total_non_ws.max(1)
             && let Ok(lang) = Language::CreateLanguage(&HSTRING::from(en_tag))
             && let Ok(en_eng) = OcrEngine::TryCreateFromLanguage(&lang)
-            && let Ok(en_lines) = run_with_engine(&en_eng, proc_w, proc_h, &best_buf)
+            && let Ok((en_lines, en_boxes)) = run_with_engine(&en_eng, proc_w, proc_h, &best_buf, best_pad, best_sx, best_sy)
             && score_ocr_lines(&en_lines) > best_score
         {
             best_lines = en_lines;
+            best_boxes = en_boxes;
             lang_tag = en_tag.clone();
         }
     }
@@ -301,7 +316,7 @@ pub fn recognize_image_with_engine(
     let lines: Vec<String> = if raw_mode { raw_lines } else { raw_lines.iter().map(|l| clean_cjk_spaces(l)).collect() };
     let text = lines.join("\r\n");
     Ok(OcrOutput {
-        tsv_text: text.clone(), text, raw_text, lines, boxes: Vec::new(), lang_tag,
+        tsv_text: text.clone(), text, raw_text, lines, boxes: best_boxes, lang_tag,
         src_dims: (src_w, src_h), proc_dims: (proc_w, proc_h), elapsed_ms: started.elapsed().as_millis() as u64, lang_note,
     })
 }

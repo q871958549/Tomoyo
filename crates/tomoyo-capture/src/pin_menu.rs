@@ -3,13 +3,11 @@
 #![cfg(windows)]
 
 use crate::export::{handoff_to_ocr_or_translate, save_bgra_by_path};
-use crate::pin_clipboard::handoff_text_to_translator;
 use crate::pin_view;
 use crate::pin_window::PinState;
 use crate::save_dialog::prompt_save_image_path;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, POINT};
-use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_MENU, VK_NEXT,
     VK_PRIOR, VK_RIGHT, VK_SHIFT, VK_UP,
@@ -63,7 +61,11 @@ impl PinState {
     pub(crate) fn show_context_menu(&mut self, hwnd: HWND) {
         unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
-            if self.source_text.is_some() {
+            let has_sel = self.ocr.active && self.ocr.has_selection();
+            if has_sel {
+                let _ = AppendMenuW(menu, MF_STRING, CMD_COPY as usize, w!("复制选中文本 (Ctrl+C)"));
+                let _ = AppendMenuW(menu, MF_STRING, CMD_COPY_IMG as usize, w!("复制原图 (PNG+位图)"));
+            } else if self.source_text.is_some() {
                 let _ = AppendMenuW(menu, MF_STRING, CMD_COPY as usize, w!("复制原始文本 (Ctrl+C)"));
                 let _ = AppendMenuW(menu, MF_STRING, CMD_COPY_IMG as usize, w!("复制为图片"));
             } else {
@@ -75,13 +77,13 @@ impl PinState {
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             if self.source_text.is_none() {
                 let live_flag = if self.ocr.active { MF_STRING | MF_CHECKED } else { MF_STRING | MF_UNCHECKED };
-                let _ = AppendMenuW(menu, live_flag, CMD_LIVE_OCR as usize, w!("贴图原位划词 (T)"));
+                let _ = AppendMenuW(menu, live_flag, CMD_LIVE_OCR as usize, w!("贴图原位划选 (T)"));
                 let _ = AppendMenuW(menu, MF_STRING, CMD_SILENT_OCR as usize, w!("静默识别并复制文字 (Shift+O)"));
                 let _ = AppendMenuW(menu, MF_STRING, CMD_OCR_WIN as usize, w!("OCR 识图审校窗 (O)"));
             }
             let _ = AppendMenuW(
                 menu, MF_STRING, CMD_TRANSLATE as usize,
-                if self.source_text.is_some() { w!("翻译原文 (L)") } else { w!("截图翻译 (L)") },
+                if has_sel { w!("翻译选中文本 (L)") } else if self.source_text.is_some() { w!("翻译原文 (L)") } else { w!("截图翻译 (L)") },
             );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, CMD_ZOOM_100 as usize, w!("100% 原始尺寸 (1 / 0)"));
@@ -120,10 +122,7 @@ impl PinState {
                 CMD_LIVE_OCR => self.toggle_live_ocr(hwnd),
                 CMD_SILENT_OCR => self.start_silent_ocr(hwnd),
                 CMD_OCR_WIN => { let _ = handoff_to_ocr_or_translate(self.img_w, self.img_h, &self.bgra, false); }
-                CMD_TRANSLATE => {
-                    if let Some(txt) = &self.source_text { handoff_text_to_translator(txt); }
-                    else { let _ = handoff_to_ocr_or_translate(self.img_w, self.img_h, &self.bgra, true); }
-                }
+                CMD_TRANSLATE => self.start_async_translate(hwnd),
                 CMD_ZOOM_100 => self.apply_zoom(hwnd, 1.0, None),
                 CMD_FIT => self.fit_to_screen(hwnd),
                 CMD_MINI => self.toggle_mini_thumb(hwnd),
@@ -153,17 +152,16 @@ impl PinState {
         if self.topmost { top(HWND_TOPMOST); }
     }
 
-    pub(crate) fn scroll_by(&mut self, hwnd: HWND, dx: i32, dy: i32) {
-        let (cw, ch) = self.client_size_px(hwnd);
-        let (nx, ny) = pin_view::clamp_view(self.img_w, self.img_h, self.scale, cw, ch, self.view_x + dx, self.view_y + dy);
-        if (nx, ny) != (self.view_x, self.view_y) {
-            self.view_x = nx;
-            self.view_y = ny;
-            unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+    pub(crate) fn scroll_by(&mut self, hwnd: HWND, dx: f32, dy: f32) {
+        let (nx, ny) = pin_view::clamp_view_f32(self.img_w, self.img_h, self.scale, self.win_w, self.win_h, self.view_x + dx, self.view_y + dy);
+        if (nx - self.view_x).abs() > 0.2 || (ny - self.view_y).abs() > 0.2 {
+            (self.view_x, self.view_y) = (nx, ny);
+            self.schedule_hq_refine(hwnd);
+            self.present_layered(hwnd, true);
         }
     }
 
-    pub(crate) fn on_wheel(&mut self, hwnd: HWND, delta: i16) {
+    pub(crate) fn on_wheel(&mut self, hwnd: HWND, delta: i16, ev_cursor: POINT) {
         if key_down(VK_MENU) {
             let next = if delta > 0 { self.opacity_pct.saturating_add(10).min(100) } else { self.opacity_pct.saturating_sub(10).max(20) };
             if next != self.opacity_pct {
@@ -173,42 +171,38 @@ impl PinState {
             self.show_toast(hwnd, format!("透明度 {}%", self.opacity_pct));
             return;
         }
-        let (cw, ch) = self.client_size_px(hwnd);
-        let (can_x, can_y) = pin_view::can_scroll(self.img_w, self.img_h, self.scale, cw, ch);
+        let (can_x, can_y) = pin_view::can_scroll(self.img_w, self.img_h, self.scale, self.win_w, self.win_h);
         let shift = key_down(VK_SHIFT);
         let scroll_mode = (shift && (can_x || can_y))
             || pin_view::should_wheel_scroll(key_down(VK_CONTROL), self.is_long_initial, can_x, can_y);
         if !scroll_mode {
-            let mut cur = POINT::default();
-            unsafe { let _ = GetCursorPos(&mut cur); }
-            self.apply_zoom(hwnd, pin_view::zoom_step(self.scale, delta), Some(cur));
+            self.apply_zoom(hwnd, pin_view::zoom_step(self.scale, delta), Some(ev_cursor));
             return;
         }
         let notches = ((delta as f32).abs() / 120.0).clamp(0.2, 3.0);
-        let step = ((132.0 / self.scale.max(0.05)) * notches).round().max(1.0) as i32;
-        let sign = if delta > 0 { -1 } else { 1 };
+        let step = ((132.0 / self.scale.max(0.05)) * notches).max(1.0);
+        let sign = if delta > 0 { -1.0 } else { 1.0 };
         if can_y && !(shift && can_x) {
-            self.scroll_by(hwnd, 0, sign * step);
+            self.scroll_by(hwnd, 0.0, sign * step);
         } else {
-            self.scroll_by(hwnd, sign * step, 0);
+            self.scroll_by(hwnd, sign * step, 0.0);
         }
     }
 
     pub(crate) fn on_scroll_key(&mut self, hwnd: HWND, vk: u16) -> bool {
-        let (cw, ch) = self.client_size_px(hwnd);
-        let (can_x, can_y) = pin_view::can_scroll(self.img_w, self.img_h, self.scale, cw, ch);
+        let (can_x, can_y) = pin_view::can_scroll(self.img_w, self.img_h, self.scale, self.win_w, self.win_h);
         if !can_x && !can_y { return false; }
-        let page = ((ch as f32 / self.scale.max(0.05)).round() as i32).max(1);
-        let line = ((48.0 / self.scale.max(0.05)).round() as i32).max(1);
+        let page = (self.win_h as f32 / self.scale.max(0.05)).max(1.0);
+        let line = (48.0 / self.scale.max(0.05)).max(1.0);
         let (dx, dy) = match vk {
-            v if v == VK_PRIOR.0 => (0, -page),
-            v if v == VK_NEXT.0 => (0, page),
-            v if v == VK_HOME.0 => (-i32::MAX / 4, -i32::MAX / 4),
-            v if v == VK_END.0 => (i32::MAX / 4, i32::MAX / 4),
-            v if v == VK_UP.0 => (0, -line),
-            v if v == VK_DOWN.0 => (0, line),
-            v if v == VK_LEFT.0 => (-line, 0),
-            v if v == VK_RIGHT.0 => (line, 0),
+            v if v == VK_PRIOR.0 => (0.0, -page),
+            v if v == VK_NEXT.0 => (0.0, page),
+            v if v == VK_HOME.0 => (-1e9, -1e9),
+            v if v == VK_END.0 => (1e9, 1e9),
+            v if v == VK_UP.0 => (0.0, -line),
+            v if v == VK_DOWN.0 => (0.0, line),
+            v if v == VK_LEFT.0 => (-line, 0.0),
+            v if v == VK_RIGHT.0 => (line, 0.0),
             _ => return false,
         };
         self.scroll_by(hwnd, dx, dy);

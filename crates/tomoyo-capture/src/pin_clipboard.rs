@@ -30,6 +30,7 @@ pub struct PinPayload {
     pub height: u32,
     pub bgra: Vec<u8>,
     pub source_text: Option<String>,
+    pub text_boxes: Vec<crate::pin_ocr_select::OcrWordBox>,
 }
 
 /// Reads the latest clipboard payload in priority order:
@@ -38,14 +39,14 @@ pub struct PinPayload {
 /// 3. `CF_UNICODETEXT` rendered as a Color Swatch card (`#HEX` / `rgb()`) or ClearType Text/Code card
 pub fn read_latest_clipboard_for_pin(theme: &str) -> Option<PinPayload> {
     if let Some((w, h, bgra)) = read_clipboard_png_bgra().or_else(read_clipboard_image_bgra) {
-        return Some(PinPayload { width: w, height: h, bgra, source_text: None });
+        return Some(PinPayload { width: w, height: h, bgra, source_text: None, text_boxes: Vec::new() });
     }
     if let Some(files) = read_clipboard_file_paths() {
         for p in &files {
             if is_supported_image_file(p)
                 && let Some((w, h, bgra)) = load_any_image_bgra(p)
             {
-                return Some(PinPayload { width: w, height: h, bgra, source_text: None });
+                return Some(PinPayload { width: w, height: h, bgra, source_text: None, text_boxes: Vec::new() });
             }
         }
         let joined = files

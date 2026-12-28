@@ -87,9 +87,19 @@ pub(crate) fn decode_png_bytes_bgra(raw: &[u8]) -> Result<(u32, u32, Vec<u8>), S
         let row = &mut inflated[off + 1..off + 1 + stride];
         unfilter_png_row(filt, row, &prev, bpp)?;
         prev.copy_from_slice(row);
-        for px in row.chunks_exact(bpp) {
-            let (b, g, r) = match bpp { 1 | 2 => (px[0], px[0], px[0]), _ => (px[2], px[1], px[0]) };
-            bgra.extend_from_slice(&[b, g, r, 255]);
+        match bpp {
+            1 => {
+                for &g in row { bgra.extend_from_slice(&[g, g, g, 255]); }
+            }
+            2 => {
+                for px in row.as_chunks::<2>().0 { bgra.extend_from_slice(&[px[0], px[0], px[0], 255]); }
+            }
+            3 => {
+                for px in row.as_chunks::<3>().0 { bgra.extend_from_slice(&[px[2], px[1], px[0], 255]); }
+            }
+            _ => {
+                for px in row.as_chunks::<4>().0 { bgra.extend_from_slice(&[px[2], px[1], px[0], 255]); }
+            }
         }
     }
     Ok((w, h, bgra))
@@ -184,7 +194,7 @@ pub(crate) fn parse_tesseract_tsv(
         for sp in &spans {
             boxes.push(OcrBox {
                 x0: sp.bx.x0, y0: sp.bx.y0, x1: sp.bx.x1, y1: sp.bx.y1,
-                text: sp.text.clone(), line_idx, conf: sp.conf,
+                text: sp.text.clone(), line_idx, conf: sp.conf, char_xs: Vec::new(),
             });
         }
         let col_break = prev_block.is_some_and(|pb| pb != (page, block));
@@ -338,7 +348,7 @@ malformed_row_ignored";
         let (_raw, lines, boxes, tsv) = parse_tesseract_tsv(sample, false);
         assert_eq!(lines, vec!["名称 Tomoyo", "版本 v4.0", "你好世界"]);
         assert_eq!(boxes.len(), 6);
-        assert_eq!(boxes[0], OcrBox { x0: 20, y0: 20, x1: 60, y1: 40, text: "名称".into(), line_idx: 0, conf: 0.955 });
+        assert_eq!(boxes[0], OcrBox { x0: 20, y0: 20, x1: 60, y1: 40, text: "名称".into(), line_idx: 0, conf: 0.955, char_xs: Vec::new() });
         assert_eq!(boxes[5].line_idx, 2);
         assert_eq!(tsv, "名称\tTomoyo\n版本\tv4.0\n\n你好世界");
     }

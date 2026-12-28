@@ -221,7 +221,7 @@ static gboolean on_cap_btn(GtkWidget *w, GdkEventButton *ev, gpointer ud) {
         return TRUE;
     }
     if (!c->on_mouse) return FALSE;
-    int kind = (ev->type == GDK_2BUTTON_PRESS) ? 2 : (ev->type == GDK_BUTTON_RELEASE ? 4 : 1);
+    int kind = (ev->type == GDK_3BUTTON_PRESS) ? 3 : (ev->type == GDK_2BUTTON_PRESS ? 2 : (ev->type == GDK_BUTTON_RELEASE ? 4 : 1));
     if (c->on_mouse(c->ctx, kind, (int)ev->x, (int)ev->y, (int)ev->state, (int)ev->button)) gtk_main_quit();
     return TRUE;
 }

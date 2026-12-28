@@ -77,6 +77,7 @@ pub fn max_view(img_w: u32, img_h: u32, scale: f32, win_w: i32, win_h: i32) -> (
 }
 
 /// Clamps a scroll offset so the crop stays inside the source.
+#[cfg(test)]
 pub fn clamp_view(
     img_w: u32,
     img_h: u32,
@@ -91,6 +92,7 @@ pub fn clamp_view(
 }
 
 /// Source rectangle (`x, y, w, h`) currently visible through the window.
+#[cfg(test)]
 pub fn visible_source(
     img_w: u32,
     img_h: u32,
@@ -112,6 +114,7 @@ pub fn visible_source(
 /// `cursor_offset` is the cursor position inside the *new* frame; combining it with the
 /// old view/scale yields a deterministic view, so zooming a capped (screen-filling) pin
 /// magnifies around the cursor instead of sliding the image.
+#[cfg(test)]
 pub fn anchored_view(
     img: (u32, u32),
     view: (i32, i32),
@@ -160,8 +163,6 @@ pub(crate) struct MiniThumbState {
     pub scale: f32,
     pub view_x: i32,
     pub view_y: i32,
-    pub x: i32,
-    pub y: i32,
 }
 
 /// Aspect-preserving thumbnail dimensions (longest edge 128px, shortest >= 64px clamped to image).
@@ -242,13 +243,16 @@ pub(crate) fn compute_edge_resize(
         ResizeEdge::Left | ResizeEdge::Right => want_w as f32 / iw,
         ResizeEdge::Top | ResizeEdge::Bottom => want_h as f32 / ih,
         _ => {
-            let sw = want_w as f32 / iw;
-            let sh = want_h as f32 / ih;
-            if (sw - start.w as f32 / iw).abs() >= (sh - start.h as f32 / ih).abs() { sw } else { sh }
+            // Project onto the image aspect vector to avoid 45-degree diagonal flip jumps.
+            let denom = iw * iw + ih * ih;
+            ((want_w as f32 * iw + want_h as f32 * ih) / denom).max(0.01)
         }
     };
-    let scale = raw_scale.clamp(0.05, 8.0);
+    let max_fit_scale = (max_w as f32 / iw).min(max_h as f32 / ih);
+    let capped_max = max_fit_scale.max(start.w as f32 / iw).clamp(0.05, 8.0);
+    let scale = raw_scale.clamp(0.05, capped_max);
     let (nw, nh) = zoom_window(img_w, img_h, scale, max_w, max_h);
+    let eff_scale = if nw >= max_w && nh >= max_h { max_fit_scale.max(scale) } else { scale };
     let nx = match edge {
         ResizeEdge::Left | ResizeEdge::TopLeft | ResizeEdge::BottomLeft => start.right() - nw,
         _ => start.x,
@@ -257,15 +261,48 @@ pub(crate) fn compute_edge_resize(
         ResizeEdge::Top | ResizeEdge::TopLeft | ResizeEdge::TopRight => start.bottom() - nh,
         _ => start.y,
     };
-    (ScreenRect { x: nx, y: ny, w: nw, h: nh }, scale)
+    (ScreenRect { x: nx, y: ny, w: nw, h: nh }, eff_scale)
 }
 
+#[inline]
+pub(crate) fn clamp_view_f32(img_w: u32, img_h: u32, scale: f32, win_w: i32, win_h: i32, vx: f32, vy: f32) -> (f32, f32) {
+    let inv = 1.0 / scale.max(0.0001);
+    let mx = (img_w as f32 - win_w as f32 * inv).max(0.0);
+    let my = (img_h as f32 - win_h as f32 * inv).max(0.0);
+    (vx.clamp(0.0, mx), vy.clamp(0.0, my))
+}
+
+#[inline]
+pub(crate) fn anchored_view_f32(
+    img: (u32, u32), view: (f32, f32), scales: (f32, f32),
+    old_offset: (f32, f32), new_offset: (f32, f32), win: (i32, i32),
+) -> (f32, f32) {
+    let old = scales.0.max(0.0001);
+    let new = scales.1.max(0.0001);
+    let sx = view.0 + old_offset.0 / old;
+    let sy = view.1 + old_offset.1 / old;
+    clamp_view_f32(img.0, img.1, new, win.0, win.1, sx - new_offset.0 / new, sy - new_offset.1 / new)
+}
+
+#[inline]
+pub(crate) fn screen_to_image_f32(px: i32, py: i32, scale: f32, vx: f32, vy: f32) -> (i32, i32) {
+    let inv = 1.0 / scale.max(0.0001);
+    ((vx + px as f32 * inv).floor() as i32, (vy + py as f32 * inv).floor() as i32)
+}
+
+#[inline]
+pub(crate) fn image_to_screen_f32(ix: f32, iy: f32, scale: f32, vx: f32, vy: f32) -> (i32, i32) {
+    (((ix - vx) * scale).round() as i32, ((iy - vy) * scale).round() as i32)
+}
+
+#[cfg(test)]
 #[inline]
 pub(crate) fn screen_to_image(px: i32, py: i32, scale: f32, vx: i32, vy: i32) -> (i32, i32) {
     let inv = 1.0 / scale.max(0.0001);
     (vx + (px as f32 * inv).floor() as i32, vy + (py as f32 * inv).floor() as i32)
 }
 
+#[cfg(test)]
 #[inline]
 pub(crate) fn image_to_screen(ix: i32, iy: i32, scale: f32, vx: i32, vy: i32) -> (i32, i32) {
     (((ix - vx) as f32 * scale).round() as i32, ((iy - vy) as f32 * scale).round() as i32)
@@ -389,5 +426,11 @@ mod tests {
         assert!(!should_wheel_scroll(true, true, false, true));
         assert_eq!(screen_to_image(100, 50, 2.0, 10, 20), (60, 45));
         assert_eq!(image_to_screen(60, 45, 2.0, 10, 20), (100, 50));
+
+        let (avx, avy) = anchored_view_f32((1920, 4000), (100.0, 200.0), (1.0, 2.0), (300.0, 200.0), (250.0, 180.0), (800, 600));
+        assert!(((avx + 250.0 / 2.0) - (100.0 + 300.0 / 1.0)).abs() < 0.01);
+        assert!(((avy + 180.0 / 2.0) - (200.0 + 200.0 / 1.0)).abs() < 0.01);
+        let (_, cs) = compute_edge_resize(ResizeEdge::BottomRight, ScreenRect { x: 0, y: 0, w: 800, h: 400 }, 2000, 2000, 800, 400, work);
+        assert!(cs <= 2.0 + 0.05, "capped edge resize must not secretly zoom past screen cap: {cs}");
     }
 }

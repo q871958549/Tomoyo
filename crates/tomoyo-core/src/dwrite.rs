@@ -12,8 +12,9 @@ use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection, IDWriteInlineObject,
     IDWriteTextFormat, IDWriteTextRenderer, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
-    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_HIT_TEST_METRICS, DWRITE_LINE_METRICS,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
     DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_TRIMMING,
     DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
     DWRITE_WORD_WRAPPING_WRAP,
@@ -192,6 +193,81 @@ pub fn draw_text_highlighted(
 
 pub fn draw_multiline(buf: &mut [u8], w: i32, h: i32, font: &DWriteFont, color: (u8, u8, u8), text: &str, rect: RECT) {
     draw_layout_internal(buf, w, h, font, color, color, text, &[], rect, DWriteAlign::Left, true);
+}
+
+#[derive(Clone, Debug)]
+pub struct TextLineBox {
+    pub x0: i32,
+    pub y0: i32,
+    pub x1: i32,
+    pub y1: i32,
+    pub text: String,
+    pub char_xs: Vec<[f32; 2]>,
+}
+
+/// Computes exact per-line and per-character layout boxes matching `draw_multiline`.
+pub fn layout_multiline_boxes(font: &DWriteFont, text: &str, rect: RECT) -> Vec<TextLineBox> {
+    if text.is_empty() || rect.right <= rect.left || rect.bottom <= rect.top {
+        return Vec::new();
+    }
+    let Some(session) = acquire_session() else { return Vec::new() };
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    if wide.is_empty() { return Vec::new(); }
+    let max_w = (rect.right - rect.left).max(1) as f32;
+    let max_h = (rect.bottom - rect.top).max(1) as f32;
+    unsafe {
+        let Ok(layout) = session.factory.CreateTextLayout(&wide, &font.format, max_w, max_h) else { return Vec::new() };
+        let _ = layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        let _ = layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        let _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        let mut line_cnt = 0u32;
+        let _ = layout.GetLineMetrics(None, &mut line_cnt);
+        if line_cnt == 0 { return Vec::new(); }
+        let mut metrics = vec![DWRITE_LINE_METRICS::default(); line_cnt as usize];
+        if layout.GetLineMetrics(Some(&mut metrics), &mut line_cnt).is_err() { return Vec::new(); }
+        let mut out = Vec::new();
+        let mut u16_pos = 0usize;
+        let mut y_acc = 0.0f32;
+        for m in metrics.iter().take(line_cnt as usize) {
+            let total_len = m.length as usize;
+            let body_len = total_len.saturating_sub(m.newlineLength as usize);
+            let end_pos = (u16_pos + body_len).min(wide.len());
+            if end_pos > u16_pos && y_acc < max_h {
+                let line_str = String::from_utf16_lossy(&wide[u16_pos..end_pos]);
+                if !line_str.trim().is_empty() {
+                    let mut raw_xs: Vec<(f32, f32)> = Vec::new();
+                    let (mut min_x, mut max_x) = (f32::MAX, f32::MIN);
+                    let mut off = u16_pos;
+                    for ch in line_str.chars() {
+                        let (mut hx, mut hy, mut htm) = (0.0f32, 0.0f32, DWRITE_HIT_TEST_METRICS::default());
+                        if layout.HitTestTextPosition(off as u32, false, &mut hx, &mut hy, &mut htm).is_ok() {
+                            let l = htm.left;
+                            let r = (htm.left + htm.width).max(l + 0.5);
+                            min_x = min_x.min(l);
+                            max_x = max_x.max(r);
+                            raw_xs.push((l, r));
+                        } else {
+                            let fl = if min_x < f32::MAX { max_x } else { 0.0 };
+                            raw_xs.push((fl, fl + 6.0));
+                            min_x = min_x.min(fl);
+                            max_x = max_x.max(fl + 6.0);
+                        }
+                        off += ch.len_utf16();
+                    }
+                    let span = (max_x - min_x).max(1.0);
+                    let char_xs = raw_xs.iter().map(|&(l, r)| [((l - min_x) / span).clamp(0.0, 1.0), ((r - min_x) / span).clamp(0.0, 1.0)]).collect();
+                    let x0 = (rect.left + min_x.floor() as i32).clamp(rect.left, rect.right - 1);
+                    let x1 = (rect.left + max_x.ceil() as i32).clamp(x0 + 1, rect.right);
+                    let y0 = (rect.top + y_acc.floor() as i32).clamp(rect.top, rect.bottom - 1);
+                    let y1 = (rect.top + (y_acc + m.height).ceil() as i32).clamp(y0 + 1, rect.bottom);
+                    out.push(TextLineBox { x0, y0, x1, y1, text: line_str, char_xs });
+                }
+            }
+            u16_pos += total_len;
+            y_acc += m.height;
+        }
+        out
+    }
 }
 
 pub fn measure_text(font: &DWriteFont, text: &str, max_w: f32, multiline: bool) -> (f32, f32) {

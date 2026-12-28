@@ -2,7 +2,7 @@
 
 use crate::export::{load_png_as_bgra, read_clipboard_image_bgra};
 use crate::linux_pin_actions::{CacheKey, DragState};
-use crate::pin_ocr_select::PinOcrOverlay;
+use crate::pin_ocr_select::{OcrWordBox, PinOcrOverlay};
 use crate::pin_resample::{parse_color_literal_rgb, ColorCopyFormat, PixelFilterMode};
 use crate::pin_view::{self, MiniThumbState};
 use crate::region_prefs::{register_pin_pid, PinPidGuard};
@@ -75,9 +75,7 @@ pub(crate) fn compute_pin_logical_size(phys_w: u32, phys_h: u32, scale: f32, wor
 }
 
 pub(crate) fn clamp_pin_pos(sx: i32, sy: i32, size: (i32, i32), work: (i32, i32, i32, i32)) -> (i32, i32) {
-    if sx <= -30_000 || sy <= -30_000 {
-        return (sx, sy);
-    }
+    if sx <= -30_000 || sy <= -30_000 { return (sx, sy); }
     let ((lw, lh), (mx, my, mw, mh)) = (size, work);
     let keep = 44.min(lw).min(lh);
     let min_x = mx - lw + keep;
@@ -164,8 +162,8 @@ pub(crate) struct PinState {
     pub win_h: i32,
     pub bgra: Vec<u8>,
     pub scale: f32,
-    pub view_x: i32,
-    pub view_y: i32,
+    pub view_x: f32,
+    pub view_y: f32,
     pub is_long_initial: bool,
     pub mini_thumb: Option<MiniThumbState>,
     pub opacity: f64,
@@ -182,15 +180,20 @@ pub(crate) struct PinState {
     pub toast_text: String,
     pub toast_until: Option<Instant>,
     pub copy_flash_until: Option<Instant>,
+    pub hq_refine_at: Option<Instant>,
     pub poll_scheduled: bool,
     pub ocr: PinOcrOverlay,
     pub ocr_hovered: Option<usize>,
+    pub ocr_silent_load: bool,
     pub ocr_rx: Option<Receiver<Result<serde_json::Value, String>>>,
     pub silent_ocr_rx: Option<Receiver<Result<usize, String>>>,
     pub cache_key: Option<CacheKey>,
     pub cache_base: Vec<u8>,
     pub cache_frame: Vec<u8>,
     pub drag: DragState,
+    pub last_click_at: Option<Instant>,
+    pub last_click_pt: (i32, i32),
+    pub click_streak: u8,
     _pid_guard: PinPidGuard,
 }
 
@@ -221,7 +224,7 @@ unsafe extern "C" fn on_pin_key(ctx: *mut c_void, kv: u32, state: u32) -> c_int 
     match kv {
         0xFF1B => {
             if st.crop_rect.take().is_some() { unsafe { tomoyo_cap_win_redraw(); } }
-            else if st.ocr.active { st.ocr.active = false; st.ocr.clear_selection(); st.show_toast("已退出原位划词"); }
+            else if st.ocr.has_selection() { st.ocr.clear_selection(); unsafe { tomoyo_cap_win_redraw(); } }
             else { return 1; }
         }
         0x0078 | 0x0058 if alt => st.toggle_click_through(),
@@ -229,13 +232,13 @@ unsafe extern "C" fn on_pin_key(ctx: *mut c_void, kv: u32, state: u32) -> c_int 
         0x0063 | 0x0043 if ctrl => st.copy_primary(),
         0x0061 | 0x0041 if ctrl && st.ocr.active => { st.ocr.select_all(); st.show_toast("已全选文字"); }
         0x0073 | 0x0053 if ctrl => st.exec_menu_cmd(2),
-        0x004F if shift => st.start_silent_ocr(),
-        0x006F | 0x004F => st.exec_menu_cmd(3),
-        0x0074 | 0x0054 => st.toggle_live_ocr(),
-        0x006C | 0x004C => st.exec_menu_cmd(4),
-        0x0063 | 0x0043 => st.copy_color(shift),
-        0x0070 | 0x0050 => st.exec_menu_cmd(16),
-        0x0072 | 0x0052 => st.exec_menu_cmd(5),
+        0x004F if !ctrl && shift => st.start_silent_ocr(),
+        0x006F | 0x004F if !ctrl => st.exec_menu_cmd(3),
+        0x0074 | 0x0054 if !ctrl => st.toggle_live_ocr(),
+        0x006C | 0x004C if !ctrl => st.start_async_translate(),
+        0x0063 | 0x0043 if !ctrl => st.copy_color(shift),
+        0x0070 | 0x0050 if !ctrl => st.exec_menu_cmd(16),
+        0x0072 | 0x0052 if !ctrl => st.exec_menu_cmd(5),
         0x002B | 0x003D | 0xFFAB => st.apply_zoom(pin_view::zoom_keyboard_step(st.scale, true), None),
         0x002D | 0xFFAD => st.apply_zoom(pin_view::zoom_keyboard_step(st.scale, false), None),
         0x0031 | 0xFFB1 => st.apply_zoom(1.0, None),
@@ -243,15 +246,19 @@ unsafe extern "C" fn on_pin_key(ctx: *mut c_void, kv: u32, state: u32) -> c_int 
         0x0030 | 0xFFB0 if shift => st.fit_to_screen(),
         0x0030 | 0xFFB0 => st.apply_zoom(1.0, None),
         0xFF55 | 0xFF56 | 0xFF50 | 0xFF57 | 0xFF51 | 0xFF52 | 0xFF53 | 0xFF54 => {
-            let page = ((st.win_h as f32 / st.scale.max(0.05)).round() as i32).max(1);
-            let line = ((48.0 / st.scale.max(0.05)).round() as i32).max(1);
+            let page = (st.win_h as f32 / st.scale.max(0.05)).max(1.0);
+            let line = (48.0 / st.scale.max(0.05)).max(1.0);
             let (dx, dy) = match kv {
-                0xFF55 => (0, -page), 0xFF56 => (0, page),
-                0xFF50 => (-i32::MAX / 4, -i32::MAX / 4), 0xFF57 => (i32::MAX / 4, i32::MAX / 4),
-                0xFF52 => (0, -line), 0xFF54 => (0, line), 0xFF51 => (-line, 0), _ => (line, 0),
+                0xFF55 => (0.0, -page), 0xFF56 => (0.0, page),
+                0xFF50 => (-1e9, -1e9), 0xFF57 => (1e9, 1e9),
+                0xFF52 => (0.0, -line), 0xFF54 => (0.0, line), 0xFF51 => (-line, 0.0), _ => (line, 0.0),
             };
-            let (nx, ny) = pin_view::clamp_view(st.w, st.h, st.scale, st.win_w, st.win_h, st.view_x + dx, st.view_y + dy);
-            if (nx, ny) != (st.view_x, st.view_y) { st.view_x = nx; st.view_y = ny; unsafe { tomoyo_cap_win_redraw(); } }
+            let (nx, ny) = pin_view::clamp_view_f32(st.w, st.h, st.scale, st.win_w, st.win_h, st.view_x + dx, st.view_y + dy);
+            if (nx - st.view_x).abs() > 0.2 || (ny - st.view_y).abs() > 0.2 {
+                (st.view_x, st.view_y) = (nx, ny);
+                st.schedule_hq_refine();
+                unsafe { tomoyo_cap_win_redraw(); }
+            }
         }
         _ => {}
     }
@@ -275,17 +282,21 @@ pub fn run_pin_window_with_text(width: u32, height: u32, bgra: Vec<u8>, sx: i32,
     let (can_x, can_y) = pin_view::can_scroll(width, height, init_scale, lw, lh);
     let (cx, cy) = clamp_pin_pos(sx, sy, (lw, lh), (mx, my, mw, mh));
     let init_op = cap.pin_opacity.clamp(30, 100) as f64 / 100.0;
+    let ocr = if let Some(ref txt) = source_text {
+        PinOcrOverlay::from_boxes(vec![OcrWordBox { x0: 12, y0: 12, x1: (width as i32 - 12).max(16), y1: (height as i32 - 28).max(20), text: txt.replace('\n', " "), line_idx: 0, char_xs: Vec::new() }], txt.clone())
+    } else { PinOcrOverlay::default() };
     let mut state = Box::new(PinState {
-        w: width, h: height, win_w: lw, win_h: lh, bgra, scale: init_scale, view_x: 0, view_y: 0,
+        w: width, h: height, win_w: lw, win_h: lh, bgra, scale: init_scale, view_x: 0.0, view_y: 0.0,
         is_long_initial: can_x || can_y, mini_thumb: None, opacity: init_op, opacity_applied: false,
         click_through: false, filter_mode: PixelFilterMode::Auto, show_pixel_grid: true,
         color_fmt: ColorCopyFormat::Hex, save_dir: cap.save_dir, source_text, space_held: false,
         hover_pt: None, crop_rect: None, toast_text: String::new(), toast_until: None,
-        copy_flash_until: None, poll_scheduled: false, ocr: PinOcrOverlay::default(),
-        ocr_hovered: None, ocr_rx: None, silent_ocr_rx: None, cache_key: None,
+        copy_flash_until: None, hq_refine_at: None, poll_scheduled: false, ocr, ocr_hovered: None,
+        ocr_silent_load: false, ocr_rx: None, silent_ocr_rx: None, cache_key: None,
         cache_base: Vec::new(), cache_frame: Vec::new(), drag: DragState::default(),
-        _pid_guard: register_pin_pid(),
+        last_click_at: None, last_click_pt: (0, 0), click_streak: 0, _pid_guard: register_pin_pid(),
     });
+    state.start_auto_bg_ocr();
     let ptr = &mut *state as *mut PinState as *mut c_void;
     unsafe {
         tomoyo_cap_win_set_custom_drag(1);

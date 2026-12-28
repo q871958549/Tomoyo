@@ -91,6 +91,7 @@ mod pin_ocr_select;
 #[cfg(windows)]
 mod pin_render;
 mod pin_resample;
+mod pin_resample_fx;
 #[cfg(any(windows, target_os = "linux", test))]
 mod pin_view;
 #[cfg(windows)]
@@ -134,7 +135,7 @@ fn run_windows_main() {
     use overlay::{run_capture_overlay, CaptureMode, CaptureOutcome};
     use pin_card::render_text_or_color_pin_card;
     use pin_clipboard::read_latest_clipboard_for_pin;
-    use pin_window::{run_pin_window, run_pin_window_with_text};
+    use pin_window::{run_pin_window, run_pin_window_with_boxes};
     use screen::{capture_virtual_desktop, ScreenRect};
     use scroll_capture::{run_scroll_capture, ScrollOutcome};
     use std::path::Path;
@@ -173,7 +174,7 @@ fn run_windows_main() {
     if args.iter().any(|a| a == "--pin-clipboard") {
         let cfg = tomoyo_core::TomoyoConfig::load_or_create();
         if let Some(p) = read_latest_clipboard_for_pin(&cfg.theme) {
-            let _ = run_pin_window_with_text(p.width, p.height, p.bgra, i32::MIN, i32::MIN, p.source_text);
+            let _ = run_pin_window_with_boxes(p.width, p.height, p.bgra, i32::MIN, i32::MIN, p.source_text, p.text_boxes);
         }
         return;
     }
@@ -183,7 +184,7 @@ fn run_windows_main() {
             let cfg = tomoyo_core::TomoyoConfig::load_or_create();
             let scale = pin_clipboard::active_cursor_dpi_scale();
             if let Some(p) = render_text_or_color_pin_card(txt, &cfg.theme, scale) {
-                let _ = run_pin_window_with_text(p.width, p.height, p.bgra, i32::MIN, i32::MIN, p.source_text);
+                let _ = run_pin_window_with_boxes(p.width, p.height, p.bgra, i32::MIN, i32::MIN, p.source_text, p.text_boxes);
             }
         }
         return;

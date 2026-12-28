@@ -10,6 +10,8 @@ mod ocr_postprocess;
 mod ocr_preprocess;
 mod ocr_rpc;
 mod ocr_tsv;
+#[cfg(windows)]
+mod ocr_winrt_boxes;
 mod ort_ffi;
 mod ppocr_det;
 mod ppocr_layout;
