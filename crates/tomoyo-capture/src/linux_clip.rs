@@ -26,7 +26,7 @@ fn encode_bgra_png_fast(width: u32, height: u32, bgra: &[u8]) -> Result<Vec<u8>,
         return Err("截图尺寸不匹配".into());
     }
     let mut out = Vec::new();
-    crate::export::write_bgra_png_to(&mut out, width, height, bgra, false, true)?;
+    crate::export::write_bgra_png_to(&mut out, width, height, bgra, true, true)?;
     Ok(out)
 }
 

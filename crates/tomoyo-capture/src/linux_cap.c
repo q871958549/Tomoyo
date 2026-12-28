@@ -206,15 +206,17 @@ static gboolean on_cap_key(GtkWidget *w, GdkEventKey *ev, gpointer ud) {
 static gboolean on_cap_key_rel(GtkWidget *w, GdkEventKey *ev, gpointer ud) {
     (void)w;
     cap_win_t *c = (cap_win_t *)ud;
-    if (c && c->on_key && (ev->keyval == 0xFFE9u || ev->keyval == 0xFFEAu || ev->keyval == 0xFFE7u)) {
+    if (c && c->on_key && (ev->keyval == 0xFFE9u || ev->keyval == 0xFFEAu || ev->keyval == 0xFFE7u || ev->keyval == 0x0020u)) {
         c->on_key(c->ctx, (uint32_t)ev->keyval, (uint32_t)ev->state | (1u << 30));
     }
     return FALSE;
 }
+extern int tomoyo_cap_pin_custom_drag_enabled(void);
+
 static gboolean on_cap_btn(GtkWidget *w, GdkEventButton *ev, gpointer ud) {
     (void)w; cap_win_t *c = (cap_win_t *)ud;
     if (!c) return FALSE;
-    if (!c->fullscreen && ev->type == GDK_BUTTON_PRESS && ev->button == 1) {
+    if (!c->fullscreen && !tomoyo_cap_pin_custom_drag_enabled() && ev->type == GDK_BUTTON_PRESS && ev->button == 1) {
         gtk_window_begin_move_drag(GTK_WINDOW(c->win), (gint)ev->button, (gint)ev->x_root, (gint)ev->y_root, ev->time);
         return TRUE;
     }
@@ -231,8 +233,22 @@ static gboolean on_cap_mot(GtkWidget *w, GdkEventMotion *ev, gpointer ud) {
     if (c && c->on_mouse) c->on_mouse(c->ctx, 5, (int)ev->x, (int)ev->y, (int)ev->state, 0);
     return FALSE;
 }
+static GtkWindow *first_toplevel_win(void) {
+    GList *tops = gtk_window_list_toplevels();
+    GtkWindow *found = NULL;
+    for (GList *l = tops; l; l = l->next) {
+        if (GTK_IS_WINDOW(l->data) && gtk_window_get_window_type(GTK_WINDOW(l->data)) == GTK_WINDOW_TOPLEVEL) {
+            found = GTK_WINDOW(l->data);
+            break;
+        }
+    }
+    g_list_free(tops);
+    return found;
+}
+
 static gboolean on_cap_scr(GtkWidget *w, GdkEventScroll *ev, gpointer ud) {
     (void)w; cap_win_t *c = (cap_win_t *)ud;
+    if (ev->direction == GDK_SCROLL_SMOOTH && ev->delta_y == 0.0) return TRUE;
     int d = (ev->direction == GDK_SCROLL_UP || ev->delta_y < 0) ? 1 : -1;
     if (c && c->on_mouse) c->on_mouse(c->ctx, 6, (int)ev->x, (int)ev->y, d, (int)ev->state);
     return TRUE;
@@ -350,14 +366,12 @@ void tomoyo_cap_win_redraw(void) {
 static gboolean redraw_once_cb(gpointer ud) { (void)ud; tomoyo_cap_win_redraw(); return G_SOURCE_REMOVE; }
 void tomoyo_cap_schedule_redraw(int ms) { g_timeout_add((guint)(ms > 0 ? ms : 50), redraw_once_cb, NULL); }
 void tomoyo_cap_win_resize_top(int w, int h) {
-    GList *tops = gtk_window_list_toplevels();
-    if (tops && GTK_IS_WINDOW(tops->data)) gtk_window_resize(GTK_WINDOW(tops->data), w, h);
-    g_list_free(tops);
+    GtkWindow *win = first_toplevel_win();
+    if (win) gtk_window_resize(win, w, h);
 }
 void tomoyo_cap_win_begin_drag(int btn, int rx, int ry) {
-    GList *tops = gtk_window_list_toplevels();
-    if (tops && GTK_IS_WINDOW(tops->data)) gtk_window_begin_move_drag(GTK_WINDOW(tops->data), btn, rx, ry, GDK_CURRENT_TIME);
-    g_list_free(tops);
+    GtkWindow *win = first_toplevel_win();
+    if (win) gtk_window_begin_move_drag(win, btn, rx, ry, GDK_CURRENT_TIME);
 }
 void tomoyo_cap_win_quit(void) { gtk_main_quit(); }
 void tomoyo_cap_set_cursor(int kind) {
@@ -371,6 +385,7 @@ void tomoyo_cap_set_cursor(int kind) {
             else if (kind == 4) ct = GDK_TOP_RIGHT_CORNER;
             else if (kind == 5) ct = GDK_SB_V_DOUBLE_ARROW;
             else if (kind == 6) ct = GDK_SB_H_DOUBLE_ARROW;
+            else if (kind == 7) ct = GDK_XTERM;
             GdkCursor *cur = gdk_cursor_new_for_display(gdk_display_get_default(), ct);
             if (cur) {
                 gdk_window_set_cursor(gtk_widget_get_window(GTK_WIDGET(l->data)), cur);

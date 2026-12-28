@@ -1,13 +1,16 @@
 //! Native Linux Pin-to-Desktop window & PangoCairo clipboard sticky/color card rasterizer.
 
-use crate::export::{
-    copy_text_to_clipboard, handoff_text_to_translator,
-    handoff_to_ocr_or_translate, load_png_as_bgra, read_clipboard_image_bgra, save_bgra_by_path,
-};
+use crate::export::{load_png_as_bgra, read_clipboard_image_bgra};
+use crate::linux_pin_actions::{CacheKey, DragState};
+use crate::pin_ocr_select::PinOcrOverlay;
+use crate::pin_resample::{parse_color_literal_rgb, ColorCopyFormat, PixelFilterMode};
+use crate::pin_view::{self, MiniThumbState};
 use crate::region_prefs::{register_pin_pid, PinPidGuard};
-use crate::save_dialog::prompt_save_image_path;
+use crate::screen::ScreenRect;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
+use std::time::Instant;
 use tomoyo_core::TomoyoConfig;
 
 unsafe extern "C" {
@@ -25,17 +28,25 @@ unsafe extern "C" {
         on_key: unsafe extern "C" fn(*mut c_void, u32, u32) -> c_int,
         on_mouse: unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_int, c_int) -> c_int,
     ) -> *mut c_void;
-    fn tomoyo_cap_win_resize_top(w: c_int, h: c_int);
-    fn tomoyo_cap_win_redraw();
-    fn tomoyo_cap_win_quit();
-    fn tomoyo_cap_cairo_blit_bgra(cr: *mut c_void, bgra: *const u8, w: c_int, h: c_int, dw: c_int, dh: c_int);
+    pub(crate) fn tomoyo_cap_win_resize_top(w: c_int, h: c_int);
+    pub(crate) fn tomoyo_cap_win_move_resize_top(x: c_int, y: c_int, w: c_int, h: c_int);
+    pub(crate) fn tomoyo_cap_win_get_pos(ox: *mut c_int, oy: *mut c_int) -> c_int;
+    pub(crate) fn tomoyo_cap_win_set_custom_drag(enabled: c_int);
+    pub(crate) fn tomoyo_cap_win_begin_drag(btn: c_int, rx: c_int, ry: c_int);
+    pub(crate) fn tomoyo_cap_win_redraw();
+    pub(crate) fn tomoyo_cap_win_quit();
+    pub(crate) fn tomoyo_cap_schedule_redraw(ms: c_int);
+    pub(crate) fn tomoyo_cap_set_cursor(kind: c_int);
+    pub(crate) fn tomoyo_cap_cairo_blit_bgra(cr: *mut c_void, bgra: *const u8, w: c_int, h: c_int, dw: c_int, dh: c_int);
+    pub(crate) fn tomoyo_cap_cairo_draw_toast(cr: *mut c_void, text: *const c_char, win_w: c_int, win_h: c_int);
     fn tomoyo_cap_active_monitor_info(ox: *mut c_int, oy: *mut c_int, ow: *mut c_int, oh: *mut c_int, oscale: *mut c_int) -> c_int;
-    fn tomoyo_cap_pin_set_opacity(opacity: f64);
-    fn tomoyo_cap_pin_set_click_through(enabled: c_int);
+    pub(crate) fn tomoyo_cap_pin_set_opacity(opacity: f64);
+    pub(crate) fn tomoyo_cap_pin_set_click_through(enabled: c_int);
     fn tomoyo_cap_pin_register_sigusr1();
     fn tomoyo_cap_pin_set_title(title: *const c_char);
-    fn tomoyo_cap_pin_popup_menu(
-        has_text: c_int, opacity: f64, click_through: c_int,
+    pub(crate) fn tomoyo_cap_pin_popup_menu(
+        has_text: c_int, opacity: f64, click_through: c_int, ocr_active: c_int,
+        mini_thumb: c_int, show_grid: c_int, filter_lbl: *const c_char,
         cb: unsafe extern "C" fn(*mut c_void, c_int), ctx: *mut c_void,
     );
 }
@@ -48,6 +59,7 @@ pub fn active_monitor_metrics() -> (i32, i32, i32, i32, f32) {
     (0, 0, 1920, 1080, 1.0)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn compute_pin_logical_size(phys_w: u32, phys_h: u32, scale: f32, work_w: i32, work_h: i32) -> (i32, i32) {
     let sc = scale.clamp(1.0, 3.0);
     let mut lw = (phys_w as f32 / sc).round().max(48.0);
@@ -82,47 +94,19 @@ pub struct PinPayload {
     pub source_text: Option<String>,
 }
 
-pub fn parse_color_literal(raw: &str) -> Option<(u8, u8, u8)> {
-    let s = raw.trim();
-    if let Some(hex) = s.strip_prefix('#') {
-        if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Some((
-                u8::from_str_radix(&hex[0..2], 16).ok()?,
-                u8::from_str_radix(&hex[2..4], 16).ok()?,
-                u8::from_str_radix(&hex[4..6], 16).ok()?,
-            ));
-        }
-        if hex.len() == 3 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-            let d = |i: usize| u8::from_str_radix(&hex[i..i + 1], 16).ok().map(|v| v * 17);
-            return Some((d(0)?, d(1)?, d(2)?));
-        }
-    }
-    let low = s.to_ascii_lowercase();
-    if let Some(inner) = low.strip_prefix("rgb(").and_then(|v| v.strip_suffix(')')) {
-        let nums: Vec<u8> = inner.split(',').filter_map(|p| p.trim().parse().ok()).collect();
-        if nums.len() == 3 {
-            return Some((nums[0], nums[1], nums[2]));
-        }
-    }
-    None
-}
-
 pub fn render_text_or_color_pin_card(text: &str, theme: &str, dpi_scale: f32) -> Option<PinPayload> {
     let clean = text.replace("\r\n", "\n").replace('\r', "\n");
     let trimmed = clean.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
+    if trimmed.is_empty() { return None; }
     let (bg, fg, muted, border) = match theme.to_ascii_lowercase().as_str() {
         "dark" => (0x1B1D24u32, 0xF4F4F5u32, 0x9CA3AFu32, 0x333846u32),
         "midnight" => (0x111626u32, 0xF1F5F9u32, 0x94A3B8u32, 0x29354Fu32),
         _ => (0xFFFFFFu32, 0x18181Bu32, 0x71717Au32, 0xE4E4E7u32),
     };
     let scale = dpi_scale.clamp(1.0, 3.0) as f64;
-    let swatch_rgb = parse_color_literal(trimmed)
-        .map(|(r, g, b)| ((r as i32) << 16) | ((g as i32) << 8) | (b as i32))
-        .unwrap_or(-1);
-    let meta = if let Some((r, g, b)) = parse_color_literal(trimmed) {
+    let parsed_col = parse_color_literal_rgb(trimmed);
+    let swatch_rgb = parsed_col.map(|(r, g, b)| ((r as i32) << 16) | ((g as i32) << 8) | (b as i32)).unwrap_or(-1);
+    let meta = if let Some((r, g, b)) = parsed_col {
         format!("rgb({r}, {g}, {b})")
     } else {
         format!("{} 字 · Ctrl+C 复制 · 右键菜单", trimmed.chars().count())
@@ -131,14 +115,9 @@ pub fn render_text_or_color_pin_card(text: &str, theme: &str, dpi_scale: f32) ->
     let c_meta = CString::new(meta).ok()?;
     let (mut ow, mut oh, mut olen) = (0i32, 0i32, 0usize);
     let ptr = unsafe {
-        tomoyo_cap_render_text_card(
-            c_text.as_ptr(), c_meta.as_ptr(), swatch_rgb,
-            bg, fg, muted, border, scale, &mut ow, &mut oh, &mut olen,
-        )
+        tomoyo_cap_render_text_card(c_text.as_ptr(), c_meta.as_ptr(), swatch_rgb, bg, fg, muted, border, scale, &mut ow, &mut oh, &mut olen)
     };
-    if ptr.is_null() || ow <= 0 || oh <= 0 || olen == 0 {
-        return None;
-    }
+    if ptr.is_null() || ow <= 0 || oh <= 0 || olen == 0 { return None; }
     let bgra = unsafe { std::slice::from_raw_parts(ptr, olen) }.to_vec();
     unsafe { tomoyo_cap_free(ptr.cast()); }
     Some(PinPayload { width: ow as u32, height: oh as u32, bgra, source_text: Some(clean) })
@@ -152,16 +131,14 @@ pub fn read_latest_clipboard_for_pin(theme: &str) -> Option<PinPayload> {
     if !uris_raw.is_null() {
         let s = unsafe { CStr::from_ptr(uris_raw) }.to_string_lossy().into_owned();
         unsafe { tomoyo_cap_free(uris_raw.cast()); }
-        let paths: Vec<PathBuf> = s
-            .lines().map(str::trim).filter(|l| !l.is_empty())
-            .map(|l| PathBuf::from(l.strip_prefix("file://").unwrap_or(l)))
-            .collect();
+        let paths: Vec<PathBuf> = s.lines().map(str::trim).filter(|l| !l.is_empty())
+            .map(|l| PathBuf::from(l.strip_prefix("file://").unwrap_or(l))).collect();
         for p in &paths {
             if matches!(
                 p.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).as_deref(),
-                Some("png" | "jpg" | "jpeg" | "bmp" | "webp")
+                Some("png" | "jpg" | "jpeg" | "bmp" | "webp" | "gif" | "ico" | "tif" | "tiff")
             ) && Path::new(p).is_file()
-                && let Ok((w, h, bgra)) = load_png_as_bgra(p)
+                && let Some((w, h, bgra)) = load_png_as_bgra(p).ok().or_else(|| tomoyo_core::image_master::decode_master_bgra(p).ok())
             {
                 return Some(PinPayload { width: w, height: h, bgra, source_text: None });
             }
@@ -180,121 +157,110 @@ pub fn read_latest_clipboard_for_pin(theme: &str) -> Option<PinPayload> {
     None
 }
 
-struct PinState {
-    w: u32,
-    h: u32,
-    base_w: i32,
-    base_h: i32,
-    bgra: Vec<u8>,
-    zoom: f32,
-    opacity: f64,
-    click_through: bool,
-    save_dir: String,
-    source_text: Option<String>,
+pub(crate) struct PinState {
+    pub w: u32,
+    pub h: u32,
+    pub win_w: i32,
+    pub win_h: i32,
+    pub bgra: Vec<u8>,
+    pub scale: f32,
+    pub view_x: i32,
+    pub view_y: i32,
+    pub is_long_initial: bool,
+    pub mini_thumb: Option<MiniThumbState>,
+    pub opacity: f64,
+    pub opacity_applied: bool,
+    pub click_through: bool,
+    pub filter_mode: PixelFilterMode,
+    pub show_pixel_grid: bool,
+    pub color_fmt: ColorCopyFormat,
+    pub save_dir: String,
+    pub source_text: Option<String>,
+    pub space_held: bool,
+    pub hover_pt: Option<(i32, i32)>,
+    pub crop_rect: Option<ScreenRect>,
+    pub toast_text: String,
+    pub toast_until: Option<Instant>,
+    pub copy_flash_until: Option<Instant>,
+    pub poll_scheduled: bool,
+    pub ocr: PinOcrOverlay,
+    pub ocr_hovered: Option<usize>,
+    pub ocr_rx: Option<Receiver<Result<serde_json::Value, String>>>,
+    pub silent_ocr_rx: Option<Receiver<Result<usize, String>>>,
+    pub cache_key: Option<CacheKey>,
+    pub cache_base: Vec<u8>,
+    pub cache_frame: Vec<u8>,
+    pub drag: DragState,
     _pid_guard: PinPidGuard,
 }
 
-impl PinState {
-    fn exec_menu_cmd(&mut self, cmd: c_int) {
-        match cmd {
-            1 => {
-                if let Some(txt) = &self.source_text { copy_text_to_clipboard(txt); }
-                else { let _ = crate::linux_clip::write_image(self.w, self.h, &self.bgra); }
-            }
-            2 => {
-                if let Some(dest) = prompt_save_image_path(&self.save_dir) {
-                    let _ = save_bgra_by_path(&dest, self.w, self.h, &self.bgra);
-                }
-            }
-            3 => { let _ = handoff_to_ocr_or_translate(self.w, self.h, &self.bgra, false); }
-            4 => {
-                if let Some(txt) = &self.source_text { handoff_text_to_translator(txt); }
-                else { let _ = handoff_to_ocr_or_translate(self.w, self.h, &self.bgra, true); }
-            }
-            5 => {
-                self.zoom = 1.0;
-                unsafe { tomoyo_cap_win_resize_top(self.base_w, self.base_h); tomoyo_cap_win_redraw(); }
-            }
-            6 => {
-                self.opacity = (self.opacity - 0.15).clamp(0.2, 1.0);
-                unsafe { tomoyo_cap_pin_set_opacity(self.opacity); }
-            }
-            7 => {
-                self.opacity = (self.opacity + 0.15).clamp(0.2, 1.0);
-                unsafe { tomoyo_cap_pin_set_opacity(self.opacity); }
-            }
-            8 => self.toggle_click_through(),
-            9 => unsafe { tomoyo_cap_win_quit(); },
-            _ => {}
-        }
-    }
-
-    fn toggle_click_through(&mut self) {
-        self.click_through = !self.click_through;
-        unsafe { tomoyo_cap_pin_set_click_through(c_int::from(self.click_through)); }
-        if self.click_through {
-            let _ = std::process::Command::new("notify-send")
-                .args(["Tomoyo 贴图穿透", "已开启鼠标穿透，运行「隐藏/恢复所有贴图」可恢复交互"])
-                .spawn();
-        }
-    }
-}
-
-unsafe extern "C" fn on_pin_menu_cmd(ctx: *mut c_void, cmd: c_int) {
+pub(crate) unsafe extern "C" fn on_pin_menu_cmd(ctx: *mut c_void, cmd: c_int) {
     let st = unsafe { &mut *(ctx as *mut PinState) };
     st.exec_menu_cmd(cmd);
 }
 
 unsafe extern "C" fn on_pin_draw(ctx: *mut c_void, cr: *mut c_void, dw: c_int, dh: c_int) {
-    let st = unsafe { &*(ctx as *const PinState) };
-    unsafe { tomoyo_cap_cairo_blit_bgra(cr, st.bgra.as_ptr(), st.w as i32, st.h as i32, dw, dh); }
+    let st = unsafe { &mut *(ctx as *mut PinState) };
+    st.poll_and_draw(cr, dw, dh);
 }
 
 unsafe extern "C" fn on_pin_key(ctx: *mut c_void, kv: u32, state: u32) -> c_int {
     let st = unsafe { &mut *(ctx as *mut PinState) };
+    let released = (state & (1u32 << 30)) != 0;
+    let shift = (state & (1 << 0)) != 0;
     let ctrl = (state & (1 << 2)) != 0;
     let alt = (state & (1 << 3)) != 0;
-    if kv == 0xFF1B { return 1; }
-    if alt && matches!(kv, 0x0078 | 0x0058) {
-        st.toggle_click_through();
+    if kv == 0x0020 {
+        st.space_held = !released;
+        if !st.ocr.active && st.mini_thumb.is_none() {
+            unsafe { tomoyo_cap_set_cursor(if st.space_held { 1 } else { 2 }); }
+        }
         return 0;
     }
-    if ctrl && matches!(kv, 0x0063 | 0x0043) { st.exec_menu_cmd(1); return 0; }
-    if ctrl && matches!(kv, 0x0073 | 0x0053) { st.exec_menu_cmd(2); return 0; }
-    if matches!(kv, 0x006F | 0x004F) { st.exec_menu_cmd(3); }
-    else if matches!(kv, 0x0074 | 0x0054) { st.exec_menu_cmd(4); }
-    else if matches!(kv, 0x0072 | 0x0052) { st.exec_menu_cmd(5); }
+    if released { return 0; }
+    match kv {
+        0xFF1B => {
+            if st.crop_rect.take().is_some() { unsafe { tomoyo_cap_win_redraw(); } }
+            else if st.ocr.active { st.ocr.active = false; st.ocr.clear_selection(); st.show_toast("已退出原位划词"); }
+            else { return 1; }
+        }
+        0x0078 | 0x0058 if alt => st.toggle_click_through(),
+        0x0063 | 0x0043 if ctrl && shift => st.copy_current_view(),
+        0x0063 | 0x0043 if ctrl => st.copy_primary(),
+        0x0061 | 0x0041 if ctrl && st.ocr.active => { st.ocr.select_all(); st.show_toast("已全选文字"); }
+        0x0073 | 0x0053 if ctrl => st.exec_menu_cmd(2),
+        0x004F if shift => st.start_silent_ocr(),
+        0x006F | 0x004F => st.exec_menu_cmd(3),
+        0x0074 | 0x0054 => st.toggle_live_ocr(),
+        0x006C | 0x004C => st.exec_menu_cmd(4),
+        0x0063 | 0x0043 => st.copy_color(shift),
+        0x0070 | 0x0050 => st.exec_menu_cmd(16),
+        0x0072 | 0x0052 => st.exec_menu_cmd(5),
+        0x002B | 0x003D | 0xFFAB => st.apply_zoom(pin_view::zoom_keyboard_step(st.scale, true), None),
+        0x002D | 0xFFAD => st.apply_zoom(pin_view::zoom_keyboard_step(st.scale, false), None),
+        0x0031 | 0xFFB1 => st.apply_zoom(1.0, None),
+        0x0029 => st.fit_to_screen(),
+        0x0030 | 0xFFB0 if shift => st.fit_to_screen(),
+        0x0030 | 0xFFB0 => st.apply_zoom(1.0, None),
+        0xFF55 | 0xFF56 | 0xFF50 | 0xFF57 | 0xFF51 | 0xFF52 | 0xFF53 | 0xFF54 => {
+            let page = ((st.win_h as f32 / st.scale.max(0.05)).round() as i32).max(1);
+            let line = ((48.0 / st.scale.max(0.05)).round() as i32).max(1);
+            let (dx, dy) = match kv {
+                0xFF55 => (0, -page), 0xFF56 => (0, page),
+                0xFF50 => (-i32::MAX / 4, -i32::MAX / 4), 0xFF57 => (i32::MAX / 4, i32::MAX / 4),
+                0xFF52 => (0, -line), 0xFF54 => (0, line), 0xFF51 => (-line, 0), _ => (line, 0),
+            };
+            let (nx, ny) = pin_view::clamp_view(st.w, st.h, st.scale, st.win_w, st.win_h, st.view_x + dx, st.view_y + dy);
+            if (nx, ny) != (st.view_x, st.view_y) { st.view_x = nx; st.view_y = ny; unsafe { tomoyo_cap_win_redraw(); } }
+        }
+        _ => {}
+    }
     0
 }
 
-unsafe extern "C" fn on_pin_mouse(ctx: *mut c_void, kind: c_int, _x: c_int, _y: c_int, d: c_int, btn: c_int) -> c_int {
+unsafe extern "C" fn on_pin_mouse(ctx: *mut c_void, kind: c_int, x: c_int, y: c_int, d: c_int, btn: c_int) -> c_int {
     let st = unsafe { &mut *(ctx as *mut PinState) };
-    match kind {
-        2 => 1,
-        1 if btn == 2 => 1,
-        1 if btn == 3 => {
-            unsafe {
-                tomoyo_cap_pin_popup_menu(
-                    c_int::from(st.source_text.is_some()), st.opacity,
-                    c_int::from(st.click_through), on_pin_menu_cmd, ctx,
-                );
-            }
-            0
-        }
-        6 => {
-            if (btn & (1 << 2)) != 0 {
-                st.opacity = (st.opacity + if d > 0 { 0.08 } else { -0.08 }).clamp(0.2, 1.0);
-                unsafe { tomoyo_cap_pin_set_opacity(st.opacity); }
-            } else {
-                st.zoom = (st.zoom + if d > 0 { 0.1 } else { -0.1 }).clamp(0.25, 4.0);
-                let nw = ((st.base_w as f32 * st.zoom).round() as i32).max(40);
-                let nh = ((st.base_h as f32 * st.zoom).round() as i32).max(32);
-                unsafe { tomoyo_cap_win_resize_top(nw, nh); tomoyo_cap_win_redraw(); }
-            }
-            0
-        }
-        _ => 0,
-    }
+    st.handle_mouse(kind, x, y, d, btn)
 }
 
 pub fn run_pin_window(width: u32, height: u32, bgra: Vec<u8>, sx: i32, sy: i32) {
@@ -304,28 +270,30 @@ pub fn run_pin_window(width: u32, height: u32, bgra: Vec<u8>, sx: i32, sy: i32) 
 pub fn run_pin_window_with_text(width: u32, height: u32, bgra: Vec<u8>, sx: i32, sy: i32, source_text: Option<String>) {
     let cfg = TomoyoConfig::load_or_create();
     let cap = cfg.capture.with_plugin_overrides(cfg.plugin_settings.get(tomoyo_core::PLUGIN_CAPTURE));
-    let (mx, my, mw, mh, mscale) = active_monitor_metrics();
-    let (lw, lh) = compute_pin_logical_size(width, height, mscale, mw, mh);
+    let (mx, my, mw, mh, _mscale) = active_monitor_metrics();
+    let (init_scale, lw, lh) = pin_view::fit_pin(width, height, mw, mh);
+    let (can_x, can_y) = pin_view::can_scroll(width, height, init_scale, lw, lh);
     let (cx, cy) = clamp_pin_pos(sx, sy, (lw, lh), (mx, my, mw, mh));
+    let init_op = cap.pin_opacity.clamp(30, 100) as f64 / 100.0;
     let mut state = Box::new(PinState {
-        w: width,
-        h: height,
-        base_w: lw,
-        base_h: lh,
-        bgra,
-        zoom: 1.0,
-        opacity: 1.0,
-        click_through: false,
-        save_dir: cap.save_dir,
-        source_text,
+        w: width, h: height, win_w: lw, win_h: lh, bgra, scale: init_scale, view_x: 0, view_y: 0,
+        is_long_initial: can_x || can_y, mini_thumb: None, opacity: init_op, opacity_applied: false,
+        click_through: false, filter_mode: PixelFilterMode::Auto, show_pixel_grid: true,
+        color_fmt: ColorCopyFormat::Hex, save_dir: cap.save_dir, source_text, space_held: false,
+        hover_pt: None, crop_rect: None, toast_text: String::new(), toast_until: None,
+        copy_flash_until: None, poll_scheduled: false, ocr: PinOcrOverlay::default(),
+        ocr_hovered: None, ocr_rx: None, silent_ocr_rx: None, cache_key: None,
+        cache_base: Vec::new(), cache_frame: Vec::new(), drag: DragState::default(),
         _pid_guard: register_pin_pid(),
     });
     let ptr = &mut *state as *mut PinState as *mut c_void;
     unsafe {
+        tomoyo_cap_win_set_custom_drag(1);
         tomoyo_cap_pin_register_sigusr1();
         tomoyo_cap_pin_set_title(c"Tomoyo Pin".as_ptr());
         crate::linux_pin_wm::apply_pin_compositor_rules();
         tomoyo_cap_win_run(lw, lh, 0, cx, cy, ptr, on_pin_draw, on_pin_key, on_pin_mouse);
+        tomoyo_cap_win_set_custom_drag(0);
     }
 }
 

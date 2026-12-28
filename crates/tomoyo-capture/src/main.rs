@@ -33,6 +33,10 @@ mod linux_overlay_input;
 #[cfg(target_os = "linux")]
 mod linux_pin;
 #[cfg(target_os = "linux")]
+mod linux_pin_actions;
+#[cfg(target_os = "linux")]
+mod linux_pin_input;
+#[cfg(target_os = "linux")]
 mod linux_pin_wm;
 #[cfg(target_os = "linux")]
 mod linux_portal;
@@ -80,8 +84,14 @@ mod pin_card;
 #[cfg(windows)]
 mod pin_clipboard;
 #[cfg(windows)]
+mod pin_input;
+#[cfg(windows)]
 mod pin_menu;
-#[cfg(any(windows, test))]
+mod pin_ocr_select;
+#[cfg(windows)]
+mod pin_render;
+mod pin_resample;
+#[cfg(any(windows, target_os = "linux", test))]
 mod pin_view;
 #[cfg(windows)]
 mod pin_window;

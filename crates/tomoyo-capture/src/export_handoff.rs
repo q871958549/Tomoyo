@@ -169,6 +169,21 @@ fn spawn_ocr_hybrid_viewer(theme: &str, img_path: &Path, recognize_now: bool) ->
     spawn_webview_host("dev.tomoyo.ocr", &ui_entry, "Tomoyo OCR 审校", theme, Some(&query), ("1080", "680"))
 }
 
+pub(crate) fn run_offline_ocr_boxes(width: u32, height: u32, bgra: &[u8]) -> Result<serde_json::Value, String> {
+    let (_, parsed) = run_offline_ocr_json(width, height, bgra)?;
+    Ok(parsed)
+}
+
+pub(crate) fn run_offline_ocr_copy_text(width: u32, height: u32, bgra: &[u8]) -> Result<usize, String> {
+    let (_, parsed) = run_offline_ocr_json(width, height, bgra)?;
+    let text = parsed.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if text.is_empty() {
+        return Ok(0);
+    }
+    copy_text_to_clipboard(text);
+    Ok(text.chars().count())
+}
+
 pub fn handoff_ocr_copy_direct(width: u32, height: u32, bgra: &[u8]) -> Result<(), String> {
     let (img_path, parsed) = run_offline_ocr_json(width, height, bgra)?;
     let text = parsed.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();

@@ -1,6 +1,12 @@
-//! Win32 clipboard (`CF_DIB` / `CF_UNICODETEXT`) read & write helpers for `tomoyo-capture`.
+//! Win32 clipboard (`PNG` + `CF_DIB` / `CF_UNICODETEXT`) read & write helpers for `tomoyo-capture`.
 
 use tomoyo_core::pixel_contract::{MAX_MASTER_EDGE, MAX_MASTER_PIXELS};
+
+pub(crate) fn encode_bgra_png_preserve_alpha(width: u32, height: u32, bgra: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    crate::export::write_bgra_png_to(&mut out, width, height, bgra, true, true)?;
+    Ok(out)
+}
 
 #[cfg(windows)]
 fn open_clipboard_with_retry() -> Result<(), String> {
@@ -18,10 +24,11 @@ fn open_clipboard_with_retry() -> Result<(), String> {
 
 #[cfg(windows)]
 pub fn copy_bgra_to_clipboard(width: u32, height: u32, bgra: &[u8]) -> Result<(), String> {
+    use windows::core::w;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Graphics::Gdi::{BITMAPINFOHEADER, BI_RGB};
     use windows::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, SetClipboardData,
+        CloseClipboard, EmptyClipboard, RegisterClipboardFormatW, SetClipboardData,
     };
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 
@@ -38,18 +45,33 @@ pub fn copy_bgra_to_clipboard(width: u32, height: u32, bgra: &[u8]) -> Result<()
         biSizeImage: (row_bytes * height as usize) as u32,
         ..Default::default()
     };
+    let png_bytes = encode_bgra_png_preserve_alpha(width, height, bgra).ok();
 
     open_clipboard_with_retry()?;
     unsafe {
         let _ = EmptyClipboard();
+        let mut png_ok = false;
+        if let Some(ref png) = png_bytes {
+            let fmt = RegisterClipboardFormatW(w!("PNG"));
+            if fmt != 0
+                && let Ok(hpng) = GlobalAlloc(GMEM_MOVEABLE, png.len())
+            {
+                let p = GlobalLock(hpng) as *mut u8;
+                if !p.is_null() {
+                    std::ptr::copy_nonoverlapping(png.as_ptr(), p, png.len());
+                    let _ = GlobalUnlock(hpng);
+                    png_ok = SetClipboardData(fmt, Some(HANDLE(hpng.0))).is_ok();
+                }
+            }
+        }
         let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, total) else {
             let _ = CloseClipboard();
-            return Err("GlobalAlloc CF_DIB failed".into());
+            return if png_ok { Ok(()) } else { Err("GlobalAlloc CF_DIB failed".into()) };
         };
         let ptr = GlobalLock(hmem) as *mut u8;
         if ptr.is_null() {
             let _ = CloseClipboard();
-            return Err("GlobalLock failed".into());
+            return if png_ok { Ok(()) } else { Err("GlobalLock failed".into()) };
         }
         std::ptr::copy_nonoverlapping(&bmi as *const _ as *const u8, ptr, hdr_size);
         let dst_pixels = std::slice::from_raw_parts_mut(ptr.add(hdr_size), row_bytes * height as usize);
@@ -59,9 +81,9 @@ pub fn copy_bgra_to_clipboard(width: u32, height: u32, bgra: &[u8]) -> Result<()
             dst_pixels[y * row_bytes..(y + 1) * row_bytes].copy_from_slice(src);
         }
         let _ = GlobalUnlock(hmem);
-        let ok = SetClipboardData(8, Some(HANDLE(hmem.0))).is_ok(); // CF_DIB = 8
+        let dib_ok = SetClipboardData(8, Some(HANDLE(hmem.0))).is_ok(); // CF_DIB = 8
         let _ = CloseClipboard();
-        if ok { Ok(()) } else { Err("SetClipboardData(CF_DIB) failed".into()) }
+        if dib_ok || png_ok { Ok(()) } else { Err("SetClipboardData(CF_DIB) failed".into()) }
     }
 }
 
@@ -163,5 +185,23 @@ pub fn read_clipboard_image_bgra() -> Option<(u32, u32, Vec<u8>)> {
         })();
         let _ = CloseClipboard();
         res
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn png_clipboard_encoder_preserves_alpha_channel() {
+        let bgra = [0x11, 0x22, 0x33, 0x80];
+        let png = encode_bgra_png_preserve_alpha(1, 1, &bgra).unwrap();
+        assert_eq!(&png[0..8], b"\x89PNG\r\n\x1a\n");
+        let dec = png::Decoder::new(std::io::Cursor::new(&png));
+        let mut reader = dec.read_info().unwrap();
+        let mut buf = vec![0u8; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        assert_eq!(info.color_type, png::ColorType::Rgba);
+        assert_eq!(&buf[0..4], &[0x33, 0x22, 0x11, 0x80]);
     }
 }

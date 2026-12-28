@@ -110,7 +110,7 @@ void tomoyo_cap_pin_set_click_through(int enabled) {
     g_pin_click_through = enabled ? 1 : 0;
     GList *tops = gtk_window_list_toplevels();
     for (GList *l = tops; l; l = l->next) {
-        if (!GTK_IS_WIDGET(l->data)) continue;
+        if (!GTK_IS_WINDOW(l->data) || gtk_window_get_window_type(GTK_WINDOW(l->data)) != GTK_WINDOW_TOPLEVEL) continue;
         if (g_pin_click_through) {
             cairo_region_t *empty = cairo_region_create();
             gtk_widget_input_shape_combine_region(GTK_WIDGET(l->data), empty);
@@ -126,7 +126,7 @@ static gboolean on_pin_sigusr1(gpointer ud) {
     (void)ud;
     GList *tops = gtk_window_list_toplevels();
     for (GList *l = tops; l; l = l->next) {
-        if (!GTK_IS_WINDOW(l->data)) continue;
+        if (!GTK_IS_WINDOW(l->data) || gtk_window_get_window_type(GTK_WINDOW(l->data)) != GTK_WINDOW_TOPLEVEL) continue;
         GtkWidget *w = GTK_WIDGET(l->data);
         if (gtk_widget_get_visible(w)) {
             gtk_widget_hide(w);
@@ -188,8 +188,48 @@ static void add_pin_menu_item(
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), mi);
 }
 
+static int g_pin_custom_drag = 0;
+
+int tomoyo_cap_pin_custom_drag_enabled(void) {
+    return g_pin_custom_drag;
+}
+
+void tomoyo_cap_win_set_custom_drag(int enabled) {
+    g_pin_custom_drag = enabled ? 1 : 0;
+}
+
+void tomoyo_cap_win_move_resize_top(int x, int y, int w, int h) {
+    GList *tops = gtk_window_list_toplevels();
+    for (GList *l = tops; l; l = l->next) {
+        if (GTK_IS_WINDOW(l->data) && gtk_window_get_window_type(GTK_WINDOW(l->data)) == GTK_WINDOW_TOPLEVEL) {
+            gtk_window_move(GTK_WINDOW(l->data), x, y);
+            gtk_window_resize(GTK_WINDOW(l->data), w, h);
+            break;
+        }
+    }
+    g_list_free(tops);
+}
+
+int tomoyo_cap_win_get_pos(int *ox, int *oy) {
+    int ok = 0;
+    GList *tops = gtk_window_list_toplevels();
+    for (GList *l = tops; l; l = l->next) {
+        if (GTK_IS_WINDOW(l->data) && gtk_window_get_window_type(GTK_WINDOW(l->data)) == GTK_WINDOW_TOPLEVEL) {
+            int x = 0, y = 0;
+            gtk_window_get_position(GTK_WINDOW(l->data), &x, &y);
+            if (ox) *ox = x;
+            if (oy) *oy = y;
+            ok = 1;
+            break;
+        }
+    }
+    g_list_free(tops);
+    return ok;
+}
+
 void tomoyo_cap_pin_popup_menu(
-    int has_text, double opacity, int click_through, cap_pin_menu_cb cb, void *ctx
+    int has_text, double opacity, int click_through, int ocr_active,
+    int mini_thumb, int show_grid, const char *filter_lbl, cap_pin_menu_cb cb, void *ctx
 ) {
     if (g_pin_menu) {
         gtk_widget_destroy(g_pin_menu);
@@ -198,21 +238,38 @@ void tomoyo_cap_pin_popup_menu(
     GtkWidget *menu = gtk_menu_new();
     g_pin_menu = menu;
     int pct = (int)(opacity * 100.0 + 0.5);
-    char op_dec[64];
+    char op_dec[64], filt_item[96];
     snprintf(op_dec, sizeof(op_dec), "降低透明度 (-15%% · 当前 %d%%)", pct);
+    snprintf(filt_item, sizeof(filt_item), "渲染模式: %s (P)", filter_lbl ? filter_lbl : "自动");
 
-    add_pin_menu_item(menu, has_text ? "复制文本 (Ctrl+C)" : "复制图片 (Ctrl+C)", 0, 0, cb, ctx, 1);
-    add_pin_menu_item(menu, "另存为 PNG/JPG/BMP… (Ctrl+S)", 0, 0, cb, ctx, 2);
+    if (has_text) {
+        add_pin_menu_item(menu, "复制原始文本 (Ctrl+C)", 0, 0, cb, ctx, 1);
+        add_pin_menu_item(menu, "复制为图片", 0, 0, cb, ctx, 10);
+    } else {
+        add_pin_menu_item(menu, "复制原图 (Ctrl+C)", 0, 0, cb, ctx, 1);
+        add_pin_menu_item(menu, "复制当前视野/缩放图 (Ctrl+Shift+C)", 0, 0, cb, ctx, 10);
+    }
+    add_pin_menu_item(menu, "复制色值 (C / Shift+C 切格式)", 0, 0, cb, ctx, 11);
+    add_pin_menu_item(menu, "另存为图片 (Ctrl+S)", 0, 0, cb, ctx, 2);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-    add_pin_menu_item(menu, "离线识图 OCR (O)", 0, 0, cb, ctx, 3);
-    add_pin_menu_item(menu, "多源翻译 (T)", 0, 0, cb, ctx, 4);
-    add_pin_menu_item(menu, "恢复 100% 缩放 (R)", 0, 0, cb, ctx, 5);
+    if (!has_text) {
+        add_pin_menu_item(menu, "贴图原位划词 (T)", 1, ocr_active, cb, ctx, 13);
+        add_pin_menu_item(menu, "静默识别并复制文字 (Shift+O)", 0, 0, cb, ctx, 12);
+        add_pin_menu_item(menu, "OCR 识图审校窗 (O)", 0, 0, cb, ctx, 3);
+    }
+    add_pin_menu_item(menu, has_text ? "翻译原文 (L)" : "截图翻译 (L)", 0, 0, cb, ctx, 4);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+    add_pin_menu_item(menu, "100% 原始尺寸 (1 / 0)", 0, 0, cb, ctx, 20);
+    add_pin_menu_item(menu, "适配屏幕 (Shift+0)", 0, 0, cb, ctx, 14);
+    add_pin_menu_item(menu, "迷你缩略图 (双击)", 1, mini_thumb, cb, ctx, 15);
+    add_pin_menu_item(menu, filt_item, 0, 0, cb, ctx, 16);
+    add_pin_menu_item(menu, "高倍显示像素网格 (>=400%)", 1, show_grid, cb, ctx, 17);
     add_pin_menu_item(menu, op_dec, 0, 0, cb, ctx, 6);
     add_pin_menu_item(menu, "提高透明度 (+15%)", 0, 0, cb, ctx, 7);
     add_pin_menu_item(menu, "鼠标穿透 (Alt+X)", 1, click_through, cb, ctx, 8);
+    add_pin_menu_item(menu, "重置 100% 与不透明度 (R)", 0, 0, cb, ctx, 5);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-    add_pin_menu_item(menu, "关闭贴图 (Esc)", 0, 0, cb, ctx, 9);
+    add_pin_menu_item(menu, "关闭贴图 (中键 / Esc)", 0, 0, cb, ctx, 9);
 
     gtk_widget_show_all(menu);
     gtk_menu_popup_at_pointer(GTK_MENU(menu), NULL);

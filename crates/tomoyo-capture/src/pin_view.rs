@@ -3,13 +3,20 @@
 //! A pinned long screenshot is never stretched into the window ceiling again: the window
 //! shows a crop of the source at one uniform scale and hides the rest behind scrolling.
 
+#![cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+
+use crate::screen::ScreenRect;
+
 /// Hard window ceiling (same value the old `StretchDIBits` path used, now a viewport bound).
 pub const PIN_MAX_WINDOW_EDGE: i32 = 4_096;
-const MIN_WINDOW_EDGE: i32 = 48;
+pub(crate) const MIN_WINDOW_EDGE: i32 = 48;
 /// Fraction of the work area a fresh pin may occupy.
-const FIT_RATIO: f32 = 0.82;
+pub(crate) const FIT_RATIO: f32 = 0.82;
 /// Below this whole-image scale the pin switches to "readable width + scroll".
 const MIN_FIT_SCALE: f32 = 0.35;
+pub(crate) const ZOOM_STOPS: &[f32] = &[
+    0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0,
+];
 
 /// Uniform scale and window size for a freshly pinned image.
 pub fn fit_pin(img_w: u32, img_h: u32, work_w: i32, work_h: i32) -> (f32, i32, i32) {
@@ -128,6 +135,147 @@ pub fn can_scroll(img_w: u32, img_h: u32, scale: f32, win_w: i32, win_h: i32) ->
     (mx > 0, my > 0)
 }
 
+/// Steps smoothly through preset zoom stops for keyboard `+`/`-` gestures.
+pub(crate) fn zoom_keyboard_step(scale: f32, zoom_in: bool) -> f32 {
+    if zoom_in {
+        for &s in ZOOM_STOPS {
+            if s > scale + 0.01 {
+                return s;
+            }
+        }
+        8.0
+    } else {
+        for &s in ZOOM_STOPS.iter().rev() {
+            if s < scale - 0.01 {
+                return s;
+            }
+        }
+        0.1
+    }
+}
+
+/// Saved full viewport snapshot while collapsed into a mini thumbnail.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MiniThumbState {
+    pub scale: f32,
+    pub view_x: i32,
+    pub view_y: i32,
+    pub x: i32,
+    pub y: i32,
+}
+
+/// Aspect-preserving thumbnail dimensions (longest edge 128px, shortest >= 64px clamped to image).
+pub(crate) fn mini_thumb_size(img_w: u32, img_h: u32) -> (i32, i32) {
+    let iw = img_w.max(1) as f32;
+    let ih = img_h.max(1) as f32;
+    let longest = iw.max(ih);
+    let mut s = (128.0 / longest).min(1.0);
+    let shortest = iw.min(ih);
+    if shortest * s < 64.0 && shortest >= 64.0 {
+        s = (64.0 / shortest).min(1.0);
+    }
+    let w = (iw * s).round().clamp(48.0, 220.0) as i32;
+    let h = (ih * s).round().clamp(48.0, 220.0) as i32;
+    (w, h)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum ResizeEdge {
+    #[default]
+    None,
+    Left,
+    Right,
+    Top,
+    Bottom,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+pub(crate) fn hit_resize_edge(px: i32, py: i32, w: i32, h: i32, grip: i32) -> ResizeEdge {
+    if px < 0 || py < 0 || px >= w || py >= h || w < grip * 4 || h < grip * 4 {
+        return ResizeEdge::None;
+    }
+    let l = px < grip;
+    let r = px >= w - grip;
+    let t = py < grip;
+    let b = py >= h - grip;
+    match (l, r, t, b) {
+        (true, _, true, _) => ResizeEdge::TopLeft,
+        (_, true, true, _) => ResizeEdge::TopRight,
+        (true, _, _, true) => ResizeEdge::BottomLeft,
+        (_, true, _, true) => ResizeEdge::BottomRight,
+        (true, _, _, _) => ResizeEdge::Left,
+        (_, true, _, _) => ResizeEdge::Right,
+        (_, _, true, _) => ResizeEdge::Top,
+        (_, _, _, true) => ResizeEdge::Bottom,
+        _ => ResizeEdge::None,
+    }
+}
+
+/// Computes an aspect-locked, anchor-preserving window resize constrained to `[MIN, work * FIT_RATIO]`.
+pub(crate) fn compute_edge_resize(
+    edge: ResizeEdge,
+    start: ScreenRect,
+    dx: i32,
+    dy: i32,
+    img_w: u32,
+    img_h: u32,
+    work: ScreenRect,
+) -> (ScreenRect, f32) {
+    let max_w = ((work.w as f32 * FIT_RATIO).round() as i32).clamp(MIN_WINDOW_EDGE, PIN_MAX_WINDOW_EDGE);
+    let max_h = ((work.h as f32 * FIT_RATIO).round() as i32).clamp(MIN_WINDOW_EDGE, PIN_MAX_WINDOW_EDGE);
+    let iw = img_w.max(1) as f32;
+    let ih = img_h.max(1) as f32;
+    let want_w = match edge {
+        ResizeEdge::Right | ResizeEdge::TopRight | ResizeEdge::BottomRight => start.w + dx,
+        ResizeEdge::Left | ResizeEdge::TopLeft | ResizeEdge::BottomLeft => start.w - dx,
+        _ => start.w,
+    };
+    let want_h = match edge {
+        ResizeEdge::Bottom | ResizeEdge::BottomLeft | ResizeEdge::BottomRight => start.h + dy,
+        ResizeEdge::Top | ResizeEdge::TopLeft | ResizeEdge::TopRight => start.h - dy,
+        _ => start.h,
+    };
+    let raw_scale = match edge {
+        ResizeEdge::Left | ResizeEdge::Right => want_w as f32 / iw,
+        ResizeEdge::Top | ResizeEdge::Bottom => want_h as f32 / ih,
+        _ => {
+            let sw = want_w as f32 / iw;
+            let sh = want_h as f32 / ih;
+            if (sw - start.w as f32 / iw).abs() >= (sh - start.h as f32 / ih).abs() { sw } else { sh }
+        }
+    };
+    let scale = raw_scale.clamp(0.05, 8.0);
+    let (nw, nh) = zoom_window(img_w, img_h, scale, max_w, max_h);
+    let nx = match edge {
+        ResizeEdge::Left | ResizeEdge::TopLeft | ResizeEdge::BottomLeft => start.right() - nw,
+        _ => start.x,
+    };
+    let ny = match edge {
+        ResizeEdge::Top | ResizeEdge::TopLeft | ResizeEdge::TopRight => start.bottom() - nh,
+        _ => start.y,
+    };
+    (ScreenRect { x: nx, y: ny, w: nw, h: nh }, scale)
+}
+
+#[inline]
+pub(crate) fn screen_to_image(px: i32, py: i32, scale: f32, vx: i32, vy: i32) -> (i32, i32) {
+    let inv = 1.0 / scale.max(0.0001);
+    (vx + (px as f32 * inv).floor() as i32, vy + (py as f32 * inv).floor() as i32)
+}
+
+#[inline]
+pub(crate) fn image_to_screen(ix: i32, iy: i32, scale: f32, vx: i32, vy: i32) -> (i32, i32) {
+    (((ix - vx) as f32 * scale).round() as i32, ((iy - vy) as f32 * scale).round() as i32)
+}
+
+/// Only initial long-screenshot pins treat plain wheel as scroll so zoomed normal pins can zoom back out.
+pub(crate) fn should_wheel_scroll(ctrl: bool, is_long_initial: bool, can_x: bool, can_y: bool) -> bool {
+    !ctrl && is_long_initial && (can_x || can_y)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,5 +365,29 @@ mod tests {
         assert!((zoom_step(1.0, 10) - 1.008).abs() < 0.002, "precision wheels must not jump a full notch");
         assert!(zoom_step(0.06, -240) >= 0.05);
         assert!(zoom_step(7.0, 240) <= 8.0);
+    }
+
+    #[test]
+    fn keyboard_stops_thumb_edge_resize_and_wheel_policy_work() {
+        assert_eq!(zoom_keyboard_step(1.0, true), 1.25);
+        assert_eq!(zoom_keyboard_step(1.0, false), 0.75);
+        assert_eq!(zoom_keyboard_step(8.0, true), 8.0);
+
+        let (tw, th) = mini_thumb_size(1200, 600);
+        assert_eq!((tw, th), (128, 64));
+
+        assert_eq!(hit_resize_edge(2, 2, 200, 120, 6), ResizeEdge::TopLeft);
+        assert_eq!(hit_resize_edge(100, 60, 200, 120, 6), ResizeEdge::None);
+        let work = ScreenRect { x: 0, y: 0, w: 1920, h: 1080 };
+        let start = ScreenRect { x: 100, y: 100, w: 400, h: 200 };
+        let (nr, ns) = compute_edge_resize(ResizeEdge::Left, start, -100, 0, 400, 200, work);
+        assert_eq!(nr.right(), start.right());
+        assert!((ns - 1.25).abs() < 0.01);
+
+        assert!(!should_wheel_scroll(false, false, true, true));
+        assert!(should_wheel_scroll(false, true, false, true));
+        assert!(!should_wheel_scroll(true, true, false, true));
+        assert_eq!(screen_to_image(100, 50, 2.0, 10, 20), (60, 45));
+        assert_eq!(image_to_screen(60, 45, 2.0, 10, 20), (100, 50));
     }
 }

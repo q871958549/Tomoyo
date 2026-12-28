@@ -61,7 +61,7 @@ int tomoyo_cap_local_timestamp(int with_ms, char *out, size_t cap) {
 
 void tomoyo_cap_cairo_blit_bgra(void *cr_v, const uint8_t *bgra, int w, int h, int dw, int dh) {
     cairo_t *cr = (cairo_t *)cr_v;
-    if (!cr || !bgra || w <= 0 || h <= 0) return;
+    if (!cr || !bgra || w <= 0 || h <= 0 || dw <= 0 || dh <= 0) return;
     cairo_surface_t *s = cairo_image_surface_create_for_data((unsigned char *)bgra, CAIRO_FORMAT_ARGB32, w, h, w * 4);
     cairo_save(cr);
     cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
@@ -205,4 +205,45 @@ int tomoyo_cap_active_monitor_info(int *ox, int *oy, int *ow, int *oh, int *osca
     if (oh) *oh = wa.height;
     if (oscale) *oscale = (sf >= 1 && sf <= 3) ? sf : 1;
     return 1;
+}
+
+void tomoyo_cap_cairo_draw_toast(void *cr_v, const char *text, int win_w, int win_h) {
+    cairo_t *cr = (cairo_t *)cr_v;
+    if (!cr || !text || !text[0] || win_w < 48 || win_h < 28) return;
+    PangoLayout *ly = pango_cairo_create_layout(cr);
+    PangoFontDescription *tmp_desc = NULL;
+    const PangoFontDescription *desc = resolve_cached_font_desc("sans-serif 12px", &tmp_desc);
+    pango_layout_set_font_description(ly, desc);
+    pango_layout_set_text(ly, text, -1);
+    pango_layout_set_ellipsize(ly, PANGO_ELLIPSIZE_END);
+    int max_w = win_w - 32;
+    if (max_w < 24) max_w = 24;
+    pango_layout_set_width(ly, max_w * PANGO_SCALE);
+    int tw = 0, th = 0;
+    pango_layout_get_pixel_size(ly, &tw, &th);
+    double pw = (double)tw + 22.0;
+    double ph = (double)th + 10.0;
+    if (pw > (double)(win_w - 12)) pw = (double)(win_w - 12);
+    double x = ((double)win_w - pw) * 0.5;
+    double y = (win_h >= 76) ? ((double)win_h - ph - 12.0) : (((double)win_h - ph) * 0.5);
+    double r = 8.0;
+    double pi = 3.14159265358979323846;
+    cairo_save(cr);
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, x + pw - r, y + r, r, -pi * 0.5, 0.0);
+    cairo_arc(cr, x + pw - r, y + ph - r, r, 0.0, pi * 0.5);
+    cairo_arc(cr, x + r, y + ph - r, r, pi * 0.5, pi);
+    cairo_arc(cr, x + r, y + r, r, pi, pi * 1.5);
+    cairo_close_path(cr);
+    cairo_set_source_rgba(cr, 0.06, 0.09, 0.16, 0.88);
+    cairo_fill_preserve(cr);
+    cairo_set_source_rgba(cr, 0.39, 0.45, 0.55, 0.55);
+    cairo_set_line_width(cr, 1.0);
+    cairo_stroke(cr);
+    cairo_set_source_rgb(cr, 0.97, 0.98, 0.99);
+    cairo_move_to(cr, x + (pw - (double)tw) * 0.5, y + (ph - (double)th) * 0.5);
+    pango_cairo_show_layout(cr, ly);
+    cairo_restore(cr);
+    if (tmp_desc) pango_font_description_free(tmp_desc);
+    g_object_unref(ly);
 }
