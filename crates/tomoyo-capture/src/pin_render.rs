@@ -15,7 +15,7 @@ use crate::pin_resample::{
     sample_pixel_rgb, ColorCopyFormat, PixelFilterMode,
 };
 use crate::pin_view::screen_to_image_f32;
-use crate::pin_window::PinState;
+use crate::pin_window::{PinState, TIMER_FRAME_FLUSH};
 use crate::screen::ScreenRect;
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
@@ -28,6 +28,9 @@ use windows::Win32::Graphics::Gdi::{
     HDC,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    KillTimer, SetTimer, SetWindowPos, SWP_NOACTIVATE, SWP_NOREDRAW, SWP_NOSIZE, SWP_NOZORDER,
+};
 use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, SW_SHOW, ULW_ALPHA};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -112,8 +115,29 @@ impl PinState {
     }
 
     pub(crate) fn move_layered_only(&self, hwnd: HWND) {
-        let pt = POINT { x: self.win_x, y: self.win_y };
-        unsafe { let _ = UpdateLayeredWindow(hwnd, None, Some(&pt), None, None, None, COLORREF(0), None, ULW_ALPHA); }
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd, None, self.win_x, self.win_y, 0, 0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW,
+            );
+        }
+    }
+
+    pub(crate) fn request_present(&mut self, hwnd: HWND, fast_interactive: bool) {
+        if self.last_present_at.is_none_or(|t| t.elapsed() >= Duration::from_millis(16)) {
+            self.present_layered(hwnd, fast_interactive);
+        } else {
+            self.present_dirty = true;
+            self.present_dirty_fast = fast_interactive;
+            unsafe { let _ = SetTimer(Some(hwnd), TIMER_FRAME_FLUSH, 16, None); }
+        }
+    }
+
+    pub(crate) fn flush_pending_present(&mut self, hwnd: HWND) {
+        unsafe { let _ = KillTimer(Some(hwnd), TIMER_FRAME_FLUSH); }
+        if self.present_dirty {
+            self.present_layered(hwnd, self.present_dirty_fast);
+        }
     }
 
     pub(crate) fn apply_opacity_layered(&self, hwnd: HWND) {
@@ -139,7 +163,7 @@ impl PinState {
     }
 
     pub(crate) fn copy_primary(&mut self, hwnd: HWND) {
-        if self.ocr.active && self.ocr.has_selection()
+        if self.ocr.has_selection()
             && let Some((txt, has_tabs)) = self.ocr.extract_selected_text()
         {
             copy_text_to_clipboard(&txt);
@@ -212,16 +236,16 @@ impl PinState {
     }
 
     pub(crate) fn toggle_live_ocr(&mut self, hwnd: HWND) {
-        if self.ocr.active && !self.ocr.boxes.is_empty() && self.source_text.is_none() {
+        if self.ocr.active {
             self.ocr.active = false;
             self.ocr.clear_selection();
             self.ocr_hovered = None;
-            self.show_toast(hwnd, "已暂停划选（按 T 恢复）");
+            self.show_toast(hwnd, "已切回拖动模式");
             return;
         }
         if !self.ocr.boxes.is_empty() {
             self.ocr.active = true;
-            self.show_toast(hwnd, format!("原位划选已开启 · {} 处文字", self.ocr.boxes.len()));
+            self.show_toast(hwnd, "划选模式已开启 · 再按 T/Esc 退出");
             return;
         }
         if self.ocr_rx.is_some() { self.ocr_silent_load = false; self.show_toast(hwnd, "正在识别文字…"); return; }
@@ -251,7 +275,7 @@ impl PinState {
     }
 
     pub(crate) fn start_async_translate(&mut self, hwnd: HWND) {
-        if self.ocr.active && self.ocr.has_selection() && let Some((txt, _)) = self.ocr.extract_selected_text() {
+        if self.ocr.has_selection() && let Some((txt, _)) = self.ocr.extract_selected_text() {
             handoff_text_to_translator(&txt);
             return;
         }
@@ -282,11 +306,13 @@ impl PinState {
             match rx.try_recv() {
                 Ok(Ok(val)) => {
                     self.ocr = parse_ocr_boxes_json(&val);
-                    if !self.ocr.boxes.is_empty() {
-                        self.ocr.active = true;
-                        if !self.ocr_silent_load { self.show_toast(hwnd, format!("已就绪 · {} 处文字可拖选", self.ocr.boxes.len())); }
-                    } else if !self.ocr_silent_load {
-                        self.show_toast(hwnd, if self.ocr.full_text.is_empty() { "未检测到文字" } else { "引擎未返回词框" });
+                    if !self.ocr_silent_load {
+                        if !self.ocr.boxes.is_empty() {
+                            self.ocr.active = true;
+                            self.show_toast(hwnd, "划选模式已开启 · 可直接拖选文字（再按 T/Esc 退出）");
+                        } else {
+                            self.show_toast(hwnd, if self.ocr.full_text.is_empty() { "未检测到文字" } else { "引擎未返回词框" });
+                        }
                     }
                     need_present = true;
                 }
@@ -338,11 +364,11 @@ impl PinState {
         buf.copy_from_slice(&self.render_cache.base);
         if self.mini_thumb.is_none() {
             paint_ocr_overlay_f32(buf, cw, ch, draw_scale, vx, vy, &self.ocr, self.ocr_hovered);
-            if self.ocr.active && let Some((bg, cp, tr)) = self.ocr.action_pill_rects(cw, ch, draw_scale, vx, vy) {
-                fill_rounded_rect_aa(buf, cw, ch, bg, 7.0, AnnotColor(15, 23, 42), 0.90);
-                stroke_rounded_rect_aa(buf, cw, ch, bg, 7.0, 1.0, AnnotColor(71, 85, 105), 0.7);
-                if self.pill_hovered == Some(0) { fill_rounded_rect_aa(buf, cw, ch, cp, 5.0, AnnotColor(37, 99, 235), 0.85); }
-                if self.pill_hovered == Some(1) { fill_rounded_rect_aa(buf, cw, ch, tr, 5.0, AnnotColor(37, 99, 235), 0.85); }
+            if let Some((bg, cp, tr)) = self.ocr.action_pill_rects(cw, ch, draw_scale, vx, vy) {
+                fill_rounded_rect_aa(buf, cw, ch, bg, 6.0, AnnotColor(15, 23, 42), 0.90);
+                stroke_rounded_rect_aa(buf, cw, ch, bg, 6.0, 1.0, AnnotColor(71, 85, 105), 0.7);
+                if self.pill_hovered == Some(0) { fill_rounded_rect_aa(buf, cw, ch, cp, 4.0, AnnotColor(37, 99, 235), 0.85); }
+                if self.pill_hovered == Some(1) { fill_rounded_rect_aa(buf, cw, ch, tr, 4.0, AnnotColor(37, 99, 235), 0.85); }
                 if let Some(ref f) = self.font {
                     draw_text(buf, cw, ch, f, (248, 250, 252), "复制", RECT { left: cp.x, top: cp.y, right: cp.right(), bottom: cp.bottom() }, DWriteAlign::Center);
                     draw_text(buf, cw, ch, f, (248, 250, 252), "翻译", RECT { left: tr.x, top: tr.y, right: tr.right(), bottom: tr.bottom() }, DWriteAlign::Center);
@@ -352,7 +378,10 @@ impl PinState {
             draw_pin_scrollbars_f32(buf, cw, ch, self.img_w, self.img_h, draw_scale, vx, vy);
         }
         let now = Instant::now();
-        let border_rgb = if self.copy_flash_until.is_some_and(|t| now < t) { (34, 197, 94) } else if self.click_through { (139, 92, 246) } else { (59, 130, 246) };
+        let border_rgb = if self.copy_flash_until.is_some_and(|t| now < t) { (34, 197, 94) }
+            else if self.click_through { (139, 92, 246) }
+            else if self.ocr.active { (16, 185, 129) }
+            else { (59, 130, 246) };
         draw_pin_border(buf, cw, ch, border_rgb);
         if self.mini_thumb.is_none() && draw_scale >= 4.0 && cw >= 168 && ch >= 52 && let Some((px, py)) = self.hover_pt {
             let (ix, iy) = screen_to_image_f32(px, py, draw_scale, vx, vy);
@@ -376,5 +405,7 @@ impl PinState {
         for px in buf.as_chunks_mut::<4>().0 { px[3] = 255; }
         let (pt_dst, sz, pt_src, blend) = (POINT { x: self.win_x, y: self.win_y }, SIZE { cx: cw, cy: ch }, POINT { x: 0, y: 0 }, self.blend_fn());
         unsafe { let _ = UpdateLayeredWindow(hwnd, None, Some(&pt_dst), Some(&sz), Some(self.render_cache.mem_dc), Some(&pt_src), COLORREF(0), Some(&blend), ULW_ALPHA); }
+        self.last_present_at = Some(Instant::now());
+        self.present_dirty = false;
     }
 }

@@ -1,4 +1,7 @@
 #include <gtk/gtk.h>
+#ifdef GDK_WINDOWING_WAYLAND
+#include <gdk/gdkwayland.h>
+#endif
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <cairo.h>
 #include <glib-unix.h>
@@ -215,6 +218,12 @@ int tomoyo_cap_win_get_pos(int *ox, int *oy) {
     GList *tops = gtk_window_list_toplevels();
     for (GList *l = tops; l; l = l->next) {
         if (GTK_IS_WINDOW(l->data) && gtk_window_get_window_type(GTK_WINDOW(l->data)) == GTK_WINDOW_TOPLEVEL) {
+#ifdef GDK_WINDOWING_WAYLAND
+            GdkWindow *gw = gtk_widget_get_window(GTK_WIDGET(l->data));
+            if (gw && GDK_IS_WAYLAND_WINDOW(gw)) {
+                break;
+            }
+#endif
             int x = 0, y = 0;
             gtk_window_get_position(GTK_WINDOW(l->data), &x, &y);
             if (ox) *ox = x;
@@ -252,8 +261,8 @@ void tomoyo_cap_pin_popup_menu(
     add_pin_menu_item(menu, "复制色值 (C / Shift+C 切格式)", 0, 0, cb, ctx, 11);
     add_pin_menu_item(menu, "另存为图片 (Ctrl+S)", 0, 0, cb, ctx, 2);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+    add_pin_menu_item(menu, "划选文字模式 (T)", 1, ocr_active, cb, ctx, 13);
     if (!has_text) {
-        add_pin_menu_item(menu, "贴图原位划词 (T)", 1, ocr_active, cb, ctx, 13);
         add_pin_menu_item(menu, "静默识别并复制文字 (Shift+O)", 0, 0, cb, ctx, 12);
         add_pin_menu_item(menu, "OCR 识图审校窗 (O)", 0, 0, cb, ctx, 3);
     }

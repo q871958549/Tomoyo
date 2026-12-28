@@ -218,20 +218,20 @@ pub(crate) fn draw_pin_scrollbars(buf: &mut [u8], dw: i32, dh: i32, img_w: u32, 
     let can_x = (img_w as f32 - vw) > 1.0;
     let can_y = (img_h as f32 - vh) > 1.0;
     if can_y && dh >= 28 {
-        let track_h = dh - 10;
+        let track_h = dh - 12;
         let thumb_h = ((vh / img_h as f32) * track_h as f32).round().clamp(18.0, track_h as f32) as i32;
         let ratio = (vy as f32 / (img_h as f32 - vh).max(1.0)).clamp(0.0, 1.0);
-        let ty = 5 + ((track_h - thumb_h) as f32 * ratio).round() as i32;
-        fill_rect_blend(buf, dw, dh, ScreenRect { x: dw - 6, y: 5, w: 4, h: track_h }, (15, 23, 42), 0.16);
-        fill_rect_blend(buf, dw, dh, ScreenRect { x: dw - 6, y: ty, w: 4, h: thumb_h }, (241, 245, 249), 0.72);
+        let ty = 6 + ((track_h - thumb_h) as f32 * ratio).round() as i32;
+        fill_rect_blend(buf, dw, dh, ScreenRect { x: dw - 9, y: 6, w: 4, h: track_h }, (15, 23, 42), 0.16);
+        fill_rect_blend(buf, dw, dh, ScreenRect { x: dw - 9, y: ty, w: 4, h: thumb_h }, (241, 245, 249), 0.72);
     }
     if can_x && dw >= 28 {
-        let track_w = dw - 10;
+        let track_w = dw - 12;
         let thumb_w = ((vw / img_w as f32) * track_w as f32).round().clamp(18.0, track_w as f32) as i32;
         let ratio = (vx as f32 / (img_w as f32 - vw).max(1.0)).clamp(0.0, 1.0);
-        let tx = 5 + ((track_w - thumb_w) as f32 * ratio).round() as i32;
-        fill_rect_blend(buf, dw, dh, ScreenRect { x: 5, y: dh - 6, w: track_w, h: 4 }, (15, 23, 42), 0.16);
-        fill_rect_blend(buf, dw, dh, ScreenRect { x: tx, y: dh - 6, w: thumb_w, h: 4 }, (241, 245, 249), 0.72);
+        let tx = 6 + ((track_w - thumb_w) as f32 * ratio).round() as i32;
+        fill_rect_blend(buf, dw, dh, ScreenRect { x: 6, y: dh - 9, w: track_w, h: 4 }, (15, 23, 42), 0.16);
+        fill_rect_blend(buf, dw, dh, ScreenRect { x: tx, y: dh - 9, w: thumb_w, h: 4 }, (241, 245, 249), 0.72);
     }
 }
 

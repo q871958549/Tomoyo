@@ -22,7 +22,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics,
     GetWindowLongPtrW, KillTimer, LoadCursorW, RegisterClassW, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, CS_DBLCLKS, GWL_EXSTYLE, GWLP_USERDATA, IDC_SIZEALL, MSG,
+    SetWindowPos, ShowWindow, GWL_EXSTYLE, GWLP_USERDATA, IDC_SIZEALL, MSG,
     SM_CXSCREEN, SM_CYSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SWP_NOZORDER, SW_SHOW, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP,
@@ -30,6 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 pub(crate) const TIMER_GHOST_PEEK: usize = 801;
 pub(crate) const TIMER_PIN_UI: usize = 802;
+pub(crate) const TIMER_FRAME_FLUSH: usize = 803;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DragMode {
@@ -83,6 +84,9 @@ pub(crate) struct PinState {
     pub(crate) toast_until: Option<Instant>,
     pub(crate) copy_flash_until: Option<Instant>,
     pub(crate) hq_refine_at: Option<Instant>,
+    pub(crate) last_present_at: Option<Instant>,
+    pub(crate) present_dirty: bool,
+    pub(crate) present_dirty_fast: bool,
     pub(crate) hover_pt: Option<(i32, i32)>,
     pub(crate) pill_hovered: Option<u8>,
     pub(crate) ocr: PinOcrOverlay,
@@ -233,7 +237,7 @@ pub fn run_pin_window_with_boxes(
         let hinst = GetModuleHandleW(None).map_err(|e| format!("{e}"))?;
         let cls = w!("TomoyoPinWindowClass");
         let _ = RegisterClassW(&WNDCLASSW {
-            style: CS_DBLCLKS, lpfnWndProc: Some(pin_wndproc), hInstance: hinst.into(),
+            style: Default::default(), lpfnWndProc: Some(pin_wndproc), hInstance: hinst.into(),
             hCursor: LoadCursorW(None, IDC_SIZEALL).unwrap_or_default(), lpszClassName: cls, ..Default::default()
         });
         let mut cur = POINT::default();
@@ -257,6 +261,7 @@ pub fn run_pin_window_with_boxes(
             show_pixel_grid: true, color_fmt: ColorCopyFormat::Hex,
             font: create_dwrite_font(resolve_ui_font_face(), 12.0, 400), render_cache: PinRenderCache::default(),
             toast_text: String::new(), toast_until: None, copy_flash_until: None, hq_refine_at: None,
+            last_present_at: None, present_dirty: false, present_dirty_fast: false,
             hover_pt: None, pill_hovered: None, ocr, ocr_hovered: None, ocr_silent_load: false,
             ocr_rx: None, silent_ocr_rx: None, crop_rect: None, ui_timer_on: false, drag: DragState::default(),
             last_click_at: None, last_click_pt: POINT::default(), click_streak: 0,

@@ -1,10 +1,12 @@
-//! Character-level Live-Text OCR & text-card overlay for Desktop Pins:
-//! JSON `cx` + weighted fallback char spans, intra-line partial drag selection,
-//! double-click word / triple-click line, TSV table rect selection, and floating action pill.
+//! Character-level Live-Text OCR & text-card selection model for Desktop Pins:
+//! JSON `cx` parsing, glyph-aligned hit-testing, midpoint char picking,
+//! double-click word / triple-click line, multi-column gutter guard, and TSV export.
+//! Rendering & collision-avoiding action pill live in `pin_ocr_render`.
 
 #![cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 
-use crate::pin_resample::{fill_rect_blend, stroke_rect_blend};
+use crate::pin_ocr_render::{action_pill_rects as compute_action_pill_rects, ensure_char_xs, is_cjk};
+pub(crate) use crate::pin_ocr_render::paint_ocr_overlay_f32;
 use crate::pin_view::image_to_screen_f32;
 use crate::screen::ScreenRect;
 
@@ -37,32 +39,12 @@ pub(crate) struct PinOcrOverlay {
     pub boxes: Vec<OcrWordBox>,
     pub links: Vec<DetectedLink>,
     pub full_text: String,
-    sel_ranges: Vec<Option<(usize, usize)>>,
+    pub(crate) sel_ranges: Vec<Option<(usize, usize)>>,
     drag_mode: Option<DragSelectMode>,
-}
-
-fn is_cjk(c: char) -> bool {
-    matches!(c, '\u{2E80}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{FF00}'..='\u{FFEF}')
 }
 
 fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ':' | '#' | '@')
-}
-
-pub(crate) fn ensure_char_xs(text: &str, raw_xs: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.is_empty() { return Vec::new(); }
-    if raw_xs.len() == chars.len() { return raw_xs; }
-    let weights: Vec<f32> = chars.iter().map(|&c| {
-        if c.is_whitespace() { 0.55 } else if is_cjk(c) { 1.9 } else if c.is_ascii_uppercase() { 1.15 } else { 0.95 }
-    }).collect();
-    let total: f32 = weights.iter().sum::<f32>().max(0.001);
-    let mut acc = 0.0f32;
-    weights.into_iter().map(|w| {
-        let a = acc / total;
-        acc += w;
-        [a.clamp(0.0, 1.0), (acc / total).clamp(0.0, 1.0)]
-    }).collect()
 }
 
 fn extract_link(text: &str) -> Option<String> {
@@ -114,13 +96,32 @@ impl PinOcrOverlay {
             }
         }
         let n = boxes.len();
-        Self { active: n > 0, boxes, links, full_text, sel_ranges: vec![None; n], drag_mode: None }
+        Self { active: false, boxes, links, full_text, sel_ranges: vec![None; n], drag_mode: None }
+    }
+
+    pub(crate) fn is_dragging(&self) -> bool { self.drag_mode.is_some() }
+
+    pub(crate) fn char_px_bounds(&self, idx: usize, ci: usize) -> (f32, f32) {
+        let b = &self.boxes[idx];
+        let bw = (b.x1 - b.x0).max(1) as f32;
+        let [a, e] = b.char_xs.get(ci).copied().unwrap_or([0.0, 1.0]);
+        (b.x0 as f32 + a * bw, b.x0 as f32 + e * bw)
+    }
+
+    pub(crate) fn glyph_px_bounds(&self, idx: usize) -> (f32, f32) {
+        let b = &self.boxes[idx];
+        let n = b.char_xs.len();
+        if n == 0 { return (b.x0 as f32, b.x1 as f32); }
+        let (l, _) = self.char_px_bounds(idx, 0);
+        let (_, r) = self.char_px_bounds(idx, n - 1);
+        (l, r.max(l + 1.0))
     }
 
     pub(crate) fn hit_box_at(&self, ix: i32, iy: i32) -> Option<usize> {
-        let pad = 3;
+        let fx = ix as f32;
         self.boxes.iter().enumerate().find_map(|(i, b)| {
-            (ix >= b.x0 - pad && ix <= b.x1 + pad && iy >= b.y0 - pad && iy <= b.y1 + pad).then_some(i)
+            let (gl, gr) = self.glyph_px_bounds(i);
+            (fx >= gl - 3.0 && fx <= gr + 3.0 && iy >= b.y0 - 2 && iy <= b.y1 + 2).then_some(i)
         })
     }
 
@@ -129,23 +130,16 @@ impl PinOcrOverlay {
         self.links.iter().find(|l| l.box_idx == idx).map(|l| l.url.as_str())
     }
 
-    fn char_px_bounds(&self, idx: usize, ci: usize) -> (f32, f32) {
-        let b = &self.boxes[idx];
-        let bw = (b.x1 - b.x0).max(1) as f32;
-        let [a, e] = b.char_xs.get(ci).copied().unwrap_or([0.0, 1.0]);
-        (b.x0 as f32 + a * bw, b.x0 as f32 + e * bw)
-    }
-
     fn char_at_x(&self, idx: usize, ix: i32) -> usize {
-        let b = &self.boxes[idx];
-        let n = b.char_xs.len();
-        if n == 0 { return 0; }
+        let n = self.boxes[idx].char_xs.len();
+        if n <= 1 { return 0; }
         let fx = ix as f32;
-        for i in 0..n {
+        for i in 0..n - 1 {
             let (_, r) = self.char_px_bounds(idx, i);
-            if fx <= r { return i; }
+            let (nl, _) = self.char_px_bounds(idx, i + 1);
+            if fx < 0.5 * (r + nl) { return i; }
         }
-        n.saturating_sub(1)
+        n - 1
     }
 
     pub(crate) fn has_selection(&self) -> bool { self.sel_ranges.iter().any(Option::is_some) }
@@ -210,11 +204,29 @@ impl PinOcrOverlay {
         match self.drag_mode {
             Some(DragSelectMode::Linear { anchor_box, anchor_char, .. }) => {
                 let next_box = self.hit_box_at(ix, iy).or_else(|| {
-                    self.boxes.iter().enumerate().min_by_key(|(_, b)| {
-                        let cx = (b.x0 + b.x1) / 2;
-                        let cy = (b.y0 + b.y1) / 2;
-                        (cx - ix).pow(2) as i64 + (cy - iy).pow(2) as i64 * 4
-                    }).map(|(i, _)| i)
+                    let ab = self.boxes.get(anchor_box)?;
+                    let same_line_y = iy >= ab.y0 - 8 && iy <= ab.y1 + 8;
+                    let edge_dist = |i: usize, b: &OcrWordBox| -> (f32, i32) {
+                        let (gl, gr) = self.glyph_px_bounds(i);
+                        let dx = if (ix as f32) < gl { gl - ix as f32 } else if (ix as f32) > gr { ix as f32 - gr } else { 0.0 };
+                        let dy = if iy < b.y0 { b.y0 - iy } else if iy > b.y1 { iy - b.y1 } else { 0 };
+                        (dx, dy)
+                    };
+                    if same_line_y {
+                        let near_line = self.boxes.iter().enumerate()
+                            .filter(|(_, b)| b.line_idx == ab.line_idx)
+                            .filter_map(|(i, b)| { let (dx, dy) = edge_dist(i, b); (dx <= 42.0 && dy <= 12).then_some((dx, i)) })
+                            .min_by(|a, b| a.0.total_cmp(&b.0))
+                            .map(|(_, i)| i);
+                        return near_line.or(Some(anchor_box));
+                    }
+                    self.boxes.iter().enumerate()
+                        .filter_map(|(i, b)| {
+                            let (dx, dy) = edge_dist(i, b);
+                            (dx <= 48.0 && dy <= 28).then_some(((dx * dx + (dy as f32 * dy as f32) * 4.0), i))
+                        })
+                        .min_by(|a, b| a.0.total_cmp(&b.0))
+                        .map(|(_, i)| i)
                 });
                 if let Some(cb) = next_box {
                     let cc = self.char_at_x(cb, ix);
@@ -303,24 +315,7 @@ impl PinOcrOverlay {
     }
 
     pub(crate) fn action_pill_rects(&self, dw: i32, dh: i32, scale: f32, vx: f32, vy: f32) -> Option<(ScreenRect, ScreenRect, ScreenRect)> {
-        if self.drag_mode.is_some() || !self.has_selection() || dw < 126 || dh < 40 { return None; }
-        let (mut min_x, mut min_y, mut max_x, mut max_y) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
-        for (i, r) in self.sel_ranges.iter().enumerate() {
-            let Some((s, e)) = r else { continue };
-            let (lx, _) = self.char_px_bounds(i, *s);
-            let (_, rx) = self.char_px_bounds(i, e.saturating_sub(1));
-            let (sx0, sy0) = image_to_screen_f32(lx, self.boxes[i].y0 as f32, scale, vx, vy);
-            let (sx1, sy1) = image_to_screen_f32(rx, self.boxes[i].y1 as f32, scale, vx, vy);
-            min_x = min_x.min(sx0); min_y = min_y.min(sy0); max_x = max_x.max(sx1); max_y = max_y.max(sy1);
-        }
-        if min_x == i32::MAX { return None; }
-        let (pw, ph) = (116, 26);
-        let px = ((min_x + max_x - pw) / 2).clamp(6, (dw - pw - 6).max(6));
-        let py = if max_y + 8 + ph <= dh - 6 { max_y + 8 } else if min_y - 8 - ph >= 6 { min_y - 8 - ph } else { (dh - ph - 8).max(6) };
-        let bg = ScreenRect { x: px, y: py, w: pw, h: ph };
-        let copy = ScreenRect { x: px + 2, y: py + 2, w: 55, h: ph - 4 };
-        let trans = ScreenRect { x: px + 59, y: py + 2, w: 55, h: ph - 4 };
-        Some((bg, copy, trans))
+        compute_action_pill_rects(self, dw, dh, scale, vx, vy)
     }
 
     pub(crate) fn drag_screen_rect(&self, scale: f32, vx: f32, vy: f32) -> Option<ScreenRect> {
@@ -328,39 +323,6 @@ impl PinOcrOverlay {
         let (sx0, sy0) = image_to_screen_f32(x0.min(x1) as f32, y0.min(y1) as f32, scale, vx, vy);
         let (sx1, sy1) = image_to_screen_f32(x0.max(x1) as f32, y0.max(y1) as f32, scale, vx, vy);
         Some(ScreenRect { x: sx0, y: sy0, w: (sx1 - sx0).max(1), h: (sy1 - sy0).max(1) })
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_ocr_overlay_f32(
-    buf: &mut [u8], dw: i32, dh: i32, scale: f32, vx: f32, vy: f32,
-    overlay: &PinOcrOverlay, hovered_idx: Option<usize>,
-) {
-    if !overlay.active { return; }
-    for (i, b) in overlay.boxes.iter().enumerate() {
-        let (sx0, sy0) = image_to_screen_f32(b.x0 as f32, b.y0 as f32, scale, vx, vy);
-        let (sx1, sy1) = image_to_screen_f32(b.x1 as f32, b.y1 as f32, scale, vx, vy);
-        let rect = ScreenRect { x: sx0, y: sy0, w: (sx1 - sx0).max(2), h: (sy1 - sy0).max(2) };
-        if rect.right() <= 0 || rect.bottom() <= 0 || rect.x >= dw || rect.y >= dh { continue; }
-        if hovered_idx == Some(i) && overlay.sel_ranges[i].is_none() {
-            fill_rect_blend(buf, dw, dh, rect, (16, 185, 129), 0.14);
-        }
-        if let Some((s, e)) = overlay.sel_ranges[i] {
-            let (lx, _) = overlay.char_px_bounds(i, s);
-            let (_, rx) = overlay.char_px_bounds(i, e.saturating_sub(1));
-            let (x0, _) = image_to_screen_f32(lx, b.y0 as f32, scale, vx, vy);
-            let (x1, _) = image_to_screen_f32(rx, b.y1 as f32, scale, vx, vy);
-            let sr = ScreenRect { x: x0, y: rect.y, w: (x1 - x0).max(3), h: rect.h };
-            fill_rect_blend(buf, dw, dh, sr, (37, 99, 235), 0.36);
-            stroke_rect_blend(buf, dw, dh, sr, (37, 99, 235), 0.78);
-        }
-        if overlay.links.iter().any(|l| l.box_idx == i) {
-            fill_rect_blend(buf, dw, dh, ScreenRect { x: rect.x, y: rect.bottom() - 2, w: rect.w, h: 2 }, (14, 165, 233), 0.9);
-        }
-    }
-    if let Some(marq) = overlay.drag_screen_rect(scale, vx, vy) {
-        fill_rect_blend(buf, dw, dh, marq, (16, 185, 129), 0.14);
-        stroke_rect_blend(buf, dw, dh, marq, (16, 185, 129), 0.9);
     }
 }
 
@@ -379,7 +341,7 @@ mod tests {
             ]
         });
         let mut ov = parse_ocr_boxes_json(&val);
-        assert!(ov.active);
+        assert!(!ov.active, "OCR boxes load silently in drag-first mode");
         assert_eq!(ov.boxes[0].char_xs.len(), "订单 PL-202612230001 金额".chars().count());
 
         assert!(ov.select_word_at(85, 20));
@@ -400,5 +362,41 @@ mod tests {
         ov.begin_drag(0, 40);
         ov.update_drag(180, 80);
         assert_eq!(ov.extract_selected_text(), Some(("ColA\tColB".into(), true)));
+    }
+
+    #[test]
+    fn spike_expansion_midpoint_pick_gutter_guard_and_pill_avoidance() {
+        let spike_json = serde_json::json!({
+            "text": "缩放与拖拽防抖\n单字级原位选字\n已修复",
+            "boxes": [
+                {
+                    "x0": 19, "y0": 66, "x1": 125, "y1": 86, "text": "缩放与拖拽防抖", "line_idx": 0,
+                    "cx": [[0.091,0.121],[0.212,0.242],[0.333,0.364],[0.455,0.485],[0.576,0.606],[0.727,0.758],[0.848,0.879]]
+                },
+                { "x0": 19, "y0": 92, "x1": 125, "y1": 112, "text": "单字级原位选字", "line_idx": 1 },
+                {
+                    "x0": 185, "y0": 66, "x1": 258, "y1": 86, "text": "已修复", "line_idx": 0,
+                    "cx": [[0.429,0.476],[0.619,0.667],[0.762,0.810]]
+                }
+            ]
+        });
+        let mut ov = parse_ocr_boxes_json(&spike_json);
+        let (gl, gr) = ov.glyph_px_bounds(0);
+        assert!(gl < 26.0 && gr > 114.0, "spike fallback expands glyphs: {gl}..{gr}");
+        // Right half of char 0 stays on char 0 via midpoint picking
+        let (c0l, c0r) = ov.char_px_bounds(0, 0);
+        assert_eq!(ov.char_at_x(0, (c0l + (c0r - c0l) * 0.85) as i32), 0);
+        // Leading checkbox icon before "已修复" must not be hit
+        assert_eq!(ov.hit_box_at(192, 76), None);
+        // Dragging into wide gutter between col 1 (x1=125) and col 2 (x0~212) stays on col 1
+        ov.begin_drag(30, 76);
+        ov.update_drag(168, 76);
+        assert_eq!(ov.extract_selected_text(), Some(("缩放与拖拽防抖".into(), false)));
+        ov.end_drag();
+        // Pill avoids crowded row 2 directly below row 1
+        let (pill, _, _) = ov.action_pill_rects(320, 180, 1.0, 0.0, 0.0).unwrap();
+        let row2 = ScreenRect { x: 19, y: 92, w: 106, h: 20 };
+        let overlap = (pill.right().min(row2.right()) - pill.x.max(row2.x)).max(0) * (pill.bottom().min(row2.bottom()) - pill.y.max(row2.y)).max(0);
+        assert_eq!(overlap, 0, "pill should avoid row 2: {pill:?}");
     }
 }

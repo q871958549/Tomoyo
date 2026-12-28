@@ -41,11 +41,13 @@ impl PinState {
             match rx.try_recv() {
                 Ok(Ok(val)) => {
                     self.ocr = parse_ocr_boxes_json(&val);
-                    if !self.ocr.boxes.is_empty() {
-                        self.ocr.active = true;
-                        if !self.ocr_silent_load { self.show_toast(format!("已就绪 · {} 处文字可拖选", self.ocr.boxes.len())); }
-                    } else if !self.ocr_silent_load {
-                        self.show_toast(if self.ocr.full_text.is_empty() { "未检测到文字" } else { "引擎未返回词框" });
+                    if !self.ocr_silent_load {
+                        if !self.ocr.boxes.is_empty() {
+                            self.ocr.active = true;
+                            self.show_toast("划选模式已开启 · 可直接拖选文字（再按 T/Esc 退出）");
+                        } else {
+                            self.show_toast(if self.ocr.full_text.is_empty() { "未检测到文字" } else { "引擎未返回词框" });
+                        }
                     }
                 }
                 Ok(Err(e)) => if !self.ocr_silent_load { self.show_toast(format!("识别失败: {e}")); },
@@ -87,7 +89,7 @@ impl PinState {
         let mut pill_opt = None;
         if self.mini_thumb.is_none() {
             paint_ocr_overlay_f32(&mut self.cache_frame, cw, ch, draw_scale, vx, vy, &self.ocr, self.ocr_hovered);
-            if self.ocr.active && let Some((bg, cp, tr)) = self.ocr.action_pill_rects(cw, ch, draw_scale, vx, vy) {
+            if let Some((bg, cp, tr)) = self.ocr.action_pill_rects(cw, ch, draw_scale, vx, vy) {
                 fill_rect_blend(&mut self.cache_frame, cw, ch, bg, (15, 23, 42), 0.90);
                 stroke_rect_blend(&mut self.cache_frame, cw, ch, bg, (100, 116, 139), 0.72);
                 fill_rect_blend(&mut self.cache_frame, cw, ch, ScreenRect { x: bg.x + bg.w / 2, y: bg.y + 5, w: 1, h: (bg.h - 10).max(1) }, (148, 163, 184), 0.45);
@@ -96,7 +98,10 @@ impl PinState {
             if let Some(c) = self.crop_rect { draw_pin_crop_rect(&mut self.cache_frame, cw, ch, c); }
             draw_pin_scrollbars_f32(&mut self.cache_frame, cw, ch, self.w, self.h, draw_scale, vx, vy);
         }
-        let border = if self.copy_flash_until.is_some() { (34, 197, 94) } else if self.click_through { (139, 92, 246) } else { (59, 130, 246) };
+        let border = if self.copy_flash_until.is_some() { (34, 197, 94) }
+            else if self.click_through { (139, 92, 246) }
+            else if self.ocr.active { (16, 185, 129) }
+            else { (59, 130, 246) };
         draw_pin_border(&mut self.cache_frame, cw, ch, border);
         unsafe { tomoyo_cap_cairo_blit_bgra(cr, self.cache_frame.as_ptr(), cw, ch, cw, ch); }
         if let Some((cp, tr)) = pill_opt {
@@ -125,7 +130,8 @@ impl PinState {
         match kind {
             3 if btn == 1 => {
                 let (ix, iy) = pin_view::screen_to_image_f32(x, y, self.scale, self.view_x, self.view_y);
-                if self.ocr.active && self.mini_thumb.is_none() && self.ocr.hit_box_at(ix, iy).is_some() {
+                if !self.ocr.boxes.is_empty() && self.mini_thumb.is_none() && self.ocr.hit_box_at(ix, iy).is_some() {
+                    self.drag.mode = DragMode::None;
                     self.click_streak = 3;
                     self.ocr.select_line_at(ix, iy);
                     unsafe { tomoyo_cap_win_redraw(); }
@@ -134,7 +140,8 @@ impl PinState {
             }
             2 if btn == 1 => {
                 let (ix, iy) = pin_view::screen_to_image_f32(x, y, self.scale, self.view_x, self.view_y);
-                if self.ocr.active && self.mini_thumb.is_none() && self.ocr.hit_box_at(ix, iy).is_some() {
+                if !self.ocr.boxes.is_empty() && self.mini_thumb.is_none() && self.ocr.hit_box_at(ix, iy).is_some() {
+                    self.drag.mode = DragMode::None;
                     self.ocr.select_word_at(ix, iy);
                     unsafe { tomoyo_cap_win_redraw(); }
                 } else {
@@ -159,29 +166,35 @@ impl PinState {
                 0
             }
             1 if btn == 1 => {
-                if self.ocr.active && self.mini_thumb.is_none()
-                    && let Some((_, cp_r, tr_r)) = self.ocr.action_pill_rects(self.win_w, self.win_h, self.scale, self.view_x, self.view_y)
+                if self.mini_thumb.is_none()
+                    && let Some((bg, cp_r, tr_r)) = self.ocr.action_pill_rects(self.win_w, self.win_h, self.scale, self.view_x, self.view_y)
                 {
-                    if cp_r.contains(x, y) { self.copy_primary(); return 0; }
+                    if cp_r.contains(x, y) {
+                        self.copy_primary();
+                        if !self.ocr.active { self.ocr.clear_selection(); unsafe { tomoyo_cap_win_redraw(); } }
+                        return 0;
+                    }
                     if tr_r.contains(x, y) { self.start_async_translate(); return 0; }
+                    if bg.contains(x, y) { return 0; }
                 }
-                let (alt, ctrl) = ((d & (1 << 3)) != 0, (d & (1 << 2)) != 0);
-                let edge = if self.mini_thumb.is_none() { pin_view::hit_resize_edge(x, y, self.win_w, self.win_h, 6) } else { ResizeEdge::None };
+                let (shift, ctrl, alt) = ((d & (1 << 0)) != 0 || self.shift_held, (d & (1 << 2)) != 0, (d & (1 << 3)) != 0);
+                let edge = if self.mini_thumb.is_none() { pin_view::hit_resize_edge(x, y, self.win_w, self.win_h, 5) } else { ResizeEdge::None };
                 let (ix, iy) = pin_view::screen_to_image_f32(x, y, self.scale, self.view_x, self.view_y);
                 let (mut wx, mut wy) = (0, 0);
-                unsafe { let _ = tomoyo_cap_win_get_pos(&mut wx, &mut wy); }
+                let has_pos = unsafe { tomoyo_cap_win_get_pos(&mut wx, &mut wy) != 0 };
+                let hit_ocr = if !self.ocr.boxes.is_empty() && self.mini_thumb.is_none() { self.ocr.hit_box_at(ix, iy) } else { None };
                 if edge != ResizeEdge::None {
-                    self.drag = DragState { mode: DragMode::ResizeEdge(edge), moved: false, start_x: wx + x, start_y: wy + y, start_win: ScreenRect { x: wx, y: wy, w: self.win_w, h: self.win_h }, start_view: (self.view_x, self.view_y) };
+                    let (sx, sy, win_x) = if has_pos { (wx + x, wy + y, wx) } else { (x, y, i32::MIN) };
+                    self.drag = DragState { mode: DragMode::ResizeEdge(edge), moved: false, start_x: sx, start_y: sy, start_win: ScreenRect { x: win_x, y: wy, w: self.win_w, h: self.win_h }, start_view: (self.view_x, self.view_y) };
                 } else if alt && self.mini_thumb.is_none() {
                     self.crop_rect = Some(ScreenRect { x, y, w: 1, h: 1 });
                     self.drag = DragState { mode: DragMode::CropSelect, moved: false, start_x: x, start_y: y, start_win: ScreenRect::default(), start_view: (0.0, 0.0) };
                 } else if self.space_held && self.mini_thumb.is_none() {
                     self.drag = DragState { mode: DragMode::PanView, moved: false, start_x: x, start_y: y, start_win: ScreenRect::default(), start_view: (self.view_x, self.view_y) };
-                } else if self.ocr.active && self.mini_thumb.is_none() && self.ocr.hit_box_at(ix, iy).is_some() {
-                    if ctrl && let Some(url) = self.ocr.hit_link_at(ix, iy).map(str::to_string) {
-                        let _ = Command::new("xdg-open").arg(&url).spawn();
-                        self.show_toast("已打开链接"); return 0;
-                    }
+                } else if ctrl && hit_ocr.is_some() && let Some(url) = self.ocr.hit_link_at(ix, iy).map(str::to_string) {
+                    let _ = Command::new("xdg-open").arg(&url).spawn();
+                    self.show_toast("已打开链接"); return 0;
+                } else if hit_ocr.is_some() && (self.ocr.active || shift || self.ocr.has_selection()) {
                     let now = Instant::now();
                     let near = (x - self.last_click_pt.0).abs() <= 4 && (y - self.last_click_pt.1).abs() <= 4;
                     self.click_streak = if near && self.last_click_at.is_some_and(|t| now.duration_since(t).as_millis() <= 420) { (self.click_streak % 3) + 1 } else { 1 };
@@ -200,10 +213,12 @@ impl PinState {
             5 => {
                 self.hover_pt = Some((x, y));
                 if self.drag.mode == DragMode::None {
-                    let edge = if self.mini_thumb.is_none() { pin_view::hit_resize_edge(x, y, self.win_w, self.win_h, 6) } else { ResizeEdge::None };
+                    let shift = (d & (1 << 0)) != 0 || self.shift_held;
+                    let select_ready = !self.ocr.boxes.is_empty() && self.mini_thumb.is_none() && (self.ocr.active || shift || self.ocr.has_selection());
+                    let edge = if self.mini_thumb.is_none() { pin_view::hit_resize_edge(x, y, self.win_w, self.win_h, 5) } else { ResizeEdge::None };
                     let (ix, iy) = pin_view::screen_to_image_f32(x, y, self.scale, self.view_x, self.view_y);
-                    let pill_hit = self.ocr.active && self.ocr.action_pill_rects(self.win_w, self.win_h, self.scale, self.view_x, self.view_y).is_some_and(|(bg, _, _)| bg.contains(x, y));
-                    let h = if self.ocr.active && self.mini_thumb.is_none() { self.ocr.hit_box_at(ix, iy) } else { None };
+                    let pill_hit = self.ocr.action_pill_rects(self.win_w, self.win_h, self.scale, self.view_x, self.view_y).is_some_and(|(bg, _, _)| bg.contains(x, y));
+                    let h = if select_ready { self.ocr.hit_box_at(ix, iy) } else { None };
                     let c = if pill_hit { 1 } else if edge != ResizeEdge::None {
                         match edge { ResizeEdge::Left | ResizeEdge::Right => 6, ResizeEdge::Top | ResizeEdge::Bottom => 5, ResizeEdge::TopLeft | ResizeEdge::BottomRight => 3, _ => 4 }
                     } else if self.space_held { 1 } else if h.is_some() { 7 } else { 2 };
@@ -212,7 +227,7 @@ impl PinState {
                     else if self.scale >= 4.0 && self.mini_thumb.is_none() { unsafe { tomoyo_cap_win_redraw(); } }
                     return 0;
                 }
-                if (x - self.drag.start_x).abs() >= 3 || (y - self.drag.start_y).abs() >= 3 { self.drag.moved = true; }
+                if (x - self.drag.start_x).abs() >= 1 || (y - self.drag.start_y).abs() >= 1 { self.drag.moved = true; }
                 match self.drag.mode {
                     DragMode::PendingMove if self.drag.moved => {
                         let (mut wx, mut wy) = (0, 0);
@@ -226,17 +241,30 @@ impl PinState {
                         if (nx - self.view_x).abs() > 0.25 || (ny - self.view_y).abs() > 0.25 { (self.view_x, self.view_y) = (nx, ny); self.schedule_hq_refine(); unsafe { tomoyo_cap_win_redraw(); } }
                     }
                     DragMode::ResizeEdge(edge) => {
-                        let (mut wx, mut wy) = (0, 0);
-                        unsafe { let _ = tomoyo_cap_win_get_pos(&mut wx, &mut wy); }
                         let (mx, my, mw, mh, _) = active_monitor_metrics();
-                        let (nr, ns) = pin_view::compute_edge_resize(edge, self.drag.start_win, (wx + x) - self.drag.start_x, (wy + y) - self.drag.start_y, self.w, self.h, ScreenRect { x: mx, y: my, w: mw, h: mh });
-                        if nr.w != self.win_w || nr.h != self.win_h {
-                            self.scale = ns;
-                            let (vx, vy) = pin_view::clamp_view_f32(self.w, self.h, ns, nr.w, nr.h, self.view_x, self.view_y);
-                            (self.view_x, self.view_y, self.win_w, self.win_h) = (vx, vy, nr.w, nr.h);
-                            unsafe { tomoyo_cap_win_move_resize_top(nr.x, nr.y, nr.w, nr.h); }
-                            self.schedule_hq_refine();
-                            self.show_toast(format!("{}%", (ns * 100.0).round() as i32));
+                        if self.drag.start_win.x == i32::MIN {
+                            let sr = ScreenRect { x: 0, y: 0, w: self.drag.start_win.w, h: self.drag.start_win.h };
+                            let (nr, ns) = pin_view::compute_edge_resize(edge, sr, x - self.drag.start_x, y - self.drag.start_y, self.w, self.h, ScreenRect { x: 0, y: 0, w: mw, h: mh });
+                            if nr.w != self.win_w || nr.h != self.win_h {
+                                self.scale = ns;
+                                let (vx, vy) = pin_view::clamp_view_f32(self.w, self.h, ns, nr.w, nr.h, self.view_x, self.view_y);
+                                (self.view_x, self.view_y, self.win_w, self.win_h) = (vx, vy, nr.w, nr.h);
+                                unsafe { crate::linux_pin::tomoyo_cap_win_resize_top(nr.w, nr.h); }
+                                self.schedule_hq_refine();
+                                self.show_toast(format!("{}%", (ns * 100.0).round() as i32));
+                            }
+                        } else {
+                            let (mut wx, mut wy) = (0, 0);
+                            unsafe { let _ = tomoyo_cap_win_get_pos(&mut wx, &mut wy); }
+                            let (nr, ns) = pin_view::compute_edge_resize(edge, self.drag.start_win, (wx + x) - self.drag.start_x, (wy + y) - self.drag.start_y, self.w, self.h, ScreenRect { x: mx, y: my, w: mw, h: mh });
+                            if nr.w != self.win_w || nr.h != self.win_h {
+                                self.scale = ns;
+                                let (vx, vy) = pin_view::clamp_view_f32(self.w, self.h, ns, nr.w, nr.h, self.view_x, self.view_y);
+                                (self.view_x, self.view_y, self.win_w, self.win_h) = (vx, vy, nr.w, nr.h);
+                                unsafe { tomoyo_cap_win_move_resize_top(nr.x, nr.y, nr.w, nr.h); }
+                                self.schedule_hq_refine();
+                                self.show_toast(format!("{}%", (ns * 100.0).round() as i32));
+                            }
                         }
                     }
                     DragMode::CropSelect => {

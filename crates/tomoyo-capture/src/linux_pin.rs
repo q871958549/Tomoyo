@@ -175,6 +175,7 @@ pub(crate) struct PinState {
     pub save_dir: String,
     pub source_text: Option<String>,
     pub space_held: bool,
+    pub shift_held: bool,
     pub hover_pt: Option<(i32, i32)>,
     pub crop_rect: Option<ScreenRect>,
     pub toast_text: String,
@@ -213,6 +214,21 @@ unsafe extern "C" fn on_pin_key(ctx: *mut c_void, kv: u32, state: u32) -> c_int 
     let shift = (state & (1 << 0)) != 0;
     let ctrl = (state & (1 << 2)) != 0;
     let alt = (state & (1 << 3)) != 0;
+    if kv == 0xFFE1 || kv == 0xFFE2 {
+        st.shift_held = !released;
+        if released {
+            if !st.ocr.active && !st.ocr.has_selection() && st.ocr_hovered.is_some() {
+                st.ocr_hovered = None;
+            }
+            if !st.ocr.active && st.mini_thumb.is_none() { unsafe { tomoyo_cap_set_cursor(2); } }
+        } else if !st.ocr.boxes.is_empty() && st.mini_thumb.is_none() && let Some((px, py)) = st.hover_pt {
+            let (ix, iy) = pin_view::screen_to_image_f32(px, py, st.scale, st.view_x, st.view_y);
+            st.ocr_hovered = st.ocr.hit_box_at(ix, iy);
+            unsafe { tomoyo_cap_set_cursor(if st.ocr_hovered.is_some() { 7 } else { 2 }); }
+        }
+        unsafe { tomoyo_cap_win_redraw(); }
+        return 0;
+    }
     if kv == 0x0020 {
         st.space_held = !released;
         if !st.ocr.active && st.mini_thumb.is_none() {
@@ -225,14 +241,15 @@ unsafe extern "C" fn on_pin_key(ctx: *mut c_void, kv: u32, state: u32) -> c_int 
         0xFF1B => {
             if st.crop_rect.take().is_some() { unsafe { tomoyo_cap_win_redraw(); } }
             else if st.ocr.has_selection() { st.ocr.clear_selection(); unsafe { tomoyo_cap_win_redraw(); } }
+            else if st.ocr.active { st.ocr.active = false; st.ocr_hovered = None; st.show_toast("已切回拖动模式"); }
             else { return 1; }
         }
         0x0078 | 0x0058 if alt => st.toggle_click_through(),
         0x0063 | 0x0043 if ctrl && shift => st.copy_current_view(),
         0x0063 | 0x0043 if ctrl => st.copy_primary(),
-        0x0061 | 0x0041 if ctrl && st.ocr.active => { st.ocr.select_all(); st.show_toast("已全选文字"); }
+        0x0061 | 0x0041 if ctrl && !st.ocr.boxes.is_empty() => { st.ocr.select_all(); st.show_toast("已全选文字"); }
         0x0073 | 0x0053 if ctrl => st.exec_menu_cmd(2),
-        0x004F if !ctrl && shift => st.start_silent_ocr(),
+        0x006F | 0x004F if !ctrl && shift => st.start_silent_ocr(),
         0x006F | 0x004F if !ctrl => st.exec_menu_cmd(3),
         0x0074 | 0x0054 if !ctrl => st.toggle_live_ocr(),
         0x006C | 0x004C if !ctrl => st.start_async_translate(),
@@ -289,7 +306,7 @@ pub fn run_pin_window_with_text(width: u32, height: u32, bgra: Vec<u8>, sx: i32,
         w: width, h: height, win_w: lw, win_h: lh, bgra, scale: init_scale, view_x: 0.0, view_y: 0.0,
         is_long_initial: can_x || can_y, mini_thumb: None, opacity: init_op, opacity_applied: false,
         click_through: false, filter_mode: PixelFilterMode::Auto, show_pixel_grid: true,
-        color_fmt: ColorCopyFormat::Hex, save_dir: cap.save_dir, source_text, space_held: false,
+        color_fmt: ColorCopyFormat::Hex, save_dir: cap.save_dir, source_text, space_held: false, shift_held: false,
         hover_pt: None, crop_rect: None, toast_text: String::new(), toast_until: None,
         copy_flash_until: None, hq_refine_at: None, poll_scheduled: false, ocr, ocr_hovered: None,
         ocr_silent_load: false, ocr_rx: None, silent_ocr_rx: None, cache_key: None,

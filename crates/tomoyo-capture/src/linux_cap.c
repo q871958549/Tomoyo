@@ -28,6 +28,9 @@ typedef struct {
     cap_cmd_cb on_cmd;
     guint snap_tick;
     int (*advance)(void *);
+    double last_rx;
+    double last_ry;
+    guint32 last_time;
 } cap_win_t;
 
 // Only the fullscreen drawing area owns the snap clock. Pin windows and
@@ -206,16 +209,20 @@ static gboolean on_cap_key(GtkWidget *w, GdkEventKey *ev, gpointer ud) {
 static gboolean on_cap_key_rel(GtkWidget *w, GdkEventKey *ev, gpointer ud) {
     (void)w;
     cap_win_t *c = (cap_win_t *)ud;
-    if (c && c->on_key && (ev->keyval == 0xFFE9u || ev->keyval == 0xFFEAu || ev->keyval == 0xFFE7u || ev->keyval == 0x0020u)) {
+    if (c && c->on_key && (ev->keyval == 0xFFE1u || ev->keyval == 0xFFE2u || ev->keyval == 0xFFE9u || ev->keyval == 0xFFEAu || ev->keyval == 0xFFE7u || ev->keyval == 0x0020u)) {
         c->on_key(c->ctx, (uint32_t)ev->keyval, (uint32_t)ev->state | (1u << 30));
     }
     return FALSE;
 }
 extern int tomoyo_cap_pin_custom_drag_enabled(void);
+static cap_win_t *active_pin = NULL;
 
 static gboolean on_cap_btn(GtkWidget *w, GdkEventButton *ev, gpointer ud) {
     (void)w; cap_win_t *c = (cap_win_t *)ud;
     if (!c) return FALSE;
+    c->last_rx = ev->x_root;
+    c->last_ry = ev->y_root;
+    c->last_time = ev->time;
     if (!c->fullscreen && !tomoyo_cap_pin_custom_drag_enabled() && ev->type == GDK_BUTTON_PRESS && ev->button == 1) {
         gtk_window_begin_move_drag(GTK_WINDOW(c->win), (gint)ev->button, (gint)ev->x_root, (gint)ev->y_root, ev->time);
         return TRUE;
@@ -230,7 +237,12 @@ static gboolean on_cap_delete(GtkWidget *w, GdkEvent *ev, gpointer ud) {
 }
 static gboolean on_cap_mot(GtkWidget *w, GdkEventMotion *ev, gpointer ud) {
     (void)w; cap_win_t *c = (cap_win_t *)ud;
-    if (c && c->on_mouse) c->on_mouse(c->ctx, 5, (int)ev->x, (int)ev->y, (int)ev->state, 0);
+    if (c) {
+        c->last_rx = ev->x_root;
+        c->last_ry = ev->y_root;
+        c->last_time = ev->time;
+        if (c->on_mouse) c->on_mouse(c->ctx, 5, (int)ev->x, (int)ev->y, (int)ev->state, 0);
+    }
     return FALSE;
 }
 static GtkWindow *first_toplevel_win(void) {
@@ -332,9 +344,12 @@ void *tomoyo_cap_win_run(
         }
     }
     cap_win_t *previous = overlay;
+    cap_win_t *prev_pin = active_pin;
     if (fullscreen) overlay = c;
+    else active_pin = c;
     gtk_main();
     overlay = previous;
+    active_pin = prev_pin;
     if (c->snap_tick) gtk_widget_remove_tick_callback(c->darea, c->snap_tick);
     gtk_widget_hide(c->win);
     tomoyo_cap_detach_fullscreen_overlay(&wl_ovl);
@@ -370,6 +385,10 @@ void tomoyo_cap_win_resize_top(int w, int h) {
     if (win) gtk_window_resize(win, w, h);
 }
 void tomoyo_cap_win_begin_drag(int btn, int rx, int ry) {
+    if (active_pin && active_pin->win && active_pin->last_time != 0) {
+        gtk_window_begin_move_drag(GTK_WINDOW(active_pin->win), btn, (gint)active_pin->last_rx, (gint)active_pin->last_ry, active_pin->last_time);
+        return;
+    }
     GtkWindow *win = first_toplevel_win();
     if (win) gtk_window_begin_move_drag(win, btn, rx, ry, GDK_CURRENT_TIME);
 }

@@ -63,7 +63,7 @@ impl PinState {
     }
 
     pub(crate) fn copy_primary(&mut self) {
-        if self.ocr.active && self.ocr.has_selection()
+        if self.ocr.has_selection()
             && let Some((txt, has_tabs)) = self.ocr.extract_selected_text()
         {
             copy_text_to_clipboard(&txt);
@@ -134,13 +134,13 @@ impl PinState {
     }
 
     pub(crate) fn toggle_live_ocr(&mut self) {
-        if self.ocr.active && !self.ocr.boxes.is_empty() && self.source_text.is_none() {
+        if self.ocr.active {
             self.ocr.active = false; self.ocr.clear_selection(); self.ocr_hovered = None;
-            self.show_toast("已暂停划选（按 T 恢复）"); return;
+            self.show_toast("已切回拖动模式"); return;
         }
         if !self.ocr.boxes.is_empty() {
             self.ocr.active = true;
-            self.show_toast(format!("原位划选已开启 · {} 处文字", self.ocr.boxes.len())); return;
+            self.show_toast("划选模式已开启 · 再按 T/Esc 退出"); return;
         }
         if self.ocr_rx.is_some() { self.ocr_silent_load = false; self.show_toast("正在识别文字…"); return; }
         let (tx, rx) = std::sync::mpsc::channel();
@@ -165,7 +165,7 @@ impl PinState {
     }
 
     pub(crate) fn start_async_translate(&mut self) {
-        if self.ocr.active && self.ocr.has_selection() && let Some((txt, _)) = self.ocr.extract_selected_text() {
+        if self.ocr.has_selection() && let Some((txt, _)) = self.ocr.extract_selected_text() {
             handoff_text_to_translator(&txt); return;
         }
         if let Some(txt) = &self.source_text { handoff_text_to_translator(txt); return; }

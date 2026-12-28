@@ -87,6 +87,7 @@ mod pin_clipboard;
 mod pin_input;
 #[cfg(windows)]
 mod pin_menu;
+mod pin_ocr_render;
 mod pin_ocr_select;
 #[cfg(windows)]
 mod pin_render;

@@ -132,7 +132,7 @@ pub fn render_text_or_color_pin_card(text: &str, theme: &str, dpi_scale: f32) ->
 
     let line_cnt = trimmed.lines().count().max(1);
     let char_cnt = trimmed.chars().count();
-    let foot_txt = format!("{line_cnt} 行 · {char_cnt} 字 · 划选复制 · Ctrl+C 全文 · 双击收纳");
+    let foot_txt = format!("{line_cnt} 行 · {char_cnt} 字 · 拖动移窗 · 双击/Shift 选字 · T 锁选");
     let body_rect = RECT { left: pad_x, top: pad_top, right: w - pad_x, bottom: pad_top + text_h };
 
     let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
@@ -166,7 +166,7 @@ fn render_color_card(
     let pad = (16.0 * scale).round() as i32;
     let hex_str = format!("#{:02X}{:02X}{:02X}", rgb.0, rgb.1, rgb.2);
     let rgb_str = format!("RGB({}, {}, {})", rgb.0, rgb.1, rgb.2);
-    let hint = "划选/C 复制色值 · 双击收纳";
+    let hint = "拖动移窗 · 双击/C 选色值";
     let card_pal = CardPalette { accent: rgb, ..pal };
 
     let f_big = create_dwrite_font("Cascadia Mono", 19.0 * scale, 600)?;

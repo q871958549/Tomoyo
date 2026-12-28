@@ -61,7 +61,7 @@ impl PinState {
     pub(crate) fn show_context_menu(&mut self, hwnd: HWND) {
         unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
-            let has_sel = self.ocr.active && self.ocr.has_selection();
+            let has_sel = self.ocr.has_selection();
             if has_sel {
                 let _ = AppendMenuW(menu, MF_STRING, CMD_COPY as usize, w!("复制选中文本 (Ctrl+C)"));
                 let _ = AppendMenuW(menu, MF_STRING, CMD_COPY_IMG as usize, w!("复制原图 (PNG+位图)"));
@@ -75,9 +75,9 @@ impl PinState {
             let _ = AppendMenuW(menu, MF_STRING, CMD_COPY_COLOR as usize, w!("复制色值 (C / Shift+C 切格式)"));
             let _ = AppendMenuW(menu, MF_STRING, CMD_SAVE as usize, w!("另存为图片 (Ctrl+S)"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let live_flag = if self.ocr.active { MF_STRING | MF_CHECKED } else { MF_STRING | MF_UNCHECKED };
+            let _ = AppendMenuW(menu, live_flag, CMD_LIVE_OCR as usize, w!("划选文字模式 (T)"));
             if self.source_text.is_none() {
-                let live_flag = if self.ocr.active { MF_STRING | MF_CHECKED } else { MF_STRING | MF_UNCHECKED };
-                let _ = AppendMenuW(menu, live_flag, CMD_LIVE_OCR as usize, w!("贴图原位划选 (T)"));
                 let _ = AppendMenuW(menu, MF_STRING, CMD_SILENT_OCR as usize, w!("静默识别并复制文字 (Shift+O)"));
                 let _ = AppendMenuW(menu, MF_STRING, CMD_OCR_WIN as usize, w!("OCR 识图审校窗 (O)"));
             }
