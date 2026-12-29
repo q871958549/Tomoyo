@@ -260,7 +260,7 @@ unsafe extern "C" fn on_pin_key(ctx: *mut c_void, kv: u32, state: u32) -> c_int 
         0x0029 => st.fit_to_screen(),
         0x0030 | 0xFFB0 if shift => st.fit_to_screen(),
         0x0030 | 0xFFB0 => st.apply_zoom(1.0, None),
-        0xFF55 | 0xFF56 | 0xFF50 | 0xFF57 | 0xFF51 | 0xFF52 | 0xFF53 | 0xFF54 => {
+        0xFF50..=0xFF57 => {
             let page = (st.win_h as f32 / st.scale.max(0.05)).max(1.0);
             let line = (48.0 / st.scale.max(0.05)).max(1.0);
             let (dx, dy) = match kv {

@@ -89,7 +89,7 @@ pub(crate) fn decode_png_bytes_bgra(raw: &[u8]) -> Result<(u32, u32, Vec<u8>), S
         prev.copy_from_slice(row);
         match bpp {
             1 => {
-                for &g in row { bgra.extend_from_slice(&[g, g, g, 255]); }
+                for &g in row.iter() { bgra.extend_from_slice(&[g, g, g, 255]); }
             }
             2 => {
                 for px in row.as_chunks::<2>().0 { bgra.extend_from_slice(&[px[0], px[0], px[0], 255]); }

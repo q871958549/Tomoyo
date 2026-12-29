@@ -315,7 +315,7 @@ void *tomoyo_cap_win_run(
         gtk_widget_set_no_show_all(zero_hb, TRUE);
         gtk_window_set_titlebar(GTK_WINDOW(c->win), zero_hb);
         gtk_window_set_decorated(GTK_WINDOW(c->win), FALSE);
-        gtk_window_set_resizable(GTK_WINDOW(c->win), FALSE);
+        gtk_window_set_resizable(GTK_WINDOW(c->win), !fullscreen);
         gtk_window_set_keep_above(GTK_WINDOW(c->win), TRUE);
         gtk_window_set_skip_taskbar_hint(GTK_WINDOW(c->win), TRUE);
         gtk_window_set_default_size(GTK_WINDOW(c->win), w, h);
