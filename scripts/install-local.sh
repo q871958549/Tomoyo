@@ -60,7 +60,7 @@ if [ -f "$REPO_ROOT/VERSION" ]; then
 elif [ -f "$REPO_ROOT/Cargo.toml" ]; then
   VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$REPO_ROOT/Cargo.toml" | head -n1)"
 fi
-VERSION="${VERSION:-4.1.0}"
+VERSION="${VERSION:-4.1.1}"
 echo "=== Installing Tomoyo v$VERSION ($PROFILE profile) -> $BIN_DIR & $DATA_DIR ==="
 
 # Stop any running Tomoyo instances safely before overwriting binaries

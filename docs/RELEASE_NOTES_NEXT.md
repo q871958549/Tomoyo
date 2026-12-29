@@ -1,4 +1,28 @@
-# Tomoyo v4.1.0
+# Tomoyo v4.1.1
+
+[Windows 与 Linux 下载](https://github.com/q871958549/Tomoyo/releases/tag/v4.1.1) · [本版变更](https://github.com/q871958549/Tomoyo/compare/v4.1.0...v4.1.1)
+
+## 贴图与文字识别
+
+| 操作 | 效果 |
+|---|---|
+| 拖动贴图，按 `M` | 默认拖动窗口。缩成迷你图后再按一次可恢复 |
+| 普通模式下双击 | 关闭贴图。处于文字划选模式时，双击可选词 |
+| 按 `T` 或按住 `Shift` 拖选 | 在贴图里选择文字，按 `Ctrl+C` 复制所选内容 |
+| 按 `Shift+O` | 识别并复制整张图的文字，无需打开审校窗口 |
+| 未选文字时按 `Ctrl+C` 或 `Ctrl+Shift+C` | 分别复制原图或当前缩放视野 |
+
+滚轮连续缩放时合并更新。改进了字符边界与选择范围，精度取决于识别引擎和原图清晰度。Linux 版修复了灰度 PNG 识别模块的编译错误，并允许 GTK 贴图调整窗口大小。全屏截图选区仍保持固定。
+
+## Image pins and OCR
+
+Image pins now favor dragging. Press `M` to toggle thumbnail mode and double-click in normal mode to close. Use `T` or hold `Shift` and drag to select text. `Ctrl+C` copies the selection or the original image. `Ctrl+Shift+C` copies the current view. `Shift+O` recognizes and copies all text without opening the OCR editor.
+
+This release improves character bounds and coalesces rapid zoom updates. It also fixes grayscale PNG compilation on Linux and allows GTK image pins to resize independently of the full-screen capture overlay.
+
+---
+
+## Previous release · Tomoyo v4.1.0
 
 [Download for Windows and Linux](https://github.com/q871958549/Tomoyo/releases/tag/v4.1.0) · [Changes since v4.0.1](https://github.com/q871958549/Tomoyo/compare/v4.0.1...v4.1.0)
 

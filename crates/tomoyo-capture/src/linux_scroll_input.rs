@@ -39,8 +39,10 @@ pub(crate) fn log_scroll_event(msg: &str) {
         .open(logs_dir().join("capture_scroll.log"))
     {
         use std::io::Write;
-        let ts = chrono::Local::now().format("%H:%M:%S");
-        let _ = writeln!(f, "[{ts}] {msg}");
+        // Reuse the local clock used for screenshot filenames (YYYYMMDD_HHMMSS).
+        let stamp = crate::export::local_timestamp_compact(false);
+        let time = stamp.get(9..15).filter(|s| s.is_ascii()).unwrap_or("000000");
+        let _ = writeln!(f, "[{}:{}:{}] {msg}", &time[..2], &time[2..4], &time[4..]);
     }
 }
 

@@ -79,7 +79,7 @@ jobs:
       - name: Stage Linux x86_64 Suite Bundle, SHA-256 & Packaging Manifests
         run: |
           tag="${GITHUB_REF_NAME:-}"
-          case "$tag" in v*) ;; *) tag="v4.1.0" ;; esac
+          case "$tag" in v*) ;; *) tag="v4.1.1" ;; esac
           rm -rf dist/out dist/manifests
           mkdir -p dist/out dist/manifests
 
@@ -139,7 +139,7 @@ jobs:
       - name: Stage Linux ARM64 Suite Bundle & SHA-256
         run: |
           tag="${GITHUB_REF_NAME:-}"
-          case "$tag" in v*) ;; *) tag="v4.1.0" ;; esac
+          case "$tag" in v*) ;; *) tag="v4.1.1" ;; esac
           rm -rf dist/out
           mkdir -p dist/out
           tgz="dist/out/Tomoyo-${tag}-linux-arm64.tar.gz"
@@ -211,7 +211,7 @@ jobs:
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
-          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { "v4.1.0" }
+          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { "v4.1.1" }
           $ver = $tag.TrimStart("v")
           $stage = "dist/stage"
           Remove-Item -Recurse -Force $stage, "dist/out", "dist/manifests" -ErrorAction SilentlyContinue
@@ -337,7 +337,7 @@ jobs:
       - name: Package Windows ARM64 Portable ZIP & SHA-256
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { "v4.1.0" }
+          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { "v4.1.1" }
           $stage = "dist/stage-arm64"
           Remove-Item -Recurse -Force $stage, "dist/out" -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force -Path $stage, "$stage/assets/fonts", "$stage/assets/plugin-icons", "$stage/registry", "dist/out" | Out-Null

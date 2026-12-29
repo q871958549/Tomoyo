@@ -11,7 +11,7 @@
   <a href="https://q871958549.github.io/Tomoyo/">Website</a> ·
   <a href="https://github.com/q871958549/Tomoyo/actions/workflows/ci.yml"><img src="https://github.com/q871958549/Tomoyo/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue.svg" alt="License" /></a>
-  <img src="https://img.shields.io/badge/version-v4.1.0-7c6af7.svg" alt="Version v4.1.0" />
+  <img src="https://img.shields.io/badge/version-v4.1.1-7c6af7.svg" alt="Version v4.1.1" />
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20(Wayland%2FX11)-1793D1.svg" alt="Windows & Linux" />
 </p>
 
@@ -19,9 +19,13 @@
 
 ---
 
-## What’s new in v4.1.0
+## What’s new in v4.1.1
 
-[Download v4.1.0](https://github.com/q871958549/Tomoyo/releases/tag/v4.1.0) · [Release notes](docs/RELEASE_NOTES_NEXT.md)
+[Download v4.1.1](https://github.com/q871958549/Tomoyo/releases/tag/v4.1.1) · [Release notes](docs/RELEASE_NOTES_NEXT.md)
+
+- Drag an image pin to move it. Press `M` to switch to a thumbnail and back, or double-click in normal mode to close it.
+- Press `T` for text selection, or hold `Shift` and drag. Use `Ctrl+C` to copy selected text. Press `Shift+O` to recognize and copy all text in the image.
+- With no text selected, `Ctrl+C` copies the original image and `Ctrl+Shift+C` copies the current view.
 
 - Search Settings for a shortcut or its current binding and press Enter to focus the control. Right-click a tool under More in the capture toolbar to keep it visible.
 - Add **Capture text and open translator** and enter `flow shotzh` in the launcher. Copy the source, copy a translation or save a note. Press `Ctrl+Shift+Enter` to copy the preferred translation once it arrives. Newer clipboard content is preserved.

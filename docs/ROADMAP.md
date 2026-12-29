@@ -4,7 +4,7 @@
 
 | 已发布 | 本版重点 | 仍需验证 |
 |---|---|---|
-| [v4.1.0](https://github.com/q871958549/Tomoyo/releases/tag/v4.1.0) | [截图翻译保护、设置直达、远控状态、长截图提示和工作流预览](RELEASE_NOTES_NEXT.md) | Windows 实机、多屏混合缩放、RustDesk 双机收键与重连 |
+| [v4.1.1](https://github.com/q871958549/Tomoyo/releases/tag/v4.1.1) | [贴图缩放、迷你缩略图、文字划选、Linux 兼容修复](RELEASE_NOTES_NEXT.md) | 不同引擎的字符定位、混合缩放多屏和远程桌面交互 |
 
 下文阶段号用于归类研发方向。阶段内的实现、自动化检查和正式发布分开记录。发布范围以对应版本的发布说明为准。
 

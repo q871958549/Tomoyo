@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="4.1.0"
+VERSION="4.1.1"
 BIN_PATH="target/release/tomoyo"
 OUT_DIR="dist/macos"
 CHECK_ONLY=0

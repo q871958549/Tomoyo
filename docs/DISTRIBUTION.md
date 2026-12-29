@@ -1,12 +1,12 @@
 # Tomoyo Launcher 分发与软件供应链信任指南 (Distribution & Supply-Chain Trust)
 
-本文档汇总 Tomoyo Launcher（当前版本 **`v4.1.0`**，**Protocol v3**）的官方分发通道、4 个公开 Rust Crate 流水线、SLSA 构建溯源校验以及开源代码签名接入规范。
+本文档汇总 Tomoyo Launcher（当前版本 **`v4.1.1`**，**Protocol v3**）的官方分发通道、4 个公开 Rust Crate 流水线、SLSA 构建溯源校验以及开源代码签名接入规范。
 
 ---
 
 ## 1. SLSA 构建溯源与 SHA-256 校验（已内置）
 
-[v4.1.0 下载页](https://github.com/q871958549/Tomoyo/releases/tag/v4.1.0) 提供五个安装包和统一的 `SHA256SUMS.txt`。
+[v4.1.1 下载页](https://github.com/q871958549/Tomoyo/releases/tag/v4.1.1) 提供五个安装包和统一的 `SHA256SUMS.txt`。
 
 | 系统 | 下载内容 |
 |---|---|
@@ -23,7 +23,7 @@
 用户可在安装前通过 GitHub CLI 一键核验二进制是否 100% 由公开源码在 GitHub Actions 官方流水线构建：
 
 ```powershell
-gh attestation verify Tomoyo-v4.1.0-windows-x64-setup.exe -R q871958549/Tomoyo
+gh attestation verify Tomoyo-v4.1.1-windows-x64-setup.exe -R q871958549/Tomoyo
 ```
 
 ---
@@ -34,8 +34,8 @@ gh attestation verify Tomoyo-v4.1.0-windows-x64-setup.exe -R q871958549/Tomoyo
 
 ```powershell
 wingetcreate update TomoyoContributors.Tomoyo `
-  --version 4.1.0 `
-  --urls "https://github.com/q871958549/Tomoyo/releases/download/v4.1.0/Tomoyo-v4.1.0-windows-x64-setup.exe" `
+  --version 4.1.1 `
+  --urls "https://github.com/q871958549/Tomoyo/releases/download/v4.1.1/Tomoyo-v4.1.1-windows-x64-setup.exe" `
   --submit
 ```
 
