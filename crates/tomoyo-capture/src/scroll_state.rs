@@ -180,15 +180,34 @@ impl ScrollState {
             }
             HudCmd::Save => {
                 set_scroll_key_hook_paused(true);
-                unsafe { let _ = KillTimer(Some(hwnd), TIMER_CAPTURE); let _ = ShowWindow(hwnd, SW_HIDE); }
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), TIMER_CAPTURE);
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                    let _ = ShowWindow(self.frame_hwnd, SW_HIDE);
+                }
                 if let Some(path) = prompt_save_image_path(None, &self.save_dir) {
-                    let _ = save_bgra_by_path(&path, self.canvas.width, self.canvas.height, &self.canvas.bgra);
+                    if let Err(e) = save_bgra_by_path(&path, self.canvas.width, self.canvas.height, &self.canvas.bgra) {
+                        log_scroll_event(&format!("save failed: {e}"));
+                        set_scroll_key_hook_paused(false);
+                        self.status_hint = "保存失败，请重试";
+                        unsafe {
+                            let _ = ShowWindow(self.frame_hwnd, SW_SHOWNOACTIVATE);
+                            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                            let _ = SetTimer(Some(hwnd), TIMER_CAPTURE, TIMER_INTERVAL_MS, None);
+                            let _ = InvalidateRect(Some(hwnd), None, false);
+                        }
+                        return;
+                    }
                     let _ = copy_bgra_to_clipboard(self.canvas.width, self.canvas.height, &self.canvas.bgra);
                     self.outcome = Some(ScrollOutcome::Done);
                     unsafe { let _ = DestroyWindow(hwnd); }
                 } else {
                     set_scroll_key_hook_paused(false);
-                    unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); let _ = SetTimer(Some(hwnd), TIMER_CAPTURE, TIMER_INTERVAL_MS, None); }
+                    unsafe {
+                        let _ = ShowWindow(self.frame_hwnd, SW_SHOWNOACTIVATE);
+                        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                        let _ = SetTimer(Some(hwnd), TIMER_CAPTURE, TIMER_INTERVAL_MS, None);
+                    }
                 }
                 return;
             }

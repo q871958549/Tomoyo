@@ -26,6 +26,7 @@
     history: HistItem[];
     query?: string;
     clearArmed: boolean;
+    activeIdx?: number;
     onClearHistory: () => void;
     onDeleteWord: (word: string) => void;
     onLoadEntry: (text: string, targetLang: string) => void;
@@ -39,6 +40,7 @@
     history,
     query = $bindable(''),
     clearArmed,
+    activeIdx = 0,
     onClearHistory,
     onDeleteWord,
     onLoadEntry,
@@ -82,12 +84,13 @@
   </div>
   <div class="drawer-list">
     {#if mode === 'wordbook'}
-      {#each filteredWords as w}
+      {#each filteredWords as w, i}
         <div
           role="button"
           tabindex="0"
           aria-label={`${wbPick(lang, '载入生词', 'Load word')} ${w.word}`}
           class="d-card"
+          class:is-active={i === activeIdx}
           onclick={() => onLoadEntry(w.word, 'auto')}
           onkeydown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onLoadEntry(w.word, 'auto'); } }}
         >
@@ -108,12 +111,13 @@
         </div>
       {/each}
     {:else}
-      {#each filteredHist as h}
+      {#each filteredHist as h, i}
         <div
           role="button"
           tabindex="0"
           aria-label={`${wbPick(lang, '载入历史', 'Load history')} ${h.source}`}
           class="d-card"
+          class:is-active={i === activeIdx}
           onclick={() => onLoadEntry(h.source, h.target_lang || 'auto')}
           onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onLoadEntry(h.source, h.target_lang || 'auto'); } }}
         >
@@ -145,7 +149,7 @@
     background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
     padding: 8px 10px; cursor: pointer; transition: border-color 0.12s ease;
   }
-  .d-card:hover { border-color: var(--accent); }
+  .d-card:hover, .d-card.is-active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
   .d-src { font-weight: 500; font-size: 12.5px; word-break: break-word; }
   .d-tr { font-size: 12px; color: var(--muted); margin-top: 3px; word-break: break-word; }
   .d-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 5px; font-size: 11px; color: var(--muted); }

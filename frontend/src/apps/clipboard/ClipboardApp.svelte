@@ -156,6 +156,26 @@
     toast = singleLine ? wbPick(lang, '✓ 已复制单行纯文本', '✓ Copied as single line') : wbPick(lang, '✓ 已复制到剪贴板', '✓ Copied to clipboard');
   }
 
+  function pasteItem(it: ClipItem | null) {
+    if (!it) return;
+    if (it.kind === 'image' && it.image_path) {
+      postHost({ cmd: 'copy_image', path: it.image_path, paste: true });
+      toast = wbPick(lang, '✓ 正在贴回图片…', '✓ Pasting image…');
+      return;
+    }
+    if (it.kind === 'files') {
+      const paths = it.files?.length ? it.files : (it.text || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      if (paths.length) {
+        postHost({ cmd: 'copy_files', paths, paste: true });
+        toast = wbPick(lang, `✓ 正在贴回 ${paths.length} 个文件…`, `✓ Pasting ${paths.length} files…`);
+        return;
+      }
+    }
+    const txt = it.key === current?.key ? draftText : (it.text || '');
+    postHost({ cmd: 'copy_and_paste', text: txt });
+    toast = wbPick(lang, '✓ 已贴回原窗口', '✓ Pasted back');
+  }
+
   function translateItem(it: ClipItem | null) {
     if (!it || it.kind !== 'text') return;
     const txt = (it.key === current?.key ? draftText : (it.text || '')).trim();
@@ -206,6 +226,8 @@
       const mod = e.ctrlKey || e.metaKey;
       if (!importOpen && shouldFocusSearchShortcut(e)) {
         e.preventDefault(); searchEl?.focus(); searchEl?.select();
+      } else if (mod && e.key === 'Enter' && !importOpen && current) {
+        e.preventDefault(); pasteItem(current);
       } else if (mod && e.key.toLowerCase() === 's') {
         e.preventDefault(); saveDetail();
       } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'c' && !isTextEntryTarget(target) && !window.getSelection()?.toString() && !importOpen && current) {
@@ -220,7 +242,7 @@
         const delta = e.key === 'ArrowDown' ? 1 : -1;
         selectedKey = items[curIdx < 0 ? 0 : (curIdx + delta + items.length) % items.length].key;
         document.querySelector(`[data-clip-key="${CSS.escape(selectedKey)}"]`)?.scrollIntoView({ block: 'nearest' });
-      } else if (e.key === 'Enter' && !inTextarea && !inOtherInput && !importOpen && current) {
+      } else if (e.key === 'Enter' && !e.defaultPrevented && !inTextarea && !inOtherInput && !importOpen && current) {
         e.preventDefault(); copyItem(current, false);
       } else if (e.key === 'Escape' && !e.defaultPrevented) {
         if (ctx.open) ctx.open = false;
@@ -293,7 +315,7 @@
       {lang} {current} bind:draftText bind:draftTag bind:draftNote
       deleteArmed={Boolean(current && deleteArmedKey === current.key)}
       {previewCache} fmtTime={fmtClipTime}
-      onCopy={copyItem} onTranslate={translateItem} onPinDesktop={(it) => void pinDesktop(it)}
+      onCopy={copyItem} onPaste={pasteItem} onTranslate={translateItem} onPinDesktop={(it) => void pinDesktop(it)}
       onTogglePin={(k) => void runMutation('toggle_pin', { id_key: k })}
       onDelete={requestDelete} onSave={saveDetail}
     />
@@ -308,6 +330,7 @@
     const it = ctx.item;
     if (!it) return;
     if (id === 'copy') copyItem(it, false);
+    else if (id === 'paste') pasteItem(it);
     else if (id === 'copy_path') { postHost({ cmd: 'copy_text', text: it.image_path || it.text || '' }); toast = wbPick(lang, '✓ 已复制路径文本', '✓ Copied file path'); }
     else if (id === 'single') copyItem(it, true);
     else if (id === 'translate') translateItem(it);

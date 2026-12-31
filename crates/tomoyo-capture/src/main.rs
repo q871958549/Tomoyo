@@ -211,7 +211,7 @@ fn run_windows_main() {
                 .ok()
                 .or_else(|| tomoyo_core::image_master::decode_master_bgra(img_path).ok());
             if let Some((w, h, bgra)) = loaded {
-                let _ = run_pin_window(w, h, bgra, 120, 120);
+                let _ = run_pin_window(w, h, bgra, i32::MIN, i32::MIN);
             }
         }
         return;
@@ -319,7 +319,7 @@ fn run_windows_main() {
             .ok()
             .or_else(|| tomoyo_core::image_master::decode_master_bgra(img_path).ok());
         if let Some((w, h, bgra)) = loaded {
-            run_pin_window(w, h, bgra, 120, 120);
+            run_pin_window(w, h, bgra, i32::MIN, i32::MIN);
         }
         return;
     }

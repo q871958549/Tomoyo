@@ -92,7 +92,7 @@ impl AppShell {
         } else {
             // Disk / image preview resolves asynchronously off the UI thread.
             self.cached_preview_id = None;
-            self.cached_preview = None;
+            self.cached_preview = Some(crate::preview_loader::pending_preview_placeholder(item, self.lang));
         }
     }
 

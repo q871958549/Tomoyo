@@ -17,8 +17,8 @@ pub enum HostMessage {
     ClipboardGuard { req_id: String },
     SaveResultNote { req_id: String, text: String },
     CopyAndPaste { text: String },
-    CopyImage { path: String },
-    CopyFiles { paths: Vec<String> },
+    CopyImage { path: String, #[serde(default)] paste: bool },
+    CopyFiles { paths: Vec<String>, #[serde(default)] paste: bool },
     OpenExternal { url: String },
     OpenPath { path: String },
     DbPut { id: String, doc: Value },
@@ -130,13 +130,13 @@ pub fn handle_host_message(raw: &str, db: &mut PluginDb, notify_hwnd: Option<isi
             if result_actions::copy(&text, None) != "copied" { return HostAction::default(); }
             HostAction { should_close: true, paste_after_close: true, ..Default::default() }
         }
-        HostMessage::CopyImage { path } => {
-            crate::bridge_clip::set_clipboard_image_from_png(&path);
-            HostAction::default()
+        HostMessage::CopyImage { path, paste } => {
+            let ok = crate::bridge_clip::set_clipboard_image_from_png(&path);
+            HostAction { should_close: paste && ok, paste_after_close: paste && ok, ..Default::default() }
         }
-        HostMessage::CopyFiles { paths } => {
-            crate::bridge_clip::set_clipboard_files(&paths);
-            HostAction::default()
+        HostMessage::CopyFiles { paths, paste } => {
+            let ok = crate::bridge_clip::set_clipboard_files(&paths);
+            HostAction { should_close: paste && ok, paste_after_close: paste && ok, ..Default::default() }
         }
         HostMessage::OpenExternal { url } => {
             if tomoyo_core::is_safe_http_url(&url) { shell_open(&url); }

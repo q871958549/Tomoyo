@@ -30,7 +30,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
     KEYEVENTF_KEYUP, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_MOVE, MOUSEEVENTF_WHEEL, MOUSEINPUT,
-    VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
+    VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_MENU, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DefWindowProcW, GetClientRect, GetCursorPos, GetWindowLongPtrW, PostMessageW,
@@ -339,12 +339,15 @@ unsafe extern "system" fn scroll_ll_kbd_proc(code: i32, wparam: WPARAM, lparam: 
         let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         if (kb.flags.0 & LLKHF_INJECTED.0) == 0 {
             let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 };
+            let alt = unsafe { GetAsyncKeyState(VK_MENU.0 as i32) < 0 };
+            let shift = unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) < 0 };
+            let plain = !ctrl && !alt && !shift;
             let cmd = match kb.vkCode as u16 {
-                v if v == VK_ESCAPE.0 => Some(HudCmd::Cancel),
-                v if v == VK_RETURN.0 => Some(HudCmd::Copy),
-                v if v == VK_SPACE.0 => Some(HudCmd::ToggleAuto),
-                v if ctrl && v == b'Z' as u16 => Some(HudCmd::Undo),
-                v if ctrl && v == b'S' as u16 => Some(HudCmd::Save),
+                v if plain && v == VK_ESCAPE.0 => Some(HudCmd::Cancel),
+                v if plain && v == VK_RETURN.0 => Some(HudCmd::Copy),
+                v if plain && v == VK_SPACE.0 => Some(HudCmd::ToggleAuto),
+                v if ctrl && !alt && !shift && v == b'Z' as u16 => Some(HudCmd::Undo),
+                v if ctrl && !alt && !shift && v == b'S' as u16 => Some(HudCmd::Save),
                 _ => None,
             };
             if let Some(c) = cmd {

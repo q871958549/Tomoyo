@@ -1,7 +1,8 @@
 //! Parallel multi-engine translation adapters (Google, MyMemory+Youdao, DeepL, OpenAI, Ollama).
 
 use crate::engines_llm::{run_deepl, run_ollama, run_openai};
-use crate::http_curl::{http_get, http_get_with_headers, url_encode_component};
+use crate::http_curl::{http_get_with_headers, url_encode_component};
+use crate::mymemory::run_mymemory;
 use crate::store::{TranslateRuntimeConfig, TranslateStore};
 use crate::style_prompt::{normalize_style, style_label_zh};
 use serde::{Deserialize, Serialize};
@@ -188,123 +189,7 @@ fn parse_google_response(raw: &str) -> Result<EngineOk, String> {
     Ok(EngineOk { text: translated, detected, phonetic: None, dict: None })
 }
 
-fn guess_mymemory_src(text: &str, mm_dst: &str) -> &'static str {
-    let mut has_cjk = false;
-    for ch in text.chars() {
-        match ch {
-            '\u{3040}'..='\u{30FF}' => return "ja",
-            '\u{AC00}'..='\u{D7AF}' | '\u{1100}'..='\u{11FF}' => return "ko",
-            '\u{0400}'..='\u{04FF}' => return "ru",
-            '\u{4E00}'..='\u{9FFF}' => has_cjk = true,
-            _ => {}
-        }
-    }
-    let mut guess = if has_cjk { "zh-CN" } else { "en" };
-    if guess == mm_dst {
-        guess = if mm_dst == "en" { "zh-CN" } else { "en" };
-    }
-    guess
-}
-
-fn run_mymemory(text: &str, src: &str, dst: &str) -> Result<EngineOk, String> {
-    let mm_dst = map_mymemory_lang(dst);
-    let mm_src = if src.is_empty() || src == "auto" {
-        guess_mymemory_src(text, mm_dst)
-    } else {
-        map_mymemory_lang(src)
-    };
-    let clipped: String = text.chars().take(480).collect();
-    let url = format!(
-        "https://api.mymemory.translated.net/get?q={}&langpair={}|{}",
-        url_encode_component(&clipped),
-        mm_src,
-        mm_dst
-    );
-    let resp = http_get(&url, 8000, 128 * 1024)?;
-    if resp.status_code != 200 {
-        return Err(format!("MyMemory HTTP {}", resp.status_code));
-    }
-    let v: serde_json::Value = serde_json::from_str(&resp.text_lossy()).map_err(|e| format!("JSON 解析失败: {e}"))?;
-    let translated = v
-        .pointer("/responseData/translatedText")
-        .and_then(|s| s.as_str())
-        .ok_or("MyMemory 缺少译文")?
-        .to_string();
-
-    let (phonetic, dict) = maybe_lookup_en_word(text);
-    Ok(EngineOk { text: translated, detected: Some(mm_src.into()), phonetic, dict })
-}
-
-fn maybe_lookup_en_word(text: &str) -> (Option<String>, Option<String>) {
-    let w = text.trim();
-    if w.is_empty() || w.len() > 28 || !w.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-') {
-        return (None, None);
-    }
-    if let Some(yd) = lookup_youdao_ec(w) {
-        return yd;
-    }
-    let url = format!("https://api.dictionaryapi.dev/api/v2/entries/en/{}", w.to_ascii_lowercase());
-    let Ok(resp) = http_get(&url, 2200, 64 * 1024) else { return (None, None) };
-    if resp.status_code != 200 {
-        return (None, None);
-    }
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&resp.text_lossy()) else {
-        return (None, None);
-    };
-    let Some(entry) = v.as_array().and_then(|a| a.first()) else { return (None, None) };
-    let phonetic = entry.get("phonetic").and_then(|s| s.as_str()).map(String::from).or_else(|| {
-        entry
-            .get("phonetics")
-            .and_then(|p| p.as_array())
-            .and_then(|a| a.iter().find_map(|x| x.get("text").and_then(|s| s.as_str())))
-            .map(String::from)
-    });
-    let mut defs = Vec::new();
-    if let Some(meanings) = entry.get("meanings").and_then(|m| m.as_array()) {
-        for m in meanings.iter().take(3) {
-            let pos = m.get("partOfSpeech").and_then(|s| s.as_str()).unwrap_or("");
-            if let Some(def) = m.pointer("/definitions/0/definition").and_then(|s| s.as_str()) {
-                defs.push(format!("[{pos}] {def}"));
-            }
-        }
-    }
-    (phonetic, (!defs.is_empty()).then(|| defs.join("\n")))
-}
-
-fn lookup_youdao_ec(word: &str) -> Option<(Option<String>, Option<String>)> {
-    let url = format!(
-        "https://dict.youdao.com/jsonapi?q={}&dicts=%7B%22count%22%3A1%2C%22dicts%22%3A%5B%5B%22ec%22%5D%5D%7D",
-        url_encode_component(&word.to_ascii_lowercase())
-    );
-    let resp = http_get(&url, 2200, 64 * 1024).ok()?;
-    if resp.status_code != 200 {
-        return None;
-    }
-    let v: serde_json::Value = serde_json::from_str(&resp.text_lossy()).ok()?;
-    let simple = v.pointer("/simple/word/0");
-    let us = simple.and_then(|w| w.get("usphone")).and_then(|s| s.as_str()).filter(|s| !s.is_empty());
-    let uk = simple.and_then(|w| w.get("ukphone")).and_then(|s| s.as_str()).filter(|s| !s.is_empty());
-    let phonetic = match (us, uk) {
-        (Some(u), Some(k)) if u != k => Some(format!("US /{u}/ · UK /{k}/")),
-        (Some(u), _) => Some(format!("/{u}/")),
-        (None, Some(k)) => Some(format!("UK /{k}/")),
-        _ => None,
-    };
-    let mut defs = Vec::new();
-    if let Some(trs) = v.pointer("/ec/word/0/trs").and_then(|x| x.as_array()) {
-        for item in trs.iter().take(4) {
-            if let Some(line) = item.pointer("/tr/0/l/i/0").and_then(|s| s.as_str()) {
-                defs.push(line.to_string());
-            }
-        }
-    }
-    if phonetic.is_none() && defs.is_empty() {
-        return None;
-    }
-    Some((phonetic, (!defs.is_empty()).then(|| defs.join("\n"))))
-}
-
-fn map_mymemory_lang(code: &str) -> &'static str {
+pub(crate) fn map_mymemory_lang(code: &str) -> &'static str {
     match code {
         "zh-Hans" | "zh" | "zh-CN" => "zh-CN",
         "ja" => "ja",
@@ -326,8 +211,5 @@ mod tests {
         let parsed = parse_google_response(r#"[[["你好","Hello",null,null,10]],null,"en"]"#).unwrap();
         assert_eq!(parsed.text, "你好");
         assert_eq!(parsed.detected.as_deref(), Some("en"));
-        assert_eq!(guess_mymemory_src("こんにちは", "zh-CN"), "ja");
-        assert_eq!(guess_mymemory_src("안녕하세요", "en"), "ko");
-        assert_eq!(guess_mymemory_src("中文测试", "en"), "zh-CN");
     }
 }

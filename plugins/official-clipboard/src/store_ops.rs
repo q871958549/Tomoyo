@@ -157,6 +157,7 @@ impl ClipboardStore {
             0
         };
         self.reload_from_db();
+        export_pinned_clips_mirror(self.db.as_ref());
         Ok(imported)
     }
 

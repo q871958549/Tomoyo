@@ -59,10 +59,13 @@ pub fn pack_query2w_payload(
         search_flags |= EVERYTHING_IPC_REGEX;
     }
 
-    let request_flags = EVERYTHING_IPC_QUERY2_REQUEST_NAME
-        | EVERYTHING_IPC_QUERY2_REQUEST_PATH
-        | EVERYTHING_IPC_QUERY2_REQUEST_SIZE
-        | EVERYTHING_IPC_QUERY2_REQUEST_DATE_MODIFIED;
+    let mut request_flags = EVERYTHING_IPC_QUERY2_REQUEST_NAME | EVERYTHING_IPC_QUERY2_REQUEST_PATH;
+    if opts.include_size {
+        request_flags |= EVERYTHING_IPC_QUERY2_REQUEST_SIZE;
+    }
+    if opts.include_date_modified {
+        request_flags |= EVERYTHING_IPC_QUERY2_REQUEST_DATE_MODIFIED;
+    }
 
     let wide: Vec<u16> = search.encode_utf16().chain(std::iter::once(0)).collect();
     let mut payload = Vec::with_capacity(28 + wide.len() * 2);

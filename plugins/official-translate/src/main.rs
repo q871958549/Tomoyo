@@ -8,6 +8,7 @@ mod cli_mode;
 mod engines;
 mod engines_llm;
 mod http_curl;
+mod mymemory;
 mod store;
 mod style_prompt;
 

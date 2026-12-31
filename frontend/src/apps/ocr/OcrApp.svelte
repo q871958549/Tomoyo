@@ -215,7 +215,7 @@
   });
 </script>
 
-<div class="wb-shell">
+<div class="wb-shell" role="presentation" onclick={(e) => { if (moreToolsOpen && !(e.target as HTMLElement | null)?.closest?.('.more-wrap')) moreToolsOpen = false; }}>
   <header class="wb-head">
     <div class="ocr-meta" title={`${boot.lang_tag || 'OCR'} · ${dimsLabel} · ${boot.elapsed_ms || 0} ms`}>
       <strong>{wbPick(lang, 'OCR 审校与编辑', 'OCR Review & Edit')}</strong>

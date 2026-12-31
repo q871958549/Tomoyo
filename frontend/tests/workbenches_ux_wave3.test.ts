@@ -96,7 +96,7 @@ describe('Stage 3: Five Workbenches Dynamic Footer, Keyboard Routing & Progressi
 
       // Empty states omit invalid primary/copy/delete actions
       expect(cbEmpty.some((h) => h.id === 'copy' || h.id === 'delete')).toBe(false);
-      expect(cbPopulated.map((h) => h.id)).toEqual(['copy', 'search', 'delete', 'esc']);
+      expect(cbPopulated.map((h) => h.id)).toEqual(['paste', 'search', 'delete', 'esc']);
       expect(trEmpty.some((h) => h.id === 'copy' || h.id === 'translate')).toBe(false);
       expect(trReady.some((h) => h.id === 'copy')).toBe(true);
       expect(ntEmpty.some((h) => h.id === 'delete' || h.id === 'paste')).toBe(false);

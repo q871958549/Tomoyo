@@ -257,7 +257,12 @@ impl PinState {
             1 => self.copy_primary(),
             10 => if self.source_text.is_some() { self.copy_full_image(); } else { self.copy_current_view(); },
             11 => self.copy_color(false),
-            2 => if let Some(dest) = prompt_save_image_path(&self.save_dir) { let _ = save_bgra_by_path(&dest, self.w, self.h, &self.bgra); },
+            2 => if let Some(dest) = prompt_save_image_path(&self.save_dir) {
+                match save_bgra_by_path(&dest, self.w, self.h, &self.bgra) {
+                    Ok(()) => { self.trigger_flash(); self.show_toast("✓ 已保存图片"); }
+                    Err(e) => self.show_toast(format!("保存失败: {e}")),
+                }
+            },
             3 => { let _ = handoff_to_ocr_or_translate(self.w, self.h, &self.bgra, false); }
             4 => self.start_async_translate(),
             5 => { if self.click_through { self.toggle_click_through(); } self.opacity = 1.0; unsafe { tomoyo_cap_pin_set_opacity(1.0); } self.apply_zoom(1.0, None); }

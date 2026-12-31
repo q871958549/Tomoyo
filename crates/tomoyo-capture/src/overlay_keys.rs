@@ -35,7 +35,23 @@ pub fn handle_key_down(st: &mut OverlayState, hwnd: HWND, vk: u16) {
     let shift = unsafe { (GetKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0 };
 
     if vk == VK_ESCAPE.0 {
-        st.execute_action(hwnd, ToolbarCmd::Cancel);
+        if st.cancel_text_if_open(hwnd) || st.stack.selected.take().is_some() {
+            unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+        } else if st.sel.is_some() {
+            st.sel = None;
+            st.stack = Default::default();
+            st.tool = crate::annotate::ToolKind::Select;
+            st.record_open = st.mode == crate::overlay::CaptureMode::Record;
+            st.toolbar_expanded = st.record_open;
+            let now_ms = st.now_ms();
+            st.snap_motion.reset_at(&mut st.snap_ctx, &st.snap, st.cursor.0, st.cursor.1, now_ms);
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(hwnd), crate::overlay::TIMER_SNAP_MOTION);
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+        } else {
+            st.execute_action(hwnd, ToolbarCmd::Cancel);
+        }
     } else if vk == VK_TAB.0 && st.sel.is_none() {
         let now_ms = st.now_ms();
         let tick = st.snap_motion.on_cycle_next(&mut st.snap_ctx, &st.snap, st.cursor.0, st.cursor.1, now_ms);

@@ -373,7 +373,7 @@ fn run_pin_window_inner(
     } else {
         let (sc, w, h) = pin_view::fit_pin(width, height, mw, mh);
         let (can_x, can_y) = pin_view::can_scroll(width, height, sc, w, h);
-        let (cx, cy) = clamp_pin_pos(sx, sy, (w, h), (mx, my, mw, mh));
+        let (cx, cy) = crate::linux_pin_wm::resolve_auto_pin_pos(sx, sy, (w, h), (mx, my, mw, mh));
         (sc, w, h, cx, cy, 0.0, 0.0, can_x || can_y, cap.pin_opacity.clamp(30, 100) as f64 / 100.0)
     };
     let ocr = if !text_boxes.is_empty() {

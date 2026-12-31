@@ -147,13 +147,17 @@ impl PinState {
         }
     }
 
-    pub(crate) fn save_image_interactive(&self, hwnd: HWND) {
+    pub(crate) fn save_image_interactive(&mut self, hwnd: HWND) {
         let top = |z| unsafe { let _ = SetWindowPos(hwnd, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); };
         if self.topmost { top(HWND_NOTOPMOST); }
-        if let Some(path) = prompt_save_image_path(Some(hwnd), &self.save_dir) {
-            let _ = save_bgra_by_path(&path, self.img_w, self.img_h, &self.bgra);
-        }
+        let res = prompt_save_image_path(Some(hwnd), &self.save_dir)
+            .map(|path| save_bgra_by_path(&path, self.img_w, self.img_h, &self.bgra));
         if self.topmost { top(HWND_TOPMOST); }
+        match res {
+            Some(Ok(())) => { self.trigger_copy_flash(hwnd); self.show_toast(hwnd, "✓ 已保存图片"); }
+            Some(Err(e)) => self.show_toast(hwnd, format!("保存失败: {e}")),
+            None => {}
+        }
     }
 
     pub(crate) fn scroll_by(&mut self, hwnd: HWND, dx: f32, dy: f32) {

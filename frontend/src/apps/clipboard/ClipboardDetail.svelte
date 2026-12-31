@@ -16,6 +16,7 @@
     previewCache: Record<string, string>;
     fmtTime: (ts: number) => string;
     onCopy: (item: ClipItem, singleLine: boolean) => void;
+    onPaste?: (item: ClipItem) => void;
     onTranslate: (item: ClipItem) => void;
     onPinDesktop: (item: ClipItem) => void;
     onTogglePin: (key: string) => void;
@@ -26,7 +27,7 @@
   let {
     lang = 'zh',
     current, draftText = $bindable(), draftTag = $bindable(), draftNote = $bindable(),
-    deleteArmed, previewCache, fmtTime, onCopy, onTranslate, onPinDesktop, onTogglePin, onDelete, onSave,
+    deleteArmed, previewCache, fmtTime, onCopy, onPaste, onTranslate, onPinDesktop, onTogglePin, onDelete, onSave,
   }: Props = $props();
 
   let targetPath = $derived.by(() => {
@@ -62,6 +63,11 @@
         <Button variant="primary" size="sm" onclick={() => onCopy(current, false)}>
           <Copy size={13} />{wbPick(lang, '复制', 'Copy')}
         </Button>
+        {#if onPaste}
+          <Button variant="secondary" size="sm" onclick={() => onPaste(current)} title="Ctrl+Enter">
+            {wbPick(lang, '贴回', 'Paste')}
+          </Button>
+        {/if}
         {#if current.kind !== 'image'}
           <Button variant="secondary" size="sm" onclick={() => onCopy(current, true)}>
             <WrapText size={13} />{wbPick(lang, '单行', 'Single line')}

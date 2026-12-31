@@ -207,7 +207,7 @@ pub unsafe extern "C" fn on_key_cb(ctx: *mut c_void, keyval: u32, state: u32) ->
             } else if !st.results.is_empty() {
                 st.selected = if up { (st.selected + st.results.len() - 1) % st.results.len() } else { (st.selected + 1) % st.results.len() };
                 st.ensure_selected_visible();
-                st.refresh_selected_preview();
+                st.refresh_selected_preview(); st.resize_to_fit();
             }
             st.invalidate();
             1
@@ -271,7 +271,7 @@ pub unsafe extern "C" fn on_mouse_cb(ctx: *mut c_void, kind: c_int, x: c_int, y:
                 } else {
                     if delta < 0 && st.selected + 1 < st.results.len() { st.selected += 1; }
                     else if delta > 0 && st.selected > 0 { st.selected -= 1; }
-                    st.ensure_selected_visible(); st.refresh_selected_preview(); st.invalidate();
+                    st.ensure_selected_visible(); st.refresh_selected_preview(); st.resize_to_fit(); st.invalidate();
                 }
             }
         }
@@ -333,7 +333,7 @@ pub unsafe extern "C" fn on_mouse_cb(ctx: *mut c_void, kind: c_int, x: c_int, y:
             }
             if let Some(i) = row_from_y {
                 st.selected = i;
-                st.refresh_selected_preview();
+                st.refresh_selected_preview(); st.resize_to_fit();
                 if kind == 2 { st.execute_selected(0); } else { st.invalidate(); }
             } else if kind == 1 {
                 unsafe { tomoyo_linux_ui_begin_drag(st.ui); }

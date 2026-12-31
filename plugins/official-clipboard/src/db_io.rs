@@ -1,16 +1,17 @@
 //! SQLite schema bootstrap, row decoding, and bounded JSON backup/restore helpers.
 
-use crate::filter::{classify_text_subtype, matches_clip_tokens, ClipboardSubtype, ParsedClipQuery};
+use crate::filter::{classify_text_subtype, ClipboardSubtype};
 use crate::store::{ClipboardEntry, ClipboardPayload, MAX_DISK_IMAGES, MAX_ITEM_BYTES, MAX_RAM_ITEMS};
 use chrono::Local;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 static WAL_WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
+static ORPHAN_SWEEP_DONE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn maybe_wal_checkpoint(conn: &Connection) {
     let n = WAL_WRITE_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
@@ -78,7 +79,7 @@ pub(crate) fn open_clipboard_db(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
          PRAGMA wal_autocheckpoint = 200;
-         PRAGMA cache_size = -256;
+         PRAGMA cache_size = -2048;
          CREATE TABLE IF NOT EXISTS clipboard_history (
              id INTEGER PRIMARY KEY AUTOINCREMENT,
              text TEXT NOT NULL UNIQUE,
@@ -95,28 +96,27 @@ pub(crate) fn open_clipboard_db(
              file_paths TEXT
          );",
     );
-    for col in [
-        "ALTER TABLE clipboard_history ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
-        "ALTER TABLE clipboard_history ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'",
-        "ALTER TABLE clipboard_history ADD COLUMN image_path TEXT",
-        "ALTER TABLE clipboard_history ADD COLUMN img_w INTEGER NOT NULL DEFAULT 0",
-        "ALTER TABLE clipboard_history ADD COLUMN img_h INTEGER NOT NULL DEFAULT 0",
-        "ALTER TABLE clipboard_history ADD COLUMN subtype TEXT NOT NULL DEFAULT 'text'",
-        "ALTER TABLE clipboard_history ADD COLUMN tag TEXT NOT NULL DEFAULT ''",
-        "ALTER TABLE clipboard_history ADD COLUMN note TEXT NOT NULL DEFAULT ''",
-        "ALTER TABLE clipboard_history ADD COLUMN source_app TEXT NOT NULL DEFAULT ''",
-        "ALTER TABLE clipboard_history ADD COLUMN file_paths TEXT",
-    ] {
-        let _ = conn.execute(col, []);
-    }
-    let _ = conn.execute_batch(
-        "CREATE INDEX IF NOT EXISTS idx_clip_pin_ts ON clipboard_history(pinned DESC, captured_at DESC);
-         CREATE INDEX IF NOT EXISTS idx_clip_tag ON clipboard_history(tag);
-         PRAGMA wal_checkpoint(PASSIVE);",
-    );
-    let _ = crate::image_gc::enforce_image_byte_budget(&conn, crate::image_gc::MAX_DISK_IMAGE_BYTES);
-    if let Some(img_dir) = path.parent().map(|d| d.join("clipboard-images")) {
-        let _ = crate::image_gc::sweep_orphan_images(&conn, &img_dir, 60);
+    let user_ver: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap_or(0);
+    if user_ver < 1 {
+        for col in [
+            "ALTER TABLE clipboard_history ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE clipboard_history ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'",
+            "ALTER TABLE clipboard_history ADD COLUMN image_path TEXT",
+            "ALTER TABLE clipboard_history ADD COLUMN img_w INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE clipboard_history ADD COLUMN img_h INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE clipboard_history ADD COLUMN subtype TEXT NOT NULL DEFAULT 'text'",
+            "ALTER TABLE clipboard_history ADD COLUMN tag TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE clipboard_history ADD COLUMN note TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE clipboard_history ADD COLUMN source_app TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE clipboard_history ADD COLUMN file_paths TEXT",
+        ] {
+            let _ = conn.execute(col, []);
+        }
+        let _ = conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_clip_pin_ts ON clipboard_history(pinned DESC, captured_at DESC);
+             CREATE INDEX IF NOT EXISTS idx_clip_tag ON clipboard_history(tag);
+             PRAGMA user_version = 1;",
+        );
     }
     load_recent_rows(&conn, MAX_RAM_ITEMS, initial);
     Some(conn)
@@ -261,95 +261,47 @@ pub(crate) fn prune_sqlite_locked(conn: &Connection, max_persisted: usize, image
     );
     if image_inserted {
         let _ = crate::image_gc::enforce_image_byte_budget(conn, crate::image_gc::MAX_DISK_IMAGE_BYTES);
+        if !ORPHAN_SWEEP_DONE.swap(true, Ordering::AcqRel) {
+            let img_dir = crate::config::tomoyo_data_dir().join("clipboard-images");
+            let _ = crate::image_gc::sweep_orphan_images(conn, &img_dir, 60);
+        }
     }
     maybe_wal_checkpoint(conn);
 }
 
-pub(crate) fn query_sqlite_filtered(
-    conn: &Connection,
-    q: &ParsedClipQuery,
-    cap: usize,
-) -> Option<Vec<ClipboardEntry>> {
-    let mut clauses: Vec<String> = Vec::new();
-    if q.pinned_only {
-        clauses.push("pinned = 1".into());
-    }
-    if let Some(st) = q.subtype {
-        clauses.push(match st {
-            ClipboardSubtype::Image => "kind = 'image'".into(),
-            ClipboardSubtype::Files => "(kind = 'files' OR subtype = 'path')".into(),
-            ClipboardSubtype::Link => "subtype = 'link'".into(),
-            ClipboardSubtype::Color => "subtype = 'color'".into(),
-            ClipboardSubtype::Code => "subtype = 'code'".into(),
-            ClipboardSubtype::Path => "subtype = 'path'".into(),
-            ClipboardSubtype::Text => "kind = 'text'".into(),
-        });
-    }
-    let now = Local::now().timestamp();
-    if let Some(tr) = q.time_range {
-        clauses.push(format!("captured_at >= {}", tr.since_unix(now)));
-    }
-    let where_sql = if clauses.is_empty() {
-        String::new()
-    } else {
-        format!("WHERE {}", clauses.join(" AND "))
-    };
-    let fetch_limit = if q.tokens.is_empty() && q.tag.is_none() && q.source_app.is_none() { cap } else { 2000 };
-    let sql = format!(
-        "SELECT text, captured_at, pinned, kind, image_path, img_w, img_h, subtype, tag, note, source_app, file_paths
-         FROM clipboard_history {where_sql} ORDER BY pinned DESC, captured_at DESC LIMIT ?1"
-    );
-    let mut stmt = conn.prepare(&sql).ok()?;
-    let rows = stmt.query_map(params![fetch_limit as i64], parse_db_row).ok()?;
-    let mut out = Vec::with_capacity(cap.min(64));
-    for entry in rows.flatten().filter_map(row_to_entry) {
-        if entry_matches_query_at(&entry, q, now) {
-            out.push(entry);
-            if out.len() >= cap {
-                break;
-            }
-        }
-    }
-    Some(out)
-}
-
-pub(crate) fn entry_matches_query(e: &ClipboardEntry, q: &ParsedClipQuery) -> bool {
-    let now = q.time_range.map_or(0, |_| Local::now().timestamp());
-    entry_matches_query_at(e, q, now)
-}
-
-pub(crate) fn entry_matches_query_at(e: &ClipboardEntry, q: &ParsedClipQuery, now: i64) -> bool {
-    if q.pinned_only && !e.pinned {
-        return false;
-    }
-    if let Some(st) = q.subtype {
-        let ok = match st {
-            ClipboardSubtype::Files => matches!(e.subtype(), ClipboardSubtype::Files | ClipboardSubtype::Path),
-            ClipboardSubtype::Text => matches!(e.payload, ClipboardPayload::Text { .. }),
-            other => e.subtype() == other,
-        };
-        if !ok {
-            return false;
-        }
-    }
-    if let Some(tr) = q.time_range && e.captured_at_unix < tr.since_unix(now) {
-        return false;
-    }
-    if let Some(app) = &q.source_app && !e.source_app.to_lowercase().contains(app.as_str()) {
-        return false;
-    }
-    if let Some(tag) = &q.tag
-        && !e.tag.to_lowercase().contains(tag.as_str()) {
-            return false;
-        }
-    if q.tokens.is_empty() {
-        return true;
-    }
-    let hay = format!("{} {} {} {} {}", e.key, e.preview_line, e.note, e.tag, e.source_app).to_lowercase();
-    matches_clip_tokens(&hay, &format!("{} {} {}", e.preview_line, e.note, e.tag), &q.tokens)
-}
+pub(crate) use crate::db_query::{entry_matches_query, query_sqlite_filtered};
 
 pub(crate) use crate::db_stats::{
     make_files_preview, make_preview_line, sanitize_note, sanitize_source, sanitize_tag,
     truncate_utf8,
 };
+
+#[cfg(test)]
+mod schema_tests {
+    use super::*;
+    use crate::filter::ParsedClipQuery;
+
+    #[test]
+    fn sets_user_version_and_serves_unfiltered_and_filtered_queries() {
+        let dir = std::env::temp_dir().join(format!("tomoyo-clip-uv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db_path = dir.join("clipboard.db");
+        let mut init = VecDeque::new();
+        let conn = open_clipboard_db(&db_path, &mut init).expect("open db");
+        let ver: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(ver, 1);
+        conn.execute(
+            "INSERT INTO clipboard_history (text, captured_at, pinned, kind, subtype, tag, note, source_app)
+             VALUES ('hello world', 100, 0, 'text', 'text', 'work', 'memo', 'code.exe')",
+            [],
+        ).unwrap();
+        drop(conn);
+        let mut reload = VecDeque::new();
+        let conn2 = open_clipboard_db(&db_path, &mut reload).expect("reopen db");
+        assert_eq!(reload.len(), 1);
+        let q = ParsedClipQuery { tag: Some("work".into()), source_app: Some("code".into()), ..Default::default() };
+        assert_eq!(query_sqlite_filtered(&conn2, &q, 10).unwrap().len(), 1);
+        drop(conn2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

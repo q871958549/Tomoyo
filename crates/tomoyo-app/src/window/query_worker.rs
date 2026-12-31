@@ -65,14 +65,14 @@ pub(super) fn spawn_query_worker(
                     continue;
                 }
 
-                // Debounce slow IPC: 85ms for unprefixed global typing bursts, 25ms for dedicated `f ` / file tabs.
+                // Debounce slow IPC: 115ms for unprefixed global typing bursts, 25ms for dedicated `f ` / file tabs.
                 let debounce_ms = if batch.effective_ctx.keyword.is_some()
                     || batch.effective_ctx.filter.is_file_only()
                     || batch.effective_ctx.filter == SearchFilter::Plugin
                 {
                     25
                 } else {
-                    85
+                    115
                 };
                 match query_rx.recv_timeout(Duration::from_millis(debounce_ms)) {
                     Ok(newer) => {

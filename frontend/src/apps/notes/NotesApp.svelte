@@ -43,6 +43,7 @@
   let viewMode = $state<EditorViewMode>('split');
   let topmostActive = $state(false);
   let closing = false;
+  let inEditor = $state(false);
   let toast = $state('');
   let searchEl: HTMLInputElement | undefined = $state();
   let ctx = $state<{ open: boolean; x: number; y: number; item: NoteItem | null }>({ open: false, x: 0, y: 0, item: null });
@@ -63,6 +64,7 @@
       archived: Boolean(current?.archived),
       hasFilter,
       moreOpen: moreToolsOpen,
+      inEditor,
     }),
   );
 
@@ -264,8 +266,9 @@
       onUnpeel: () => {
         if (ctx.open) { ctx.open = false; return true; }
         if (moreToolsOpen) { moreToolsOpen = false; return true; }
+        if (deleteArmedFile) { deleteArmedFile = ''; return true; }
         if (hasFilter) { activeFilter = 'all'; activeTag = ''; query = ''; searchEl?.blur(); void reloadList(); return true; }
-        if (document.activeElement === searchEl) { searchEl?.blur(); return true; }
+        if (document.activeElement === searchEl) { searchEl?.blur(); return false; }
         return false;
       },
       onClose: () => { void requestClose(); },
@@ -275,7 +278,12 @@
   });
 </script>
 
-<div class="wb-shell">
+<div
+  class="wb-shell"
+  role="presentation"
+  onfocusin={(e) => { const t = e.target as HTMLElement | null; inEditor = Boolean(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)); }}
+  onfocusout={() => { queueMicrotask(() => { const a = document.activeElement as HTMLElement | null; inEditor = Boolean(a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable)); }); }}
+>
   <header class="wb-head">
     <div class="na-hl">
       <strong>{wbPick(lang, '本地备忘录工作台', 'Notes Workbench')}</strong>

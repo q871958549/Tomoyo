@@ -97,7 +97,7 @@ pub fn read_clipboard_snapshot_once(want_text_or_files: bool, want_image: bool) 
         let hist_fmt = RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory"));
         let check_hist = hist_fmt != 0 && IsClipboardFormatAvailable(hist_fmt).is_ok();
 
-        if !open_clipboard_owned(4) {
+        if !open_clipboard_owned(1) {
             return ClipboardCaptureSnapshot::Busy;
         }
         let result = (|| {

@@ -95,6 +95,10 @@ pub struct EverythingQueryOptions {
     pub sort: SortOrder,
     /// Maximum wait duration for the IPC reply, in milliseconds.
     pub timeout_ms: u32,
+    /// Include file sizes in the IPC reply (`false` cuts disk-stat overhead on global typing).
+    pub include_size: bool,
+    /// Include last-modified timestamps in the IPC reply for recency ranking.
+    pub include_date_modified: bool,
 }
 
 impl Default for EverythingQueryOptions {
@@ -108,6 +112,8 @@ impl Default for EverythingQueryOptions {
             regex: false,
             sort: SortOrder::DateModifiedDesc,
             timeout_ms: 450,
+            include_size: true,
+            include_date_modified: true,
         }
     }
 }

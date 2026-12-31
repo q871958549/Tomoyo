@@ -5,7 +5,7 @@ use crate::db_io::{
     open_clipboard_db, prune_sqlite_locked, query_sqlite_filtered, sanitize_source, truncate_utf8,
 };
 use crate::db_stats::{
-    compute_category_counts, export_pinned_clips_mirror, list_source_apps as list_source_apps_facet,
+    compute_category_counts, list_source_apps as list_source_apps_facet,
     list_tags as list_tags_facet, ClipCategoryCounts,
 };
 use crate::filter::{classify_text_subtype, ClipboardSubtype, ParsedClipQuery};
@@ -77,7 +77,6 @@ impl ClipboardStore {
     pub fn open(db_path: Option<PathBuf>, max_persisted: usize) -> Self {
         let mut initial = VecDeque::with_capacity(32);
         let db = db_path.and_then(|path| open_clipboard_db(&path, &mut initial).map(Mutex::new));
-        export_pinned_clips_mirror(db.as_ref());
         Self {
             history: RwLock::new(initial),
             db,
@@ -247,6 +246,13 @@ impl ClipboardStore {
 
     pub fn query_filtered(&self, q: &ParsedClipQuery, cap: usize) -> Vec<ClipboardEntry> {
         let cap = cap.clamp(1, 2000);
+        let is_unfiltered = !q.pinned_only && q.subtype.is_none() && q.time_range.is_none()
+            && q.source_app.is_none() && q.tag.is_none() && q.tokens.is_empty();
+        if is_unfiltered && let Ok(guard) = self.history.read()
+            && (cap <= guard.len() || guard.len() < MAX_RAM_ITEMS)
+        {
+            return guard.iter().take(cap).cloned().collect();
+        }
         if let Some(db_lock) = &self.db
             && let Ok(conn) = db_lock.lock()
             && let Some(db_items) = query_sqlite_filtered(&conn, q, cap)

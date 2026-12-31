@@ -243,6 +243,13 @@ fn main() {
     tracing::info!("Starting Tomoyo v{CURRENT_VERSION} (args={args:?})");
     tomoyo_core::heal_windows_autostart_if_blocked();
     let (config, router, plugin_host, _apps, updater) = build_engine();
+    if !router.is_first_run_frecency()
+        && config.read().is_ok_and(|c| !c.onboarding_dismissed)
+        && let Ok(mut cfg) = config.write()
+    {
+        cfg.onboarding_dismissed = true;
+        let _ = cfg.save();
+    }
 
     let mut shell = match AppShell::create(
         Arc::clone(&config),

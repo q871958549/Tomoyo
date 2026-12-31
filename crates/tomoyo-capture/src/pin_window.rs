@@ -15,17 +15,17 @@ use std::sync::mpsc::Receiver;
 use std::time::Instant;
 use tomoyo_core::dwrite::{create_dwrite_font, DWriteFont};
 use tomoyo_core::TomoyoConfig;
-use windows::core::w;
-use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::core::{w, BOOL};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics,
-    GetWindowLongPtrW, KillTimer, LoadCursorW, RegisterClassW, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, GWL_EXSTYLE, GWLP_USERDATA, IDC_SIZEALL, MSG,
-    SM_CXSCREEN, SM_CYSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SW_SHOW, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DispatchMessageW, EnumWindows, GetClassNameW, GetCursorPos, GetMessageW,
+    GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, IsWindowVisible, KillTimer, LoadCursorW,
+    RegisterClassW, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE,
+    GWLP_USERDATA, IDC_SIZEALL, MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 pub(crate) const TIMER_GHOST_PEEK: usize = 801;
@@ -262,17 +262,23 @@ fn run_pin_window_inner(
         let mut cur = POINT::default();
         let _ = GetCursorPos(&mut cur);
         let cap = cfg.capture.with_plugin_overrides(cfg.plugin_settings.get(tomoyo_core::PLUGIN_CAPTURE));
+        let existing = collect_existing_pin_origins();
         let (px, py, init_w, init_h, init_scale, view_x, view_y, is_long_initial, init_op, topmost) = if let Some(ref m) = restore {
             let (rw, rh) = (m.win_w.max(48), m.win_h.max(32));
+            let work = work_rect_for(POINT { x: m.win_x + rw / 2, y: m.win_y + rh / 2 });
             let (nx, ny) = clamp_pin_origin(m.win_x, m.win_y, rw, rh, virtual_desktop_rect());
+            let (nx, ny) = cascade_pin_origin(nx, ny, rw, rh, work, &existing);
             let (vx, vy) = pin_view::clamp_view_f32(width, height, m.scale.clamp(0.05, 8.0), rw, rh, m.view_x, m.view_y);
             (nx, ny, rw, rh, m.scale.clamp(0.05, 8.0), vx, vy, m.is_long_initial, m.opacity_pct.clamp(20, 100), m.topmost)
         } else {
             let work = work_rect_for(if screen_x == i32::MIN { cur } else { POINT { x: screen_x, y: screen_y } });
             let (s, w, h) = pin_view::fit_pin(width, height, (work.right - work.left).max(640), (work.bottom - work.top).max(480));
             let (can_x, can_y) = pin_view::can_scroll(width, height, s, w, h);
-            let x = (if screen_x == i32::MIN { cur.x - w / 2 } else { screen_x }).clamp(work.left + 16, (work.right - w - 16).max(work.left + 16));
-            let y = (if screen_y == i32::MIN { cur.y - h / 2 } else { screen_y }).clamp(work.top + 16, (work.bottom - h - 16).max(work.top + 16));
+            let base_x = (if screen_x == i32::MIN { cur.x - w / 2 } else { screen_x }).clamp(work.left + 16, (work.right - w - 16).max(work.left + 16));
+            let base_y = (if screen_y == i32::MIN { cur.y - h / 2 } else { screen_y }).clamp(work.top + 16, (work.bottom - h - 16).max(work.top + 16));
+            let (x, y) = if screen_x == i32::MIN || screen_y == i32::MIN {
+                cascade_pin_origin(base_x, base_y, w, h, work, &existing)
+            } else { (base_x, base_y) };
             (x, y, w, h, s, 0.0, 0.0, can_x || can_y, cap.pin_opacity.clamp(30, 100), true)
         };
         let ocr = if !text_boxes.is_empty() {
@@ -307,4 +313,47 @@ fn run_pin_window_inner(
         while GetMessageW(&mut msg, None, 0, 0).into() { DispatchMessageW(&msg); }
     }
     Ok(())
+}
+
+fn collect_existing_pin_origins() -> Vec<(i32, i32)> {
+    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() { return BOOL(1); }
+            let mut buf = [0u16; 32];
+            let len = GetClassNameW(hwnd, &mut buf);
+            if len > 0 && &buf[..len as usize] == "TomoyoPinWindowClass".encode_utf16().collect::<Vec<_>>().as_slice() {
+                let mut rc = RECT::default();
+                if GetWindowRect(hwnd, &mut rc).is_ok() {
+                    (*(lparam.0 as *mut Vec<(i32, i32)>)).push((rc.left + PIN_SHADOW_PAD, rc.top + PIN_SHADOW_PAD));
+                }
+            }
+            BOOL(1)
+        }
+    }
+    let mut out = Vec::new();
+    unsafe { let _ = EnumWindows(Some(visit), LPARAM(&mut out as *mut Vec<(i32, i32)> as isize)); }
+    out
+}
+
+pub(crate) fn cascade_pin_origin(mut x: i32, mut y: i32, w: i32, h: i32, work: RECT, existing: &[(i32, i32)]) -> (i32, i32) {
+    let (min_x, max_x) = (work.left + 16, (work.right - w - 16).max(work.left + 16));
+    let (min_y, max_y) = (work.top + 16, (work.bottom - h - 16).max(work.top + 16));
+    for step in 0..16 {
+        if !existing.iter().any(|&(ox, oy)| (ox - x).abs() <= 14 && (oy - y).abs() <= 14) { break; }
+        x += 28; y += 28;
+        if x > max_x || y > max_y { x = (work.left + 24 + (step % 4) * 28).clamp(min_x, max_x); y = (work.top + 24 + (step % 4) * 28).clamp(min_y, max_y); }
+    }
+    (x.clamp(min_x, max_x), y.clamp(min_y, max_y))
+}
+
+#[cfg(test)]
+mod cascade_tests {
+    use super::*;
+    #[test]
+    fn cascades_overlapping_pins_inside_work_area() {
+        let work = RECT { left: 0, top: 0, right: 1000, bottom: 800 };
+        assert_eq!(cascade_pin_origin(100, 100, 200, 200, work, &[]), (100, 100));
+        assert_eq!(cascade_pin_origin(100, 100, 200, 200, work, &[(100, 100)]), (128, 128));
+        assert_eq!(cascade_pin_origin(100, 100, 200, 200, work, &[(100, 100), (130, 126)]), (156, 156));
+    }
 }

@@ -32,14 +32,23 @@ fn now_epoch_ms() -> u64 {
 /// Skips global unprefixed Everything IPC for non-file inputs (math like `5564*0.05` or 2-char ASCII).
 pub(crate) fn should_skip_global_everything(search_text: &str) -> bool {
     let s = search_text.trim();
-    if s.is_empty() || s.starts_with("http") || matches!(s.as_bytes().first(), Some(b'=' | b'?' | b'>' | b':')) {
+    if s.is_empty() || matches!(s.as_bytes().first(), Some(b'=' | b'?' | b'>' | b':')) {
+        return true;
+    }
+    if s.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("http") || p.eq_ignore_ascii_case("www.")) {
         return true;
     }
     if looks_like_pure_math(s) {
         return true;
     }
     let has_path_or_ext = s.contains('.') || s.contains(':') || s.contains('\\') || s.contains('/');
-    !has_path_or_ext && s.is_ascii() && s.len() < 3
+    if !has_path_or_ext {
+        if s.is_ascii() {
+            return s.len() < 3;
+        }
+        return s.chars().count() < 2;
+    }
+    false
 }
 
 fn looks_like_pure_math(s: &str) -> bool {
@@ -225,8 +234,10 @@ impl Provider for EverythingProvider {
             let effective_query = parts.join(" ");
             let fetch_limit = if score_text.is_empty() {
                 target_cap as u32
-            } else {
+            } else if expanded {
                 (target_cap * 6).clamp(48, 80) as u32
+            } else {
+                (target_cap * 3).clamp(18, 32) as u32
             };
             let opts = EverythingQueryOptions {
                 max_results: fetch_limit,
@@ -235,19 +246,26 @@ impl Provider for EverythingProvider {
                 } else {
                     SortOrder::NameAsc
                 },
-                timeout_ms: if expanded { 900 } else { 650 },
+                timeout_ms: if expanded { 900 } else { 220 },
+                include_size: expanded,
+                include_date_modified: true,
                 ..Default::default()
             };
 
+            let first_started = std::time::Instant::now();
             match tomoyo_everything::query(&effective_query, &opts) {
                 Ok(mut resp) => {
+                    let first_elapsed_ms = first_started.elapsed().as_millis();
                     EV_TIMEOUT_STREAK.store(0, Ordering::Relaxed);
                     EV_COOLDOWN_UNTIL_MS.store(0, Ordering::Relaxed);
                     let is_plain_token = !translated_nl
                         && !score_text.is_empty()
                         && !score_text.contains(char::is_whitespace)
                         && !score_text.contains(':');
-                    if is_plain_token && resp.total_items > fetch_limit {
+                    let low_tok = score_text.to_lowercase();
+                    let has_prefix = resp.entries.iter().any(|e| e.name.to_lowercase().starts_with(&low_tok));
+                    let run_prefix = is_plain_token && resp.total_items > fetch_limit && (expanded || (first_elapsed_ms < 75 && !has_prefix));
+                    if run_prefix {
                         let prefix_q = build_prefix_query(
                             score_text,
                             ctx.filter,
@@ -258,7 +276,9 @@ impl Provider for EverythingProvider {
                         let prefix_opts = EverythingQueryOptions {
                             max_results: 32,
                             sort: SortOrder::NameAsc,
-                            timeout_ms: 280,
+                            timeout_ms: if expanded { 280 } else { 110 },
+                            include_size: expanded,
+                            include_date_modified: true,
                             ..Default::default()
                         };
                         if let Ok(pref_resp) = tomoyo_everything::query(&prefix_q, &prefix_opts) {
@@ -295,13 +315,12 @@ impl Provider for EverythingProvider {
                     let is_timeout = matches!(e, tomoyo_everything::EverythingError::Timeout(_));
                     if is_timeout {
                         let streak = EV_TIMEOUT_STREAK.fetch_add(1, Ordering::Relaxed) + 1;
-                        if streak >= 2 {
-                            EV_COOLDOWN_UNTIL_MS.store(now_epoch_ms().saturating_add(2_500), Ordering::Relaxed);
-                        }
+                        let cd_ms = match streak { 1 => 3_000, 2 => 8_000, _ => 15_000 };
+                        EV_COOLDOWN_UNTIL_MS.store(now_epoch_ms().saturating_add(cd_ms), Ordering::Relaxed);
                         if expanded || streak == 1 {
-                            tracing::warn!("Everything query `{effective_query}` failed: {e} (hint: Everything indexing/UI busy; coalescing bursts)");
+                            tracing::warn!("Everything query `{effective_query}` failed: {e} (cooldown={cd_ms}ms; hint: Everything indexing/UI busy)");
                         } else {
-                            tracing::debug!("Everything query `{effective_query}` timed out (streak={streak}): {e}");
+                            tracing::debug!("Everything query `{effective_query}` timed out (streak={streak}, cooldown={cd_ms}ms): {e}");
                         }
                     } else {
                         let msg_key = e.to_string();

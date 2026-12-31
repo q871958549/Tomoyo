@@ -33,6 +33,29 @@ pub fn apply_pin_compositor_rules() {
     });
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn resolve_auto_pin_pos(sx: i32, sy: i32, size: (i32, i32), mon: (i32, i32, i32, i32)) -> (i32, i32) {
+    let ((lw, lh), (mx, my, mw, mh)) = (size, mon);
+    if sx <= -30_000 || sy <= -30_000 {
+        let count = std::fs::read_dir(tomoyo_core::data_dir().join("pins"))
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("pid"))
+            .count() as i32;
+        let off = (count % 10) * 28;
+        let bx = mx + ((mw - lw).max(0) / 2) + off;
+        let by = my + ((mh - lh).max(0) / 2) + off;
+        let min_x = mx + 16;
+        let max_x = (mx + mw - lw - 16).max(min_x);
+        let min_y = my + 16;
+        let max_y = (my + mh - lh - 16).max(min_y);
+        return (bx.clamp(min_x, max_x), by.clamp(min_y, max_y));
+    }
+    crate::linux_pin::clamp_pin_pos(sx, sy, size, mon)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

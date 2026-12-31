@@ -616,7 +616,7 @@
 3. **Stage 8 (`v5.0+`) · [分项验证] 十年可持有性保障与按需公开生态（公开发版按用户确认手动开启）**：
    - **跨年代纯文本资产兼容保障 ✅**：新增 [`schema_migration_durability.rs`](../crates/tomoyo-core/tests/schema_migration_durability.rs) 十年跨版本迁移测试集（`config.toml` v1/v2 升级+未来未知键前向兼容+双机 `config.local.toml` 分层、`flows.toml` v2→v3.5 管道兼容性）与 [`doctor_assets.rs`](../crates/tomoyo-cli/src/doctor_assets.rs) / `tomoyo-cli doctor` 纯文本 Schema + 多合成器运维体检。
    - **公开发版与生态分发就绪（严格按用户节奏手动开启 ✅）**：代码签名、[`release.yml`](../.github/workflows/release.yml)、[`publish-sdk.yml`](../.github/workflows/publish-sdk.yml)、[`packaging/macos/build-app-bundle.sh`](../packaging/macos/build-app-bundle.sh)（含 `MacLauncherApp` 闭环）、AUR/Winget/Scoop 清单与 `verify-release-readiness.mjs` / `daily-smoke-check.mjs` 均已就绪，严格遵守「仅在日常环境稳定且经用户明确确认后手动推 `v*` tag / 发版」策略。
-   - **P0–P3 长寿工程硬化与微内核封板 ✅**：修复 Windows/ARM64 全端 CI 达 **5/5 全绿**、完成 `write_flow_note` 复用去重与 `kb` 工作台一键入口、拆分 11 处 `> 380` 行 C/Rust 热点并将全仓软水位棘轮压降至 **`≤ 35`（`33/35`）**、建立双端自动拦截守卫并正式签署 [十年维护与内核冻结宪章](GOVERNANCE.md)。
+   - **P0–P3 长寿工程硬化与微内核封板 ✅**：修复 Windows/ARM64 全端 CI 达 **5/5 全绿**、完成 `write_flow_note` 复用去重与 `kb` 工作台一键入口、拆分 19 处 `> 380` 行 C/Rust/TS 热点并将全仓软水位棘轮压降至 **`≤ 20`（`16/20`）**，补齐 `v4.1.1+` 零跳动预览、多贴图错位、Everything/剪贴板冷启动与 RDP 远控韧性、MyMemory 分块回退及五大工作台按键一致性，正式签署 [十年维护与内核冻结宪章](GOVERNANCE.md)。
 
 ---
 

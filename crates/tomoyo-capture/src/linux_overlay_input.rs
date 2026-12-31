@@ -55,7 +55,8 @@ pub(super) unsafe extern "C" fn on_key_cb(ctx: *mut c_void, kv: u32, state: u32)
     let alt = (state & (1 << 3)) != 0;
 
     if kv == 0xFF1B {
-        return c_int::from(st.exec_cmd(ToolbarCmd::Cancel));
+        let (cx, cy) = st.cursor;
+        return peel_or_cancel(st, cx, cy);
     }
     if kv == 0xFF09 && st.sel.is_none() {
         let now_ms = st.now_ms();
@@ -204,29 +205,22 @@ fn handle_wheel(st: &mut OverlayState, delta: c_int) {
     }
 }
 
-fn handle_right_click(st: &mut OverlayState, x: i32, y: i32) -> c_int {
-    if let Some(msg) = crate::toolbar_compact::pin_at(&st.layout, (x, y), &mut st.favorite) {
-        st.rebuild_layout();
-        st.hovered_cmd = hit_test_toolbar(&st.layout, x, y);
-        st.show_wheel_hud(msg.into());
-        return 0;
-    }
-    if st.ann_stack.selected.take().is_some() {
-        return 0;
-    }
+fn peel_or_cancel(st: &mut OverlayState, x: i32, y: i32) -> c_int {
+    if st.ann_stack.selected.take().is_some() { return 0; }
     if st.sel.is_some() {
-        st.sel = None;
-        st.ann_stack = Default::default();
-        st.tool = ToolKind::Select;
-        st.toolbar_expanded = st.mode == CaptureMode::Record;
-        st.record_open = st.mode == CaptureMode::Record;
-        let now_ms = st.now_ms();
-        st.snap_motion.reset_at(&mut st.snap_ctx, &st.snap, x, y, now_ms);
-        st.rebuild_layout();
-        st.update_hover_cursor();
-        return 0;
+        st.sel = None; st.ann_stack = Default::default(); st.tool = ToolKind::Select;
+        st.toolbar_expanded = st.mode == CaptureMode::Record; st.record_open = st.mode == CaptureMode::Record;
+        let now_ms = st.now_ms(); st.snap_motion.reset_at(&mut st.snap_ctx, &st.snap, x, y, now_ms);
+        st.rebuild_layout(); st.update_hover_cursor(); return 0;
     }
     c_int::from(st.exec_cmd(ToolbarCmd::Cancel))
+}
+
+fn handle_right_click(st: &mut OverlayState, x: i32, y: i32) -> c_int {
+    if let Some(msg) = crate::toolbar_compact::pin_at(&st.layout, (x, y), &mut st.favorite) {
+        st.rebuild_layout(); st.hovered_cmd = hit_test_toolbar(&st.layout, x, y); st.show_wheel_hud(msg.into()); return 0;
+    }
+    peel_or_cancel(st, x, y)
 }
 
 fn handle_left_down(st: &mut OverlayState, x: i32, y: i32, mod_state: c_int) -> c_int {

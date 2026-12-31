@@ -261,7 +261,7 @@ impl AppCore {
                 }
                 c.preview_loader.set_notify_callback(|| {
                     schedule_on_ui(|| with_current_core(|st| {
-                        st.refresh_selected_preview();
+                        st.refresh_selected_preview(); st.resize_to_fit();
                         st.invalidate();
                     }));
                 });

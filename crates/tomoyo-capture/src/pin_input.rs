@@ -25,7 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostQuitMessage, SetCursor, SetForegroundWindow, ShowWindow, GWLP_USERDATA, HTCLIENT,
     IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS,
     IDC_SIZENWSE, IDC_SIZEWE, MA_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WM_CAPTURECHANGED,
-    WM_CHAR, WM_DESTROY, WM_ERASEBKGND, WM_IME_COMPOSITION, WM_IME_SETCONTEXT,
+    WM_CHAR, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_IME_COMPOSITION, WM_IME_SETCONTEXT,
     WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
     WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCMBUTTONUP,
     WM_NCRBUTTONUP, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SYSKEYDOWN,
@@ -358,6 +358,7 @@ pub(crate) unsafe extern "system" fn pin_wndproc(hwnd: HWND, msg: u32, wparam: W
             }
             LRESULT(0)
         }
+        WM_CLOSE => { st.close_pin(hwnd); LRESULT(0) }
         WM_DESTROY => { unsafe { let _ = KillTimer(Some(hwnd), TIMER_GHOST_PEEK); let _ = KillTimer(Some(hwnd), TIMER_PIN_UI); let _ = KillTimer(Some(hwnd), TIMER_FRAME_FLUSH); PostQuitMessage(0); } LRESULT(0) }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }

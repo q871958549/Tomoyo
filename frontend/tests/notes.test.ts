@@ -117,6 +117,9 @@ describe('NotesApp WebView workbench', () => {
     expect(rpcCalls.some((c) => c.method === 'delete')).toBe(false);
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    flushSync();
+    expect(delBtn.textContent).not.toContain('确认');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
     await new Promise((r) => setTimeout(r, 15));
     flushSync();
     expect(rpcCalls.some((c) => c.method === 'save' && c.params.file_name === 'n2.md' && c.params.body === '第二篇新内容')).toBe(true);

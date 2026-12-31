@@ -5,6 +5,7 @@
 
 mod config;
 mod db_io;
+mod db_query;
 mod db_stats;
 mod filter;
 mod hints;

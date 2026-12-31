@@ -28,6 +28,7 @@
   let outDims = $state<[number, number]>([0, 0]);
   let actualZoom = $state(false);
   let moreExportOpen = $state(false);
+  let spacingOpen = $state(false);
   let busy = $state(false);
   let previewLoading = $state(false);
   let lastSavedPath = $state('');
@@ -40,7 +41,7 @@
     toast || wbPick(lang, '拖入或粘贴至少 2 张图片即可合成长图或宫格', 'Drop or paste at least 2 images to stitch together'),
   );
   let footerHints = $derived(
-    buildMergeShortcuts({ lang, itemCount: items.length, hasOverlay: Boolean(moreExportOpen || actualZoom) }),
+    buildMergeShortcuts({ lang, itemCount: items.length, hasOverlay: Boolean(moreExportOpen || actualZoom || spacingOpen) }),
   );
 
   function setToast(msg: string, err = false) {
@@ -215,6 +216,7 @@
     if (e.key === 'Escape' && !e.defaultPrevented) {
       e.preventDefault();
       if (moreExportOpen) moreExportOpen = false;
+      else if (spacingOpen) spacingOpen = false;
       else if (actualZoom) actualZoom = false;
       else postHost({ cmd: 'close' });
     } else if (mod && e.key === 'Enter' && items.length >= 2) {
@@ -272,7 +274,7 @@
 
   <main class="mmain">
     <MergeSidebar
-      {lang} {items} {opts} {busy}
+      {lang} {items} {opts} {busy} bind:spacingOpen
       onReorder={reorderItem}
       onRemove={(idx) => { items = items.filter((_, i) => i !== idx); schedulePreview(40); }}
       onSort={sortItems}

@@ -1,6 +1,6 @@
 //! Pure Win32 `main_wndproc` message dispatcher delegating into cohesive `AppShell` methods.
 
-use super::clipboard_ctrl::TIMER_CLIP_DEBOUNCE;
+use super::clipboard_ctrl::{TIMER_CLIP_DEBOUNCE, WM_APP_RDP_CLIP_READY};
 use super::commands::{dispatch_menu_id, dispatch_wm_command};
 use super::hotkeys_win::unregister_all_hotkeys;
 use super::super_panel_ctrl::{
@@ -182,6 +182,10 @@ pub(super) unsafe extern "system" fn main_wndproc(
         }
         WM_CLIPBOARDUPDATE => {
             app.on_clipboard_update();
+            LRESULT(0)
+        }
+        WM_APP_RDP_CLIP_READY => {
+            app.on_rdp_clipboard_ready();
             LRESULT(0)
         }
         WM_ACTIVATE => {

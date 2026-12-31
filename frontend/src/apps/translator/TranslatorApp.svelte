@@ -7,8 +7,9 @@
   import ContextMenu from '../../lib/ui/ContextMenu.svelte';
   import WorkbenchFooter from '../clipboard/WorkbenchFooter.svelte';
   import {
-    buildTranslatorShortcuts, isTextEntryTarget, resolveWorkbenchLang, wbPick, type WorkbenchLang,
+    buildTranslatorShortcuts, resolveWorkbenchLang, wbPick, type WorkbenchLang,
   } from '../clipboard/workbenchUx';
+  import { extractGlobalPasteText, filterTranslatorDrawer, handleTranslatorKeydown } from './translatorKeys';
   import EngineResultCard, { type EngineResult } from './EngineResultCard.svelte';
   import TranslatorDrawer, { type HistItem, type WordItem } from './TranslatorDrawer.svelte';
   import TranslatorHeader, { computeSwappedLangs, speakTranslatorText } from './TranslatorHeader.svelte';
@@ -50,8 +51,9 @@
   let preferred = $state('');
   let waitingCopy = $state(false), saving = $state(false);
   let guard: Promise<number | null> | null = null;
-  let failed = $state(false);
+  let failed = $state(false), drawerIdx = $state(0);
   let hasSource = $derived(Boolean(sourceText.trim()));
+  let drawerEntries = $derived(filterTranslatorDrawer(drawer, wordbook, history, drawerQuery));
 
   let firstChoice = $derived(batch?.results?.find((r) => r.ok && r.translated?.trim() && (!preferred || r.engine_id === preferred))?.translated);
   let primaryTranslation = $derived(firstChoice || batch?.results?.find((r) => r.ok && r.translated?.trim())?.translated || '');
@@ -64,6 +66,7 @@
       hasSource: Boolean(sourceText.trim()),
       hasResult: Boolean(primaryTranslation),
       drawerOpen: drawer !== null,
+      drawerFilterActive: Boolean(drawer && drawerQuery.trim()),
       optionsOpen,
     }),
   );
@@ -259,28 +262,19 @@
     } else if (sourceText.trim()) void runTranslate();
     else srcEl?.focus();
 
-    const onKey = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key === 'Enter') { e.preventDefault(); void runTranslate(e.shiftKey); }
-      else if (mod && e.shiftKey && e.key.toLowerCase() === 'c' && primaryTranslation) {
-        e.preventDefault(); copyTxt(primaryTranslation, wbPick(lang, '译文', 'translation'));
-      } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'c' && !isTextEntryTarget(e.target) && !window.getSelection()?.toString() && primaryTranslation) {
-        e.preventDefault(); copyTxt(primaryTranslation, wbPick(lang, '译文', 'translation'));
-      } else if (mod && e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); togglePin(); }
-      else if (e.key === 'Escape' && !e.defaultPrevented) {
-        if (ctxMenu.open) ctxMenu.open = false;
-        else if (drawer && drawerQuery.trim()) drawerQuery = '';
-        else if (drawer) drawer = null;
-        else if (optionsOpen) optionsOpen = false;
-        else postHost({ cmd: 'close' });
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => {
-      ++reqSeq; ++initSeq; guard = null;
-      if (debounceTimer) clearTimeout(debounceTimer);
-      window.removeEventListener('keydown', onKey);
-    };
+    const onKey = (e: KeyboardEvent) => handleTranslatorKeydown(e, {
+      primaryTranslation, drawerOpen: drawer !== null, drawerQuery,
+      drawerCount: drawerEntries.length, drawerIdx: Math.min(drawerIdx, Math.max(0, drawerEntries.length - 1)),
+      optionsOpen, ctxOpen: ctxMenu.open,
+      onTranslate: (thenCopy) => void runTranslate(thenCopy), onCopyResult: () => void copyTxt(primaryTranslation, wbPick(lang, '译文', 'translation')),
+      onTogglePin: togglePin, onMoveDrawerIdx: (idx) => (drawerIdx = idx),
+      onLoadDrawerIdx: (idx) => { const h = drawerEntries[idx]; if (h) { sourceText = h.text; if (h.target) tgtLang = h.target; if (h.text.trim()) void runTranslate(); } },
+      onCloseCtx: () => (ctxMenu.open = false), onClearDrawerQuery: () => { drawerQuery = ''; drawerIdx = 0; },
+      onCloseDrawer: () => { drawer = null; drawerIdx = 0; }, onCloseOptions: () => (optionsOpen = false), onClose: () => postHost({ cmd: 'close' }),
+    });
+    const onPaste = (e: ClipboardEvent) => { const txt = extractGlobalPasteText(e); if (txt) { e.preventDefault(); sourceText = txt; if (autoTranslate) void runTranslate(); } };
+    window.addEventListener('keydown', onKey); window.addEventListener('paste', onPaste);
+    return () => { ++reqSeq; ++initSeq; guard = null; if (debounceTimer) clearTimeout(debounceTimer); window.removeEventListener('keydown', onKey); window.removeEventListener('paste', onPaste); };
   });
 </script>
 
@@ -348,10 +342,11 @@
     {#if drawer}
       <TranslatorDrawer
         {lang} mode={drawer} {wordbook} {history} bind:query={drawerQuery} {clearArmed}
+        activeIdx={Math.min(drawerIdx, Math.max(0, drawerEntries.length - 1))}
         onClearHistory={clearHistory}
         onDeleteWord={deleteWord}
         onLoadEntry={(txt, target) => { sourceText = txt; if (target) tgtLang = target; if (txt.trim()) void runTranslate(); }}
-        onClose={() => { drawer = null; drawerQuery = ''; }}
+        onClose={() => { drawer = null; drawerQuery = ''; drawerIdx = 0; }}
       />
     {/if}
   </div>

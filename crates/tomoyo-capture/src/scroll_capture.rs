@@ -27,7 +27,7 @@ use windows::Win32::Graphics::Gdi::{
     SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_SPACE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT, VK_SPACE};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
     GetSystemMetrics, GetWindowLongPtrW, LoadCursorW, PostQuitMessage, RegisterClassW,
@@ -225,11 +225,14 @@ unsafe extern "system" fn hud_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         WM_KEYDOWN => {
             let vk = wparam.0 as u16;
             let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) < 0 };
-            if vk == VK_ESCAPE.0 { st.execute(hwnd, HudCmd::Cancel); }
-            else if vk == VK_RETURN.0 { st.execute(hwnd, HudCmd::Copy); }
-            else if vk == VK_SPACE.0 { st.execute(hwnd, HudCmd::ToggleAuto); }
-            else if ctrl && vk == b'Z' as u16 { st.execute(hwnd, HudCmd::Undo); }
-            else if ctrl && vk == b'S' as u16 { st.execute(hwnd, HudCmd::Save); }
+            let alt = unsafe { GetKeyState(VK_MENU.0 as i32) < 0 };
+            let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 };
+            let plain = !ctrl && !alt && !shift;
+            if plain && vk == VK_ESCAPE.0 { st.execute(hwnd, HudCmd::Cancel); }
+            else if plain && vk == VK_RETURN.0 { st.execute(hwnd, HudCmd::Copy); }
+            else if plain && vk == VK_SPACE.0 { st.execute(hwnd, HudCmd::ToggleAuto); }
+            else if ctrl && !alt && !shift && vk == b'Z' as u16 { st.execute(hwnd, HudCmd::Undo); }
+            else if ctrl && !alt && !shift && vk == b'S' as u16 { st.execute(hwnd, HudCmd::Save); }
             LRESULT(0)
         }
         WM_PAINT => {

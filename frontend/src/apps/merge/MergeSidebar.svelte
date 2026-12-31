@@ -11,6 +11,7 @@
     items: MergeImageItem[];
     opts: MergeOptions;
     busy: boolean;
+    spacingOpen?: boolean;
     onReorder: (from: number, to: number) => void;
     onRemove: (index: number) => void;
     onSort: (mode: 'natural' | 'mtime' | 'reverse') => void;
@@ -22,13 +23,12 @@
 
   let {
     lang = 'zh',
-    items, opts, busy, onReorder, onRemove, onSort, onPickFiles,
+    items, opts, busy, spacingOpen = $bindable(false), onReorder, onRemove, onSort, onPickFiles,
     onImportRecent, onClearAll, onUpdateOpts,
   }: Props = $props();
 
   let fileInp: HTMLInputElement | undefined = $state();
   let dragIdx = $state<number | null>(null);
-  let spacingOpen = $state(false);
 
   let bgSwatches = $derived([
     { val: '#FFFFFF', label: wbPick(lang, '纯白', 'White') },

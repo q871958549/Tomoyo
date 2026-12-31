@@ -22,7 +22,7 @@ mod win {
         ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow,
         DispatchMessageW, FindWindowW, GetWindowLongPtrW, MsgWaitForMultipleObjects, PeekMessageW,
         RegisterClassW, SendMessageTimeoutW, SetWindowLongPtrW, TranslateMessage, GWLP_USERDATA,
-        MSG, MSGFLT_ALLOW, PM_REMOVE, QS_ALLINPUT, SMTO_NORMAL, WM_COPYDATA, WNDCLASSW,
+        MSG, MSGFLT_ALLOW, PM_REMOVE, QS_ALLINPUT, SMTO_ABORTIFHUNG, WM_COPYDATA, WNDCLASSW,
     };
 
     const RECV_CLASS_NAME: PCWSTR = w!("TomoyoEverythingIpcRecv");
@@ -168,6 +168,11 @@ mod win {
                 SetWindowLongPtrW(recv_hwnd, GWLP_USERDATA, &mut slot as *mut ReplySlot as isize);
             }
 
+            let deadline = Instant::now() + Duration::from_millis(opts.timeout_ms as u64);
+            let send_timeout = deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis()
+                .max(1) as u32;
             let send_res = unsafe {
                 let mut _out = 0usize;
                 SendMessageTimeoutW(
@@ -175,13 +180,12 @@ mod win {
                     WM_COPYDATA,
                     WPARAM(recv_hwnd.0 as usize),
                     LPARAM(&cds as *const COPYDATASTRUCT as isize),
-                    SMTO_NORMAL,
-                    opts.timeout_ms,
+                    SMTO_ABORTIFHUNG,
+                    send_timeout,
                     Some(&mut _out),
                 )
             };
 
-            let deadline = Instant::now() + Duration::from_millis(opts.timeout_ms as u64);
             if send_res.0 != 0 {
                 while slot.result.is_none() && Instant::now() < deadline {
                     let mut msg = MSG::default();

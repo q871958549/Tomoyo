@@ -97,7 +97,7 @@ pub(super) fn to_result_item(app: &AppEntry, score: i64, lang: Lang) -> ResultIt
             kind: ActionKind::LaunchAsAdmin {
                 path: app.path.clone(),
                 args: app.launch_args.clone(),
-                working_dir: work_dir,
+                working_dir: work_dir.clone(),
             },
         });
     }
@@ -123,7 +123,81 @@ pub(super) fn to_result_item(app: &AppEntry, score: i64, lang: Lang) -> ResultIt
         icon,
         badge: if app.is_uwp { Some("UWP".into()) } else { None },
         copy_text: Some(app.path.clone()),
+        preview: Some(build_app_preview(app, work_dir.as_deref(), lang)),
         actions,
-        preview: None,
+    }
+}
+
+fn build_app_preview(app: &AppEntry, work_dir: Option<&str>, lang: Lang) -> PreviewSpec {
+    let badges = if app.is_uwp {
+        vec!["UWP".into(), lang.pick("应用", "App").into()]
+    } else if cfg!(windows) {
+        vec![lang.pick("桌面应用", "Desktop App").into(), lang.pick("支持管理员启动", "Admin Ready").into()]
+    } else {
+        vec![lang.pick("系统应用", "Desktop App").into()]
+    };
+    let mut rows = vec![(lang.pick("启动目标", "Target").into(), app.path.clone())];
+    if let Some(wd) = work_dir.filter(|s| !s.is_empty()) {
+        rows.push((lang.pick("所在目录", "Folder").into(), wd.to_string()));
+    }
+    if let Some(args) = app.launch_args.as_deref().filter(|s| !s.is_empty()) {
+        rows.push((lang.pick("启动参数", "Args").into(), args.to_string()));
+    }
+    let body = if app.is_uwp || !cfg!(windows) {
+        lang.pick("Enter 启动应用", "Enter to launch application").to_string()
+    } else {
+        lang.pick(
+            "Enter 启动 · Ctrl+Enter 定位文件\nShift+Enter 复制路径 · Ctrl+Shift+Enter 管理员运行",
+            "Enter Launch · Ctrl+Enter Reveal\nShift+Enter Copy Path · Ctrl+Shift+Enter Run as Admin",
+        )
+        .to_string()
+    };
+    PreviewSpec::RichCard {
+        title: app.name.clone(),
+        subtitle: app.subtitle.clone(),
+        badges,
+        rows,
+        body,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_zero_io_rich_card_preview_for_desktop_and_uwp_apps() {
+        let desktop = AppEntry {
+            id: "app:demo".into(),
+            name: "DemoApp".into(),
+            path: if cfg!(windows) { r"C:\Apps\DemoApp.exe".into() } else { "/usr/bin/demo".into() },
+            launch_args: Some("--fast".into()),
+            subtitle: "System".into(),
+            is_uwp: false,
+            is_folder: false,
+            is_file: false,
+            indexed: tomoyo_core::IndexedText::new("DemoApp"),
+            alias_indexed: None,
+        };
+        let item = to_result_item(&desktop, 100, Lang::Zh);
+        assert!(matches!(item.preview, Some(PreviewSpec::RichCard { .. })));
+
+        let uwp = AppEntry {
+            id: "app:uwp".into(),
+            name: "Calc".into(),
+            path: "shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into(),
+            launch_args: None,
+            subtitle: "UWP".into(),
+            is_uwp: true,
+            is_folder: false,
+            is_file: false,
+            indexed: tomoyo_core::IndexedText::new("Calc"),
+            alias_indexed: None,
+        };
+        let uwp_item = to_result_item(&uwp, 90, Lang::En);
+        assert!(matches!(
+            uwp_item.preview,
+            Some(PreviewSpec::RichCard { badges, .. }) if badges.iter().any(|b| b == "UWP")
+        ));
     }
 }

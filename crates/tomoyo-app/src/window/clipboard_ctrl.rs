@@ -9,18 +9,32 @@ use crate::actions::{
     cache_png_bytes, clipboard_source_app_name, decode_and_cache_dib_bytes, execute_action,
     read_clipboard_snapshot_once, ClipboardCaptureSnapshot,
 };
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::Arc;
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
 use tomoyo_protocol::{ActionKind, ClipboardSnapshot, OpenWebViewRequest, PluginEventKind, PluginEventPayload};
+use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, RemoveClipboardFormatListener,
 };
-use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, KillTimer, SetTimer};
+use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, KillTimer, PostMessageW, SetTimer, WM_APP};
 
 pub(super) const TIMER_CLIP_DEBOUNCE: usize = 1009;
+pub(super) const WM_APP_RDP_CLIP_READY: u32 = WM_APP + 56;
 const CLIP_DEBOUNCE_MS: u32 = 120;
-const CLIP_BUSY_BACKOFF_MS: [u32; 4] = [120, 200, 350, 500];
+const RDP_DEBOUNCE_MS: u32 = 320;
+const CLIP_BUSY_BACKOFF_MS: [u32; 5] = [120, 200, 350, 550, 800];
+const RDP_BUSY_BACKOFF_MS: [u32; 6] = [250, 450, 750, 1100, 1500, 2000];
 static CLIP_BUSY_RETRIES: AtomicU8 = AtomicU8::new(0);
+static RDP_CLIP_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static RDP_CLIP_SLOT: Mutex<Option<(String, ClipboardCaptureSnapshot)>> = Mutex::new(None);
+
+fn is_remote_clipboard_owner(app: &str) -> bool {
+    matches!(
+        app.trim().to_ascii_lowercase().as_str(),
+        "rdpclip.exe" | "mstsc.exe" | "wfica32.exe" | "vmware-remotemks.exe"
+    )
+}
 
 impl AppShell {
     pub(super) fn sync_clipboard_listener(&mut self) {
@@ -78,9 +92,14 @@ impl AppShell {
             unsafe { let _ = KillTimer(Some(self.hwnd), TIMER_CLIP_DEBOUNCE); }
             return;
         }
+        let delay = if is_remote_clipboard_owner(&clipboard_source_app_name()) {
+            RDP_DEBOUNCE_MS
+        } else {
+            CLIP_DEBOUNCE_MS
+        };
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_CLIP_DEBOUNCE);
-            let _ = SetTimer(Some(self.hwnd), TIMER_CLIP_DEBOUNCE, CLIP_DEBOUNCE_MS, None);
+            let _ = SetTimer(Some(self.hwnd), TIMER_CLIP_DEBOUNCE, delay, None);
         }
     }
 
@@ -97,16 +116,55 @@ impl AppShell {
 
         let src_app = clipboard_source_app_name();
         let want_img = sub_img && !self.inter.suppress_next_clip_img;
-        match read_clipboard_snapshot_once(sub_text, want_img) {
+        if is_remote_clipboard_owner(&src_app) {
+            if RDP_CLIP_IN_FLIGHT.swap(true, Ordering::AcqRel) {
+                unsafe { let _ = SetTimer(Some(self.hwnd), TIMER_CLIP_DEBOUNCE, RDP_DEBOUNCE_MS, None); }
+                return;
+            }
+            let hwnd_raw = self.hwnd.0 as usize;
+            let src_clone = src_app.clone();
+            if let Err(e) = std::thread::Builder::new().name("tomoyo-rdp-clip".into()).spawn(move || {
+                let snap = read_clipboard_snapshot_once(sub_text, want_img);
+                if let Ok(mut slot) = RDP_CLIP_SLOT.lock() {
+                    *slot = Some((src_clone, snap));
+                }
+                RDP_CLIP_IN_FLIGHT.store(false, Ordering::Release);
+                unsafe {
+                    let _ = PostMessageW(Some(windows::Win32::Foundation::HWND(hwnd_raw as *mut c_void)), WM_APP_RDP_CLIP_READY, WPARAM(0), LPARAM(0));
+                }
+            }) {
+                RDP_CLIP_IN_FLIGHT.store(false, Ordering::Release);
+                tracing::warn!(error = %e, "Failed to spawn RDP clipboard reader");
+            }
+            return;
+        }
+        let snap = read_clipboard_snapshot_once(sub_text, want_img);
+        self.apply_clipboard_snapshot(src_app, sub_text, snap);
+    }
+
+    pub(super) fn on_rdp_clipboard_ready(&mut self) {
+        let taken = RDP_CLIP_SLOT.lock().ok().and_then(|mut s| s.take());
+        let Some((src_app, snap)) = taken else { return; };
+        let sub_text = self.plugin_host.has_event_subscriber(PluginEventKind::ClipboardText);
+        if self.suppress_clipboard_capture.load(Ordering::Acquire) {
+            CLIP_BUSY_RETRIES.store(0, Ordering::Relaxed);
+            return;
+        }
+        self.apply_clipboard_snapshot(src_app, sub_text, snap);
+    }
+
+    fn apply_clipboard_snapshot(&mut self, src_app: String, sub_text: bool, snap: ClipboardCaptureSnapshot) {
+        match snap {
             ClipboardCaptureSnapshot::Busy => {
+                let schedule: &[u32] = if is_remote_clipboard_owner(&src_app) { &RDP_BUSY_BACKOFF_MS } else { &CLIP_BUSY_BACKOFF_MS };
                 let attempt = CLIP_BUSY_RETRIES.fetch_add(1, Ordering::Relaxed) as usize;
-                if let Some(&delay_ms) = CLIP_BUSY_BACKOFF_MS.get(attempt) {
+                if let Some(&delay_ms) = schedule.get(attempt) {
                     tracing::debug!(source_app = %src_app, attempt = attempt + 1, delay_ms, "Clipboard locked; rescheduling read");
                     unsafe { let _ = SetTimer(Some(self.hwnd), TIMER_CLIP_DEBOUNCE, delay_ms, None); }
                 } else {
                     CLIP_BUSY_RETRIES.store(0, Ordering::Relaxed);
                     self.inter.suppress_next_clip_img = false;
-                    tracing::warn!(source_app = %src_app, "OpenClipboard remained busy after 4 retries; skipped update");
+                    tracing::warn!(source_app = %src_app, retries = schedule.len(), "OpenClipboard remained busy; skipped update");
                 }
             }
             ClipboardCaptureSnapshot::Confidential | ClipboardCaptureSnapshot::Empty => {

@@ -292,3 +292,17 @@ impl AsyncPreviewLoader {
 fn display_width(s: &str) -> usize {
     s.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
 }
+
+pub(crate) fn pending_preview_placeholder(
+    item: &tomoyo_protocol::ResultItem,
+    lang: Lang,
+) -> ResolvedPreview {
+    ResolvedPreview {
+        title: item.title.clone(),
+        meta_line: lang.pick("正在加载预览…", "Loading preview…").into(),
+        badges: item.badge.iter().cloned().collect(),
+        body: item.subtitle.clone(),
+        is_monospace: false,
+        image_rgba: None,
+    }
+}

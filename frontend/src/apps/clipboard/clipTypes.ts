@@ -116,6 +116,11 @@ export function buildClipContextMenu(
           : wbPick(lang, '复制内容', 'Copy text'),
       shortcut: wbPick(lang, '双击', 'Enter'),
     },
+    {
+      id: 'paste',
+      label: wbPick(lang, '贴回原窗口', 'Paste back'),
+      shortcut: 'Ctrl+Enter',
+    },
   ];
   if (it.kind === 'image' && it.image_path) {
     list.push({ id: 'copy_path', label: wbPick(lang, '复制图片路径', 'Copy image path') });

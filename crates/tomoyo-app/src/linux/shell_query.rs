@@ -257,6 +257,12 @@ impl AppCore {
     }
 
     pub(super) fn refresh_selected_preview(&mut self) {
+        if !self.preview_enabled {
+            self.preview_loader.cancel_all();
+            self.cached_preview_id = None;
+            self.cached_preview = None;
+            return;
+        }
         let Some(item) = self.results.get(self.selected) else {
             self.cached_preview = None;
             return;
@@ -271,10 +277,11 @@ impl AppCore {
         if self.cached_preview_id.as_deref() == Some(&item.id) {
             return;
         }
-        self.cached_preview = item
-            .preview
-            .as_ref()
-            .and_then(|spec| self.preview_loader.resolve_or_enqueue(&item.id, spec, self.lang));
+        self.cached_preview = item.preview.as_ref().map(|spec| {
+            self.preview_loader
+                .resolve_or_enqueue(&item.id, spec, self.lang)
+                .unwrap_or_else(|| crate::preview_loader::pending_preview_placeholder(item, self.lang))
+        });
         self.cached_preview_id = Some(item.id.clone());
     }
 }

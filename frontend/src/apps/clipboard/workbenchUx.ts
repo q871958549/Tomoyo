@@ -81,7 +81,7 @@ export function buildClipboardShortcuts(state: {
         ? wbPick(L, '清空筛选', 'Clear filter')
         : wbPick(L, '关闭', 'Close');
   return [
-    { id: 'copy', keys: '↵ · Ctrl+C', label: wbPick(L, '复制', 'Copy') },
+    { id: 'paste', keys: 'Ctrl+Enter', label: wbPick(L, '贴回 · ↵ 复制', 'Paste · ↵ Copy') },
     { id: 'search', keys: '/ · Ctrl+F', label: wbPick(L, '搜索', 'Search') },
     { id: 'delete', keys: 'Del', label: state.deleteArmed ? wbPick(L, '确认删除', 'Confirm') : wbPick(L, '删除', 'Delete') },
     { id: 'esc', keys: 'Esc', label: escLbl },
@@ -93,11 +93,12 @@ export function buildTranslatorShortcuts(state: {
   hasSource: boolean;
   hasResult: boolean;
   drawerOpen?: boolean;
+  drawerFilterActive?: boolean;
   optionsOpen?: boolean;
 }): ShortcutHint[] {
   const L = state.lang ?? 'zh';
   const escLbl = state.drawerOpen
-    ? wbPick(L, '收起侧栏', 'Close drawer')
+    ? (state.drawerFilterActive ? wbPick(L, '清空筛选', 'Clear filter') : wbPick(L, '收起侧栏', 'Close drawer'))
     : state.optionsOpen
       ? wbPick(L, '收起选项', 'Close options')
       : wbPick(L, '关闭', 'Close');
@@ -132,6 +133,7 @@ export function buildNotesShortcuts(state: {
   archived?: boolean;
   hasFilter?: boolean;
   moreOpen?: boolean;
+  inEditor?: boolean;
 }): ShortcutHint[] {
   const L = state.lang ?? 'zh';
   const escLbl = state.moreOpen
@@ -144,6 +146,14 @@ export function buildNotesShortcuts(state: {
   if (!state.hasNote) {
     return [
       { id: 'new', keys: 'Ctrl+N', label: wbPick(L, '新建备忘', 'New note') },
+      { id: 'search', keys: '/ · Ctrl+F', label: wbPick(L, '搜索', 'Search') },
+      { id: 'esc', keys: 'Esc', label: escLbl },
+    ];
+  }
+  if (state.inEditor) {
+    return [
+      { id: 'paste', keys: 'Ctrl+Enter', label: wbPick(L, '贴回原窗', 'Paste back') },
+      { id: 'save', keys: 'Ctrl+S', label: wbPick(L, '保存', 'Save') },
       { id: 'search', keys: '/ · Ctrl+F', label: wbPick(L, '搜索', 'Search') },
       { id: 'esc', keys: 'Esc', label: escLbl },
     ];
