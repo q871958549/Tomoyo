@@ -1,8 +1,9 @@
 //! Pure-Rust SDF anti-aliased shape, surface, card, scrollbar, and overlay pass.
 
 use super::canvas::Canvas;
+use super::row_style;
 use super::scrollbar::{compute_scrollbar_metrics, ScrollbarVisual};
-use super::theme::{category_rgb, Rgb};
+use super::theme::Rgb;
 use super::{FrameLayout, RenderState};
 use crate::brand::paint_modern_white_emblem;
 #[cfg(windows)]
@@ -136,11 +137,25 @@ fn paint_sdf_pass_inner(
         }
     }
 
-    for slot in 0..lay.visible_count {
-        let idx = state.scroll_offset + slot;
+    for (slot, sg) in lay.slots.iter().enumerate() {
+        let idx = sg.idx;
         let Some(item) = state.items.get(idx) else { break };
-        let y0 = lay.list_top + (slot as f32) * lay.row_h;
+        if let Some((grp, cnt, hy0)) = sg.header {
+            let lbl = grp.label(state.lang == tomoyo_core::Lang::Zh);
+            let lw: f32 = lbl.chars().map(|c| if c.is_ascii() { 6.5 } else { 11.5 }).sum::<f32>()
+                + cnt.to_string().len() as f32 * 6.5
+                + 16.0;
+            canvas.fill_rect_dip(
+                (lay.list_x0 + 18.0 + lw).min(lay.list_x1 - 24.0),
+                hy0 + 10.5,
+                lay.list_x1 - 20.0,
+                hy0 + 11.5,
+                pal.divider,
+            );
+        }
+        let y0 = sg.y0;
         let y1 = y0 + lay.row_h - 2.0;
+        let kind = row_style::classify_item(item);
         let is_sel = idx == state.selected;
         let icon_top = y0 + (lay.row_h - 32.0) * 0.5;
         let badge_top = y0 + (lay.row_h - 21.0) * 0.5;
@@ -177,7 +192,7 @@ fn paint_sdf_pass_inner(
         #[cfg(not(windows))]
         let need_tile = !matches!(item.icon, IconSpec::ShellPath(_) | IconSpec::ImageFile(_));
         if need_tile {
-            canvas.fill_rounded_rect(lay.list_x0 + 21.0, icon_top, lay.list_x0 + 53.0, icon_top + 32.0, 7.0, category_rgb(item.category));
+            row_style::draw_semantic_icon_tile(&mut canvas, lay.list_x0 + 21.0, icon_top, 32.0, item, kind, &pal);
         }
         let mut text_right = lay.list_x1 - 20.0;
         let compact_row = lay.has_preview && lay.list_w_dip < 520.0;
@@ -198,9 +213,10 @@ fn paint_sdf_pass_inner(
             text_right -= 48.0;
         }
         if (!compact_row || is_sel) && let Some(badge) = &item.badge {
+            let (p_bg, p_bd, _) = row_style::badge_pill_colors(kind, &pal);
             let bw = (badge.chars().count() as f32 * 6.8 + 18.0).clamp(44.0, 120.0);
-            canvas.fill_rounded_rect(text_right - bw, badge_top, text_right, badge_top + 21.0, 6.0, pal.chip_bg);
-            canvas.stroke_rounded_rect(text_right - bw, badge_top, text_right, badge_top + 21.0, 6.0, pal.chip_border);
+            canvas.fill_rounded_rect(text_right - bw, badge_top, text_right, badge_top + 21.0, 6.0, p_bg);
+            canvas.stroke_rounded_rect(text_right - bw, badge_top, text_right, badge_top + 21.0, 6.0, p_bd);
         }
     }
 

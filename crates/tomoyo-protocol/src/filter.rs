@@ -132,12 +132,21 @@ pub fn build_visible_filter_tabs_ordered(
         }
     }
     if !order.is_empty() && out.len() > 2 {
-        let rank_of = |f: SearchFilter| -> usize {
+        let find_pos = |key: &str| order.iter().position(|k| k.eq_ignore_ascii_case(key));
+        let rank_of = |f: SearchFilter| -> (usize, usize) {
             let key = f.order_key(custom_tabs);
-            order
-                .iter()
-                .position(|k| k.eq_ignore_ascii_case(&key))
-                .unwrap_or(usize::MAX)
+            if let Some(pos) = find_pos(&key) {
+                return (pos, 0);
+            }
+            if let Some(ai) = SearchFilter::ALL.iter().position(|&b| b == f) {
+                for aj in (1..ai).rev() {
+                    if let Some(pos) = find_pos(SearchFilter::ALL[aj].id_key()) {
+                        return (pos, ai);
+                    }
+                }
+                return (usize::MAX, ai);
+            }
+            (usize::MAX, 0)
         };
         out[1..].sort_by_key(|t| rank_of(t.filter));
     }

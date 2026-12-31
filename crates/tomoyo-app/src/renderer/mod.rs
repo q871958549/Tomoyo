@@ -12,6 +12,7 @@ pub(crate) mod footer_hints;
 mod gdi;
 #[cfg(windows)]
 mod gdi_pass;
+pub(crate) mod row_style;
 pub(crate) mod scrollbar;
 mod sdf_pass;
 mod theme;
@@ -42,8 +43,6 @@ pub use gdi::{
 };
 pub(crate) use sdf_pass::paint_sdf_pass;
 pub use theme::{Rgb, ThemePalette};
-#[cfg(not(windows))]
-pub use theme::category_rgb;
 
 #[cfg(windows)]
 use crate::icons::IconCache;
@@ -113,11 +112,13 @@ pub(crate) struct FrameLayout {
     pub list_top: f32,
     pub fy0: f32,
     pub visible_cap: usize,
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub visible_count: usize,
     pub has_preview: bool,
     pub list_x0: f32,
     pub list_x1: f32,
     pub list_w_dip: f32,
+    pub slots: Vec<row_style::SlotGeom>,
 }
 
 #[cfg(windows)]
@@ -241,21 +242,38 @@ pub(crate) fn compute_frame_layout(width: i32, height: i32, scale: f32, state: &
     let filter_h = 0.0f32;
     let list_x1 = list_x0 + list_w_dip;
     let list_top = header_h + filter_h + 4.0;
-    let max_rows_by_h = ((h_dip - list_top - footer_h).max(0.0) / row_h).floor() as usize;
-    let visible_cap = if max_rows_by_h == 0 { 0 } else { state.max_visible_rows.max(1).min(max_rows_by_h) };
-    let visible_count = state.items.len().min(visible_cap);
+    let fy0 = h_dip - footer_h;
+    let avail_h = (fy0 - list_top).max(0.0);
+    let slots = row_style::compute_visible_slots(
+        state.items,
+        state.scroll_offset,
+        list_top,
+        avail_h,
+        row_h,
+        state.max_visible_rows.max(1),
+    );
+    let visible_count = slots.len();
+    let max_rows_by_h = (avail_h / row_h).floor() as usize;
+    let visible_cap = if max_rows_by_h == 0 {
+        0
+    } else if !slots.is_empty() {
+        slots.len()
+    } else {
+        state.max_visible_rows.max(1).min(max_rows_by_h)
+    };
     FrameLayout {
         w_dip,
         h_dip,
         header_h,
         row_h,
         list_top,
-        fy0: h_dip - footer_h,
+        fy0,
         visible_cap,
         visible_count,
         has_preview,
         list_x0,
         list_x1,
         list_w_dip,
+        slots,
     }
 }

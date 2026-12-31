@@ -7,6 +7,30 @@ use tomoyo_protocol::{ActionKind, ActionSpec, IconSpec, ResultCategory, ResultIt
 
 /// Applies query-aware frecency bonuses, sorts by descending score, and deduplicates
 /// both by `item.id` and by canonical launch path (preventing Apps + Everything duplicates).
+fn is_market_item(item: &ResultItem) -> bool {
+    item.id == "plugin-entry:store" || item.id.starts_with("plugin-store:")
+}
+
+fn item_section_bucket(item: &ResultItem) -> u8 {
+    match item.category {
+        ResultCategory::App => 0,
+        ResultCategory::Plugin if is_market_item(item) => 2,
+        ResultCategory::Plugin => 1,
+        ResultCategory::Folder => 3,
+        ResultCategory::File => 4,
+        _ => 5,
+    }
+}
+
+fn strip_official_tag(name: &str) -> &str {
+    for suf in [" (官方插件)", "（官方插件）", " (Official Plugin)", "(官方插件)"] {
+        if let Some(s) = name.strip_suffix(suf) {
+            return s.trim_end();
+        }
+    }
+    name
+}
+
 pub(crate) fn rank_and_dedup(
     frecency: &Arc<RwLock<FrecencyStore>>,
     raw_query: &str,
@@ -38,6 +62,34 @@ pub(crate) fn rank_and_dedup(
         deduped.push(item);
         if deduped.len() >= limit {
             break;
+        }
+    }
+    if deduped.len() >= 2 {
+        let mut best = [i64::MIN; 6];
+        let mut seen = [false; 6];
+        let mut distinct = 0usize;
+        for it in &deduped {
+            let b = item_section_bucket(it) as usize;
+            if !seen[b] {
+                seen[b] = true;
+                distinct += 1;
+            }
+            if it.score > best[b] {
+                best[b] = it.score;
+            }
+        }
+        if distinct >= 2 {
+            let mut order = [0usize, 1, 2, 3, 4, 5];
+            order.sort_by(|&a, &b| best[b].cmp(&best[a]).then_with(|| a.cmp(&b)));
+            let mut grouped = Vec::with_capacity(deduped.len());
+            let mut buckets: [Vec<ResultItem>; 6] = Default::default();
+            for it in deduped {
+                buckets[item_section_bucket(&it) as usize].push(it);
+            }
+            for b in order {
+                grouped.append(&mut buckets[b]);
+            }
+            deduped = grouped;
         }
     }
     deduped
@@ -235,17 +287,18 @@ pub(crate) fn append_keyword_plugin_settings_entries(
                 },
             },
         });
+        let clean_name = strip_official_tag(&p.name);
         let icon = match p.icon_path.as_deref() {
             Some(path) if !path.trim().is_empty() && std::path::Path::new(path).exists() => {
                 IconSpec::ImageFile(path.to_string())
             }
-            _ => IconSpec::Monogram(p.name.chars().take(2).collect::<String>().to_uppercase()),
+            _ => IconSpec::Monogram(clean_name.chars().take(2).collect::<String>().to_uppercase()),
         };
         results.push(ResultItem {
             id: format!("plugin-entry:{}", p.id),
             provider_id: "builtin.system".into(),
-            title: format!("{} · {}", p.name, "插件设置 / 入口"),
-            subtitle: format!("Ctrl+Enter 直达「{}」设置抽屉 · {}", p.name, p.id),
+            title: format!("{clean_name} · {}", "插件设置 / 入口"),
+            subtitle: format!("Ctrl+Enter 直达「{clean_name}」设置抽屉 · {}", p.id),
             category: ResultCategory::Plugin,
             score: 140,
             icon,
@@ -306,5 +359,25 @@ mod tests {
         let ranked = rank_and_dedup(&frecency, "tomoyo", vec![ev, app], 10);
         assert_eq!(ranked.len(), 1);
         assert_eq!(ranked[0].id, "app:tomoyo");
+    }
+
+    #[test]
+    fn clusters_mixed_categories_by_section_top_score() {
+        let frecency = Arc::new(RwLock::new(FrecencyStore::default()));
+        let mk = |id: &str, cat: ResultCategory, score: i64| ResultItem {
+            id: id.into(), provider_id: "t".into(), title: id.into(), subtitle: String::new(),
+            category: cat, score, icon: IconSpec::Monogram("T".into()),
+            badge: None, copy_text: None, actions: Vec::new(), preview: None,
+        };
+        let items = vec![
+            mk("plugin-entry:a", ResultCategory::Plugin, 9000),
+            mk("ev:C:\\Docs", ResultCategory::Folder, 8500),
+            mk("plugin-entry:b", ResultCategory::Plugin, 6000),
+            mk("plugin-entry:store", ResultCategory::Plugin, 7400),
+            mk("ev:C:\\a.pdf", ResultCategory::File, 5000),
+        ];
+        let ranked = rank_and_dedup(&frecency, "插件", items, 10);
+        let ids: Vec<&str> = ranked.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec!["plugin-entry:a", "plugin-entry:b", "ev:C:\\Docs", "plugin-entry:store", "ev:C:\\a.pdf"]);
     }
 }

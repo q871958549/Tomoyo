@@ -94,7 +94,24 @@ impl AppCore {
         }
     }
 
+    pub(super) fn current_visible_slots(&self) -> Vec<crate::renderer::row_style::SlotGeom> {
+        let row_h = self.typography.row_height_dip().max(1) as f32;
+        let avail_h = (self.desired_height_dip() - HEADER_HEIGHT_DIP - 4 - FOOTER_HEIGHT_DIP).max(0) as f32;
+        crate::renderer::row_style::compute_visible_slots(
+            &self.results, self.scroll_offset, HEADER_HEIGHT_DIP as f32 + 4.0, avail_h, row_h, self.max_visible_rows.max(1),
+        )
+    }
+
+    pub(super) fn hit_test_row_dip(&self, xd: f32, yd: f32) -> Option<usize> {
+        let (lx0, lx1) = self.list_bounds_dip(self.desired_width_dip() as f32);
+        if !(lx0..lx1).contains(&xd) { return None; }
+        let row_h = self.typography.row_height_dip().max(1) as f32;
+        crate::renderer::row_style::hit_test_slot(&self.current_visible_slots(), row_h, yd)
+    }
+
     pub(super) fn visible_row_capacity(&self) -> usize {
+        let slots = self.current_visible_slots();
+        if !slots.is_empty() { return slots.len(); }
         let row_h = self.typography.row_height_dip().max(1);
         let max_by_h = ((self.desired_height_dip() - HEADER_HEIGHT_DIP - 4 - FOOTER_HEIGHT_DIP).max(0)
             / row_h) as usize;

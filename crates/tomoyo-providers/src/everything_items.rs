@@ -7,6 +7,25 @@ use tomoyo_protocol::{
     ResultItem, SearchFilter,
 };
 
+fn compact_parent_path(path: &str, max_chars: usize) -> String {
+    if path.chars().count() <= max_chars {
+        return path.to_string();
+    }
+    let sep = if path.contains('\\') { '\\' } else { '/' };
+    let parts: Vec<&str> = path.split(sep).filter(|s| !s.is_empty()).collect();
+    if parts.len() <= 2 {
+        return path.to_string();
+    }
+    let tail = format!("{}{sep}{}", parts[parts.len() - 2], parts[parts.len() - 1]);
+    if sep == '\\' && parts[0].ends_with(':') {
+        format!("{}{sep}…{sep}{tail}", parts[0])
+    } else if path.starts_with('/') {
+        format!("/…/{tail}")
+    } else {
+        format!("…{sep}{tail}")
+    }
+}
+
 pub(super) fn build_entry_item(
     provider_id: &str,
     entry: tomoyo_everything::EverythingEntry,
@@ -21,12 +40,13 @@ pub(super) fn build_entry_item(
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|| entry.path.clone())
     };
-    let mod_str = entry
-        .modified_local()
-        .map(|dt| dt.format("%Y-%m-%d %H:%M").to_string());
+    let mod_str = entry.modified_local().map(|dt| {
+        dt.format(if entry.is_folder { "%Y-%m-%d" } else { "%Y-%m-%d %H:%M" }).to_string()
+    });
+    let shown_path = compact_parent_path(&entry.path, 44);
     let subtitle = match &mod_str {
-        Some(m) => format!("{}  ·  {m}", entry.path),
-        None => entry.path.clone(),
+        Some(m) => format!("{shown_path}  ·  {m}"),
+        None => shown_path,
     };
     let badge = if entry.is_folder {
         Some(lang.pick("文件夹", "Folder").into())

@@ -4,7 +4,11 @@ use super::pango_text::{
     char_spans_to_byte_pairs, extract_icon_hint, fallback_badge_label, rgb_u32, strip_icon_tag,
 };
 pub(super) use super::pango_text::{draw_pango, PangoFont};
-use crate::renderer::{compute_frame_layout, paint_sdf_pass, Canvas, FrameLayout, RenderState, Rgb};
+use crate::renderer::{
+    compute_frame_layout, paint_sdf_pass,
+    row_style::{self, IconTextMode, VisualKind},
+    Canvas, FrameLayout, RenderState, Rgb,
+};
 use lru::LruCache;
 use std::borrow::Cow;
 use std::ffi::{c_char, c_int, c_void, CString};
@@ -126,29 +130,22 @@ impl LinuxRenderer {
         state: &RenderState<'_>,
     ) {
         let icon_sz = (30.0 * scale).round() as i32;
-        for slot in 0..lay.visible_count {
-            let idx = state.scroll_offset + slot;
-            let Some(item) = state.items.get(idx) else { break };
-            let y0 = lay.list_top + (slot as f32) * lay.row_h;
+        for sg in &lay.slots {
+            let Some(item) = state.items.get(sg.idx) else { break };
+            let y0 = sg.y0;
             let icon_top = y0 + (lay.row_h - 30.0) * 0.5;
             let has_theme_icon = extract_icon_hint(item)
                 .and_then(|hint| self.load_cached_icon(hint, icon_sz))
                 .is_some();
             if !has_theme_icon && matches!(item.icon, IconSpec::ShellPath(_) | IconSpec::ImageFile(_)) {
+                let kind = row_style::classify_item(item);
                 let mut c = Canvas {
                     buf: &mut self.pixels,
                     w: width,
                     h: height,
                     scale,
                 };
-                c.fill_rounded_rect(
-                    lay.list_x0 + 22.0,
-                    icon_top,
-                    lay.list_x0 + 52.0,
-                    icon_top + 30.0,
-                    7.0,
-                    crate::renderer::category_rgb(item.category),
-                );
+                row_style::draw_semantic_icon_tile(&mut c, lay.list_x0 + 22.0, icon_top, 30.0, item, kind, &state.theme);
             }
         }
     }
@@ -233,10 +230,15 @@ impl LinuxRenderer {
         let icon_sz = (30.0 * icon_scale).round() as i32;
         let icon_dst = if (scale - icon_scale).abs() < 0.001 { icon_sz as f64 } else { (30.0 * scale) as f64 };
         let compact_row = lay.has_preview && lay.list_w_dip < 520.0;
-        for slot in 0..lay.visible_count {
-            let idx = state.scroll_offset + slot;
+        for (slot, sg) in lay.slots.iter().enumerate() {
+            let idx = sg.idx;
             let Some(item) = state.items.get(idx) else { break };
-            let y0 = lay.list_top + (slot as f32) * lay.row_h;
+            if let Some((grp, cnt, hy0)) = sg.header {
+                let hdr = format!("{} · {cnt}", grp.label(state.lang == Lang::Zh));
+                draw_pango(cr, f_badge, pal.text_muted, 0, true, &hdr, lay.list_x0 + 18.0, hy0 + 2.0, (lay.list_w_dip - 38.0).max(40.0), 17.0, scale, &[], pal.accent);
+            }
+            let y0 = sg.y0;
+            let kind = row_style::classify_item(item);
             let icon_top = y0 + (lay.row_h - 30.0) * 0.5;
             let badge_top = y0 + (lay.row_h - 21.0) * 0.5;
             let key_top = y0 + (lay.row_h - 20.0) * 0.5;
@@ -256,7 +258,11 @@ impl LinuxRenderer {
             }
             if !drew_icon {
                 let lbl = fallback_badge_label(item);
-                draw_pango(cr, f_badge, Rgb(0xFF, 0xFF, 0xFF), 1, true, lbl, lay.list_x0 + 22.0, icon_top, 30.0, 30.0, scale, &[], pal.accent);
+                match row_style::icon_text_mode(kind) {
+                    IconTextMode::None => {}
+                    IconTextMode::FileBand(fg) => draw_pango(cr, f_badge, fg, 1, true, lbl, lay.list_x0 + 22.0, icon_top + 14.5, 30.0, 12.0, scale, &[], pal.accent),
+                    IconTextMode::CenterFull(fg) => draw_pango(cr, f_badge, fg, 1, true, lbl, lay.list_x0 + 22.0, icon_top, 30.0, 30.0, scale, &[], pal.accent),
+                }
             }
 
             let mut text_right = lay.list_x1 - 20.0;
@@ -274,8 +280,9 @@ impl LinuxRenderer {
                 text_right -= 48.0;
             }
             if (!compact_row || is_sel) && let Some(badge) = &item.badge {
+                let (_, _, p_fg) = row_style::badge_pill_colors(kind, &pal);
                 let bw = (badge.chars().count() as f32 * 6.8 + 18.0).clamp(44.0, 120.0);
-                draw_pango(cr, f_badge, pal.text_secondary, 1, true, badge, text_right - bw, badge_top, bw, 21.0, scale, &[], pal.accent);
+                draw_pango(cr, f_badge, p_fg, 1, true, badge, text_right - bw, badge_top, bw, 21.0, scale, &[], pal.accent);
                 text_right -= bw + 10.0;
             }
             let text_left = lay.list_x0 + 62.0;
@@ -283,7 +290,12 @@ impl LinuxRenderer {
             let hl_bytes = char_spans_to_byte_pairs(&item.title, &hl_chars);
             draw_pango(cr, f_title, pal.text_primary, 0, true, &item.title, text_left, y0 + 5.0, (text_right - text_left).max(20.0), lay.row_h * 0.48, scale, &hl_bytes, pal.accent);
             let clean_sub = strip_icon_tag(&item.subtitle);
-            draw_pango(cr, f_sub, pal.text_secondary, 0, true, clean_sub, text_left, y0 + lay.row_h * 0.50, (text_right - text_left).max(20.0), lay.row_h * 0.44, scale, &[], pal.accent);
+            let sub_txt: Cow<'_, str> = if is_sel && matches!(kind, VisualKind::Plugin { disabled: false, .. }) && !clean_sub.contains("Ctrl+Enter") {
+                Cow::Owned(format!("{clean_sub}  ·  {}", state.lang.pick("Ctrl+Enter 快捷设置", "Ctrl+Enter Settings")))
+            } else {
+                Cow::Borrowed(clean_sub)
+            };
+            draw_pango(cr, f_sub, pal.text_secondary, 0, true, &sub_txt, text_left, y0 + lay.row_h * 0.50, (text_right - text_left).max(20.0), lay.row_h * 0.44, scale, &[], pal.accent);
         }
 
         if lay.has_preview && let Some(prev) = state.preview {

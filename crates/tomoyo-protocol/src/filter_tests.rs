@@ -33,4 +33,17 @@ fn cycles_and_parses_builtin_and_custom_tags() {
     assert_eq!(ordered[0].filter, SearchFilter::All);
     assert_eq!(ordered[1].filter, SearchFilter::Custom(0));
     assert_eq!(ordered[2].filter, SearchFilter::Pdf);
+
+    // Legacy saved order lacking newly added `plugin` keeps `Plugin` right after `App`.
+    let legacy = build_visible_filter_tabs_ordered(
+        true,
+        &[],
+        &custom,
+        &["app".into(), "folder".into(), "pdf".into(), "custom:code".into()],
+    );
+    let idx_app = legacy.iter().position(|t| t.filter == SearchFilter::App).unwrap();
+    let idx_plug = legacy.iter().position(|t| t.filter == SearchFilter::Plugin).unwrap();
+    let idx_folder = legacy.iter().position(|t| t.filter == SearchFilter::Folder).unwrap();
+    assert_eq!(idx_plug, idx_app + 1);
+    assert!(idx_plug < idx_folder);
 }

@@ -243,15 +243,7 @@ pub unsafe extern "C" fn on_mouse_cb(ctx: *mut c_void, kind: c_int, x: c_int, y:
     let (xd, yd) = (x as f32, y as f32);
     let header_h = HEADER_HEIGHT_DIP as f32;
     let fy0 = (st.desired_height_dip() - FOOTER_HEIGHT_DIP) as f32;
-    let list_top = header_h + 4.0;
-    let (lx0, lx1) = st.list_bounds_dip(st.desired_width_dip() as f32);
-    let row_h = st.typography.row_height_dip() as f32;
-    let vis_cap = st.visible_row_capacity();
-    let row_from_y = ((lx0..lx1).contains(&xd) && yd >= list_top && yd < fy0)
-        .then_some(((yd - list_top) / row_h) as usize)
-        .filter(|&slot| slot < vis_cap)
-        .map(|slot| st.scroll_offset + slot)
-        .filter(|&i| i < st.results.len());
+    let row_from_y = st.hit_test_row_dip(xd, yd);
     let sidebar_hit = if st.is_filter_bar_visible() && xd < SIDEBAR_WIDTH_DIP && yd >= header_h && yd < fy0 {
         let tabs = st.visible_filter_tabs();
         hit_test_sidebar(xd, yd, header_h, fy0, &tabs, st.sidebar.scroll)
@@ -273,9 +265,7 @@ pub unsafe extern "C" fn on_mouse_cb(ctx: *mut c_void, kind: c_int, x: c_int, y:
                     let next = if delta > 0 { st.scroll_offset.saturating_sub(2) } else { (st.scroll_offset + 2).min(sb.max_scroll) };
                     if next != st.scroll_offset {
                         st.scroll_offset = next;
-                        st.hovered = ((lx0..lx1).contains(&xd) && yd >= list_top && yd < fy0)
-                            .then_some(((yd - list_top) / row_h) as usize).filter(|&s| s < vis_cap)
-                            .map(|s| st.scroll_offset + s).filter(|&i| i < st.results.len());
+                        st.hovered = st.hit_test_row_dip(xd, yd);
                         st.invalidate();
                     }
                 } else {
@@ -370,10 +360,15 @@ pub unsafe extern "C" fn on_mouse_cb(ctx: *mut c_void, kind: c_int, x: c_int, y:
 
 impl AppCore {
     fn ensure_selected_visible(&mut self) {
-        let cap = self.visible_row_capacity();
-        if self.selected < self.scroll_offset { self.scroll_offset = self.selected; }
-        else if self.selected >= self.scroll_offset + cap {
-            self.scroll_offset = self.selected + 1 - cap;
+        if self.selected < self.scroll_offset {
+            self.scroll_offset = self.selected;
+            return;
+        }
+        while self.scroll_offset < self.selected {
+            if self.current_visible_slots().last().is_some_and(|s| s.idx >= self.selected) {
+                break;
+            }
+            self.scroll_offset += 1;
         }
     }
 }

@@ -4,6 +4,7 @@ use super::filter_sidebar::paint_sidebar_gdi;
 use super::gdi::{
     dip_rect, draw_multiline_gdi, draw_text_gdi, draw_text_highlighted_gdi, DibSurface, FontPack,
 };
+use super::row_style::{self, IconTextMode, VisualKind};
 use super::theme::Rgb;
 use super::{FrameLayout, RenderState};
 use crate::icons::IconCache;
@@ -47,10 +48,15 @@ pub(super) fn paint_gdi_pass(
             paint_sidebar_gdi(surface, fonts, lay, state, scale);
         }
 
-        for slot in 0..lay.visible_count {
-            let idx = state.scroll_offset + slot;
+        for (slot, sg) in lay.slots.iter().enumerate() {
+            let idx = sg.idx;
             let Some(item) = state.items.get(idx) else { break };
-            let y0 = lay.list_top + (slot as f32) * lay.row_h;
+            if let Some((grp, cnt, hy0)) = sg.header {
+                let hdr = format!("{} · {cnt}", grp.label(state.lang == Lang::Zh));
+                draw_text_gdi(surface, &fonts.badge, pal.text_muted, &hdr, dip_rect(lay.list_x0 + 18.0, hy0 + 2.0, lay.list_x1 - 20.0, hy0 + 19.0, scale), DT_LEFT);
+            }
+            let y0 = sg.y0;
+            let kind = row_style::classify_item(item);
             let is_sel = idx == state.selected;
             let icon_top = y0 + (lay.row_h - 32.0) * 0.5;
             let badge_top = y0 + (lay.row_h - 21.0) * 0.5;
@@ -64,7 +70,11 @@ pub(super) fn paint_gdi_pass(
             };
             if !drew_rgba_icon {
                 let label = fallback_badge_label(item);
-                draw_text_gdi(surface, &fonts.badge, Rgb(0xFF, 0xFF, 0xFF), label, dip_rect(lay.list_x0 + 21.0, icon_top, lay.list_x0 + 53.0, icon_top + 32.0, scale), DT_CENTER);
+                match row_style::icon_text_mode(kind) {
+                    IconTextMode::None => {}
+                    IconTextMode::FileBand(fg) => draw_text_gdi(surface, &fonts.badge, fg, label, dip_rect(lay.list_x0 + 21.0, icon_top + 15.5, lay.list_x0 + 53.0, icon_top + 28.0, scale), DT_CENTER),
+                    IconTextMode::CenterFull(fg) => draw_text_gdi(surface, &fonts.badge, fg, label, dip_rect(lay.list_x0 + 21.0, icon_top, lay.list_x0 + 53.0, icon_top + 32.0, scale), DT_CENTER),
+                }
             }
 
             let mut text_right = lay.list_x1 - 20.0;
@@ -88,9 +98,10 @@ pub(super) fn paint_gdi_pass(
                 text_right -= 48.0;
             }
             if (!compact_row || is_sel) && let Some(badge) = &item.badge {
+                let (_, _, p_fg) = row_style::badge_pill_colors(kind, &pal);
                 let bw = (badge.chars().count() as f32 * 6.8 + 18.0).clamp(44.0, 120.0);
                 let bx0 = text_right - bw;
-                draw_text_gdi(surface, &fonts.badge, pal.text_secondary, badge, dip_rect(bx0, badge_top, text_right, badge_top + 21.0, scale), DT_CENTER);
+                draw_text_gdi(surface, &fonts.badge, p_fg, badge, dip_rect(bx0, badge_top, text_right, badge_top + 21.0, scale), DT_CENTER);
                 text_right = bx0 - 10.0;
             }
             let hl_spans = highlight_title_ranges(state.query, &item.title);
@@ -103,7 +114,12 @@ pub(super) fn paint_gdi_pass(
                 &hl_spans,
                 dip_rect(lay.list_x0 + 62.0, y0 + 3.0, text_right, y0 + lay.row_h * 0.55, scale),
             );
-            draw_text_gdi(surface, &fonts.subtitle, pal.text_secondary, &item.subtitle, dip_rect(lay.list_x0 + 62.0, y0 + lay.row_h * 0.55, text_right, y0 + lay.row_h - 3.0, scale), DT_LEFT);
+            let sub_txt: std::borrow::Cow<'_, str> = if is_sel && matches!(kind, VisualKind::Plugin { disabled: false, .. }) && !item.subtitle.contains("Ctrl+Enter") {
+                std::borrow::Cow::Owned(format!("{}  ·  {}", item.subtitle, state.lang.pick("Ctrl+Enter 快捷设置", "Ctrl+Enter Settings")))
+            } else {
+                std::borrow::Cow::Borrowed(&item.subtitle)
+            };
+            draw_text_gdi(surface, &fonts.subtitle, pal.text_secondary, &sub_txt, dip_rect(lay.list_x0 + 62.0, y0 + lay.row_h * 0.55, text_right, y0 + lay.row_h - 3.0, scale), DT_LEFT);
         }
 
         if lay.has_preview

@@ -164,6 +164,11 @@ impl CatalogIndex {
                 s
             };
 
+            let clean_name = [" (官方插件)", "（官方插件）", " (Official Plugin)", "(官方插件)"]
+                .iter()
+                .find_map(|s| it.name.strip_suffix(s))
+                .map(str::trim_end)
+                .unwrap_or(&it.name);
             let tag_str = it.tags.iter().take(4).cloned().collect::<Vec<_>>().join(" · ");
             let subtitle = format!(
                 "{} · v{} · {}{}",
@@ -175,12 +180,12 @@ impl CatalogIndex {
             out.push(ResultItem {
                 id: format!("plugin-store:{}", it.id),
                 provider_id: provider_id.into(),
-                title: format!("{} · {}", it.name, lang.pick("插件市场", "Store")),
+                title: format!("{clean_name} · {}", lang.pick("插件市场", "Store")),
                 subtitle,
                 category: ResultCategory::Plugin,
                 score,
                 icon: IconSpec::Monogram("GET".into()),
-                badge: Some(lang.pick("市场", "STORE").into()),
+                badge: Some(lang.pick("可安装", "GET").into()),
                 copy_text: Some(it.id.clone()),
                 actions: vec![ActionSpec {
                     id: "open_store_install".into(),

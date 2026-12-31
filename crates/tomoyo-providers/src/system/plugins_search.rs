@@ -62,6 +62,25 @@ fn score_plugin_match(target: &str, p: &PluginSearchEntry) -> Option<i64> {
     best
 }
 
+fn strip_official_suffix(name: &str) -> (&str, bool) {
+    for suf in [" (官方插件)", "（官方插件）", " (Official Plugin)", "(官方插件)"] {
+        if let Some(s) = name.strip_suffix(suf) {
+            return (s.trim_end(), true);
+        }
+    }
+    (name, false)
+}
+
+fn compact_desc(desc: &str, max_chars: usize) -> String {
+    let d = desc.trim();
+    if d.chars().count() <= max_chars {
+        return d.to_string();
+    }
+    let mut s: String = d.chars().take(max_chars.saturating_sub(1)).collect();
+    s.push('…');
+    s
+}
+
 fn build_plugin_card(
     provider_id: &str,
     p: &PluginSearchEntry,
@@ -103,11 +122,14 @@ fn build_plugin_card(
         actions.push(settings_act);
     }
 
+    let (clean_name, had_official) = strip_official_suffix(&p.name);
+    let is_official = had_official || p.id.starts_with("official-") || p.id.starts_with("builtin-");
+
     let icon = match p.icon_path.as_deref() {
         Some(path) if !path.trim().is_empty() && std::path::Path::new(path).exists() => {
             IconSpec::ImageFile(path.to_string())
         }
-        _ => IconSpec::Monogram(p.name.chars().take(2).collect::<String>().to_uppercase()),
+        _ => IconSpec::Monogram(clean_name.chars().take(2).collect::<String>().to_uppercase()),
     };
 
     let kw_str = if p.keywords.is_empty() {
@@ -115,28 +137,38 @@ fn build_plugin_card(
     } else {
         p.keywords.join(" / ")
     };
+    let kw3 = p.keywords.iter().filter(|k| !k.trim().is_empty()).take(3).map(|k| k.trim()).collect::<Vec<_>>().join(" / ");
 
     let (title, subtitle, badge) = if !p.enabled {
         (
-            format!("{} ({})", p.name, l.pick("已禁用", "Disabled")),
+            format!("{clean_name} ({})", l.pick("已禁用", "Disabled")),
             format!("{} · {}", l.pick("Enter 打开插件设置以启用", "Enter opens Plugin Settings to enable"), p.id),
             l.pick("已禁用", "OFF"),
         )
     } else if settings_intent {
         (
-            format!("⚙ {} · {}", p.name, l.pick("插件设置", "Settings")),
-            format!("{} · {kw_str} · {}", p.id, l.pick("Enter 直达插件设置抽屉", "Enter opens settings drawer")),
+            format!("⚙ {clean_name} · {}", l.pick("插件设置", "Settings")),
+            format!("{} · {} · {}", p.id, if kw3.is_empty() { &kw_str } else { &kw3 }, l.pick("Enter 直达插件设置抽屉", "Enter opens settings drawer")),
             l.pick("插件设置", "CFG"),
         )
     } else {
-        let hint = if p.ui_open_action.is_some() {
-            l.pick("Enter 打开独立窗口 · Ctrl+Enter 快捷设置", "Enter Open UI · Ctrl+Enter Settings")
-        } else if primary_kw.is_some() {
-            l.pick("Enter 进入插件 · Ctrl+Enter 快捷设置", "Enter Use Plugin · Ctrl+Enter Settings")
+        let short_desc = compact_desc(&p.description, 36);
+        let sub = if !short_desc.is_empty() && !kw3.is_empty() {
+            format!("{short_desc}  ·  {kw3}")
+        } else if !short_desc.is_empty() {
+            short_desc
         } else {
-            l.pick("Enter 打开插件设置", "Enter Open Plugin Settings")
+            let hint = if p.ui_open_action.is_some() {
+                l.pick("Enter 打开独立窗口", "Enter Open UI")
+            } else if primary_kw.is_some() {
+                l.pick("Enter 进入插件", "Enter Use Plugin")
+            } else {
+                l.pick("Enter 打开插件设置", "Enter Open Settings")
+            };
+            if kw3.is_empty() { hint.to_string() } else { format!("{hint}  ·  {kw3}") }
         };
-        (p.name.clone(), format!("{hint} · {kw_str}"), l.pick("插件", "PLUGIN"))
+        let b = if is_official { l.pick("官方插件", "OFFICIAL") } else { l.pick("插件", "PLUGIN") };
+        (clean_name.to_string(), sub, b)
     };
 
     let score = if settings_intent { raw_score + 700 } else if p.enabled { raw_score + 200 } else { raw_score - 450 };
@@ -158,7 +190,7 @@ fn build_plugin_card(
         copy_text: Some(p.id.clone()),
         actions,
         preview: Some(PreviewSpec::RichCard {
-            title: p.name.clone(),
+            title: clean_name.to_string(),
             subtitle: p.id.clone(),
             badges: vec![
                 p.runtime_badge.clone(),
@@ -195,7 +227,7 @@ fn build_browse_all_cards(
         category: ResultCategory::Plugin,
         score: 7_400,
         icon: IconSpec::Monogram("店".into()),
-        badge: Some(lang.pick("市场", "STORE").into()),
+        badge: Some(lang.pick("市场 ↗", "STORE ↗").into()),
         copy_text: None,
         actions: vec![ActionSpec {
             id: "open_store".into(),
@@ -355,5 +387,12 @@ mod tests {
 
         let all_plug = query_installed_plugins("sys", &br, &QueryContext::new("", 1, 10).with_filter(SearchFilter::Plugin), Lang::Zh);
         assert_eq!(all_plug.len(), 3); // 2 plugins + Store entry
+        let br_off = MockBridge(vec![
+            mk_entry("official-notes", "随手备忘录 (官方插件)", "Markdown 笔记本", &["笔记"], &["note", "bw", "md", "extra"], true, None),
+        ]);
+        let off = query_installed_plugins("sys", &br_off, &QueryContext::new("note", 1, 10), Lang::Zh);
+        assert_eq!(off[0].title, "随手备忘录");
+        assert_eq!(off[0].badge.as_deref(), Some("官方插件"));
+        assert!(off[0].subtitle.contains("Markdown 笔记本") && !off[0].subtitle.contains("extra"));
     }
 }

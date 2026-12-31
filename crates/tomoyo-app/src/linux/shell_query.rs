@@ -104,8 +104,10 @@ impl AppCore {
             HEADER_HEIGHT_DIP + FOOTER_HEIGHT_DIP
         } else {
             let min_preview_rows = if self.is_preview_visible() { 5 } else { 0 };
-            let eff_rows = rows.max(min_preview_rows);
-            HEADER_HEIGHT_DIP + 8 + eff_rows * self.typography.row_height_dip() + FOOTER_HEIGHT_DIP
+            let content_h = crate::renderer::row_style::compact_content_height_dip(
+                &self.results, self.typography.row_height_dip(), self.max_visible_rows, min_preview_rows,
+            );
+            HEADER_HEIGHT_DIP + 8 + content_h + FOOTER_HEIGHT_DIP
         }
     }
 

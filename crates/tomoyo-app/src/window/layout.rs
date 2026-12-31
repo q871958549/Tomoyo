@@ -246,17 +246,31 @@ impl AppShell {
             HEADER_HEIGHT_DIP + FOOTER_HEIGHT_DIP
         } else {
             let min_preview_rows = if self.inter.inline_dock_pid.is_some() { 7 } else if self.cached_preview.is_some() { 5 } else { 0 };
-            let eff_rows = rows.max(min_preview_rows);
-            HEADER_HEIGHT_DIP + 8 + eff_rows * self.typography.row_height_dip() + FOOTER_HEIGHT_DIP
+            let content_h = crate::renderer::row_style::compact_content_height_dip(
+                &self.results, self.typography.row_height_dip(), self.geom.max_visible_rows, min_preview_rows,
+            );
+            HEADER_HEIGHT_DIP + 8 + content_h + FOOTER_HEIGHT_DIP
         }
     }
 
+    pub(super) fn current_visible_slots(&self) -> Vec<crate::renderer::row_style::SlotGeom> {
+        let row_h = self.typography.row_height_dip().max(1) as f32;
+        let avail_h = (self.desired_height_dip() - HEADER_HEIGHT_DIP - 4 - FOOTER_HEIGHT_DIP).max(0) as f32;
+        crate::renderer::row_style::compute_visible_slots(
+            &self.results, self.scroll_offset, HEADER_HEIGHT_DIP as f32 + 4.0, avail_h, row_h, self.geom.max_visible_rows.max(1),
+        )
+    }
+
     pub(super) fn ensure_selected_visible(&mut self) {
-        let cap = self.geom.max_visible_rows.max(1);
         if self.selected < self.scroll_offset {
             self.scroll_offset = self.selected;
-        } else if self.selected >= self.scroll_offset + cap {
-            self.scroll_offset = self.selected + 1 - cap;
+            return;
+        }
+        while self.scroll_offset < self.selected {
+            if self.current_visible_slots().last().is_some_and(|s| s.idx >= self.selected) {
+                break;
+            }
+            self.scroll_offset += 1;
         }
     }
 
@@ -337,16 +351,8 @@ impl AppShell {
         if x_dip < lx0 || x_dip > lx1 {
             return None;
         }
-        let list_top = HEADER_HEIGHT_DIP as f32 + 4.0;
-        if y_dip < list_top {
-            return None;
-        }
-        let slot = ((y_dip - list_top) / self.typography.row_height_dip() as f32) as usize;
-        if slot >= self.geom.max_visible_rows.max(1) {
-            return None;
-        }
-        let idx = self.scroll_offset + slot;
-        (idx < self.results.len()).then_some(idx)
+        let row_h = self.typography.row_height_dip().max(1) as f32;
+        crate::renderer::row_style::hit_test_slot(&self.current_visible_slots(), row_h, y_dip)
     }
 
     pub(super) fn active_mode_badge(&self) -> Option<String> {

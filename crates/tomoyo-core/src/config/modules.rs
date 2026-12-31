@@ -16,7 +16,7 @@ pub const MAX_DISABLED_PLUGINS: usize = 512;
 pub const MAX_PLUGIN_DISPLAY_MODES: usize = 512;
 
 const BUILTIN_FILTER_IDS: &[&str] = &[
-    "app", "folder", "pdf", "excel", "word", "ppt", "image", "archive",
+    "app", "plugin", "folder", "pdf", "excel", "word", "ppt", "image", "archive",
 ];
 
 pub fn sanitize_filters_and_plugins(cfg: &mut TomoyoConfig) {

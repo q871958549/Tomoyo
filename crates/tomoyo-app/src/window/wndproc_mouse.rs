@@ -35,8 +35,12 @@ pub(super) fn current_scrollbar_metrics(app: &AppShell) -> Option<ScrollbarMetri
     let list_top = HEADER_HEIGHT_DIP as f32 + 4.0;
     let fy0 = h_dip - FOOTER_HEIGHT_DIP as f32;
     let row_h = app.typography.row_height_dip() as f32;
-    let max_by_h = ((fy0 - list_top).max(0.0) / row_h).floor() as usize;
-    let visible_cap = app.geom.max_visible_rows.max(1).min(max_by_h.max(1));
+    let visible_cap = if !app.results.is_empty() {
+        app.current_visible_slots().len().max(1)
+    } else {
+        let max_by_h = ((fy0 - list_top).max(0.0) / row_h).floor() as usize;
+        app.geom.max_visible_rows.max(1).min(max_by_h.max(1))
+    };
     compute_scrollbar_metrics(
         list_x1,
         list_top,
