@@ -3,8 +3,10 @@
 
 #![cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 
+#[cfg(target_os = "linux")]
+pub(crate) use crate::pin_resample_fx::draw_pin_border;
 pub(crate) use crate::pin_resample_fx::{
-    draw_pin_border, draw_pin_crop_rect, draw_pin_scrollbars_f32, draw_pixel_grid_f32,
+    draw_pin_crop_rect, draw_pin_scrollbars_f32, draw_pixel_grid_f32,
     extract_bgra_subrect, fill_rect_blend, format_color, parse_color_literal_rgb,
     sample_pixel_rgb, stroke_rect_blend, ColorCopyFormat,
 };

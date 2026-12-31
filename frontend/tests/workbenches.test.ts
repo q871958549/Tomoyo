@@ -1,35 +1,12 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import TranslatorApp from '../src/apps/translator/TranslatorApp.svelte';
 import ClipboardApp from '../src/apps/clipboard/ClipboardApp.svelte';
 import OcrApp from '../src/apps/ocr/OcrApp.svelte';
 import FlowsTab from '../src/apps/settings/FlowsTab.svelte';
+import { assignCoreHotkeyWithSwap, buildComboFromEvent } from '../src/lib/hotkeys';
 import type { WorkflowDef } from '../src/lib/types';
-
-function setupMockWebView() {
-  const posted: Array<Record<string, unknown>> = [];
-  const listeners: Array<(ev: { data: unknown }) => void> = [];
-  window.chrome = {
-    webview: {
-      postMessage: (raw: string) => {
-        const parsed = JSON.parse(raw) as Record<string, unknown>;
-        posted.push(parsed);
-        if (parsed.cmd === 'report_js_error') {
-          throw new Error(`Reported JS error: ${String(parsed.message)}`);
-        }
-      },
-      addEventListener: (_type, fn) => { listeners.push(fn); },
-      removeEventListener: (_type, fn) => {
-        const idx = listeners.indexOf(fn);
-        if (idx >= 0) listeners.splice(idx, 1);
-      },
-    },
-  };
-  return {
-    posted,
-    emit: (data: Record<string, unknown>) => listeners.forEach((fn) => fn({ data })),
-  };
-}
+import { setupMockWebView } from './testHelpers';
 
 describe('Tomoyo Workbenches & FlowsTab interactions', () => {
   beforeEach(() => {
@@ -295,5 +272,76 @@ describe('Tomoyo Workbenches & FlowsTab interactions', () => {
     expect(saved[0].steps.length).toBe(3);
 
     unmount(app);
+  });
+
+  it('boots TranslatorApp, ClipboardApp, and OcrApp cleanly', () => {
+    const wv = setupMockWebView();
+
+    window.__TOMOYO_TR_INIT__ = { theme: 'dark', text: '', target_lang: 'auto', engines: ['google'], history: [], wordbook: [] };
+    const tr = mount(TranslatorApp, { target: document.getElementById('app')! });
+    flushSync();
+    expect(document.querySelector('textarea')).not.toBeNull();
+    document.querySelector<HTMLButtonElement>('button[title="翻译插件设置"]')?.click();
+    expect(wv.posted.some((m) => m.cmd === 'open_settings' && m.target === 'plugins:dev.tomoyo.translate')).toBe(true);
+    unmount(tr);
+
+    document.body.innerHTML = '<div id="app"></div>';
+    window.__TOMOYO_CLIP_INIT__ = {
+      theme: 'light', capture_enabled: true, total: 1, tags: [{ tag: 'work', count: 1 }],
+      items: [{ key: 'k1', kind: 'text', subtype: 'text', preview: 'hello', text: 'hello', ts: 1700000000, pinned: false, tag: 'work', note: '', source_app: 'code.exe' }],
+    };
+    const cb = mount(ClipboardApp, { target: document.getElementById('app')! });
+    flushSync();
+    expect(document.body.textContent).toContain('剪贴板工作台');
+    document.querySelector<HTMLButtonElement>('button[title="剪贴板插件设置"]')?.click();
+    expect(wv.posted.some((m) => m.cmd === 'open_settings' && m.target === 'plugins:dev.tomoyo.clipboard')).toBe(true);
+    unmount(cb);
+
+    document.body.innerHTML = '<div id="app"></div>';
+    window.__TOMOYO_OCR_DATA__ = { theme: 'midnight', text: 'Line 1\nLine 2', raw_text: 'Line 1\nLine 2', lang_tag: 'zh-Hans-CN', src_dims: [100, 50], proc_dims: [200, 100], elapsed_ms: 42 };
+    const ocr = mount(OcrApp, { target: document.getElementById('app')! });
+    flushSync();
+    expect(document.body.textContent).toContain('OCR 审校与编辑');
+    unmount(ocr);
+
+    expect(buildComboFromEvent(new KeyboardEvent('keydown', { code: 'F1' })).combo).toBe('F1');
+    const mockCfg = {
+      hotkey: 'Alt+Space',
+      clipboard: { hotkey: 'Alt+V' },
+      translate: { hotkey: 'Alt+T' },
+      capture: { hotkey: 'Alt+S', pin_hotkey: 'F3', ocr_hotkey: 'F4', record_hotkey: '' },
+    };
+    expect(assignCoreHotkeyWithSwap(mockCfg, 'capture', 'F4', {
+      main: true, clipboard: true, translate: true, capture: true, pin: true, ocr: true, record: true,
+    })).toBe('ocr');
+  });
+
+  it('auto-refreshes ClipboardApp on focus and lazy-loads uninlined images via get_image', async () => {
+    vi.useFakeTimers();
+    setupMockWebView();
+    const calls: Array<string> = [];
+    window.tomoyo = {
+      callPlugin: async <T,>(method: string) => {
+        calls.push(method);
+        if (method === 'get_image') return { image_url: 'data:image/png;base64,QQ==' } as T;
+        return { items: [] } as T;
+      },
+    };
+    window.__TOMOYO_CLIP_INIT__ = {
+      theme: 'light', capture_enabled: true, total: 1,
+      items: [{ key: 'img:big', kind: 'image', subtype: 'image', preview: '[图片]', image_url: null, ts: 1700000000, pinned: false, tag: '', note: '', source_app: 'chrome.exe' }],
+    };
+    const cb = mount(ClipboardApp, { target: document.getElementById('app')! });
+    flushSync();
+    await Promise.resolve();
+    flushSync();
+    expect(calls).toContain('get_image');
+    window.dispatchEvent(new Event('focus'));
+    vi.advanceTimersByTime(300);
+    await Promise.resolve();
+    expect(calls).toContain('list');
+    unmount(cb);
+    delete window.tomoyo;
+    vi.useRealTimers();
   });
 });

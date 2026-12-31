@@ -9,6 +9,7 @@ mod panel_input;
 pub mod panel_wnd;
 pub mod trigger;
 mod trigger_guard;
+mod trigger_hook;
 pub(crate) mod uia_probe;
 
 pub use context_probe::{probe_foreground_selection, SuperContext, TextKind};
@@ -256,10 +257,25 @@ pub fn build_actions_for_context(
     if matches!(ctx, SuperContext::Text { .. } | SuperContext::Empty) {
         let input = match ctx { SuperContext::Text { raw, .. } => raw.as_str(), _ => "" };
         let pinned = pinned_super_panel_flows();
-        while actions.len() + pinned.len() > 6 && actions.len() > 1 { actions.pop(); }
-        for f in pinned {
-            if actions.len() >= 6 { break; }
-            actions.push(act(&format!("sp:flow:{}", f.id), "⚡", &f.name, SuperActionKind::RunFlow { flow_id: f.id, input: input.into() }));
+        if !pinned.is_empty() {
+            const MAX_WITH_FLOWS: usize = 8;
+            while actions.len() + pinned.len() > MAX_WITH_FLOWS && actions.len() > 1 {
+                if let Some(rm) = actions.iter().rposition(|a| !matches!(a.id.as_str(), "sp:search_tomoyo" | "sp:launcher")) {
+                    actions.remove(rm);
+                } else {
+                    break;
+                }
+            }
+            let insert_at = actions
+                .iter()
+                .position(|a| matches!(a.id.as_str(), "sp:search_tomoyo" | "sp:launcher"))
+                .unwrap_or(actions.len());
+            let mut flows_to_add = Vec::new();
+            for f in pinned {
+                if actions.len() + flows_to_add.len() >= MAX_WITH_FLOWS { break; }
+                flows_to_add.push(act(&format!("sp:flow:{}", f.id), "⚡", &f.name, SuperActionKind::RunFlow { flow_id: f.id, input: input.into() }));
+            }
+            actions.splice(insert_at..insert_at, flows_to_add);
         }
     }
     actions

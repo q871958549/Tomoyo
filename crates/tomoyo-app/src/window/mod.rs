@@ -13,6 +13,7 @@ mod filter_dialog_ui;
 mod flow_exec;
 pub(crate) mod hotkey_avoid;
 pub(crate) mod hotkey_override;
+mod hotkeys_win;
 mod inline_host;
 mod input;
 mod input_edit;
@@ -20,6 +21,7 @@ mod launch_ctrl;
 mod launch_probe;
 mod launch_worker;
 mod layout;
+mod layout_hit;
 mod menus;
 mod plugin_hotkeys;
 mod query_worker;
@@ -298,6 +300,7 @@ impl AppShell {
             }
         }
         self.current_query = text.to_string();
+        self.inter.filter_counts = None;
         self.dispatch_query();
     }
 
@@ -308,6 +311,14 @@ impl AppShell {
         self.active_filter = filter;
         self.selected = 0;
         self.scroll_offset = 0;
+        if filter != SearchFilter::All
+            && !crate::renderer::is_clipboard_mode_query(&self.current_query)
+            && let Some(stripped) = self.router.strip_non_file_dedicated_prefix(&self.current_query)
+        {
+            self.set_query_text(&stripped);
+            self.invalidate();
+            return;
+        }
         self.dispatch_query();
         self.invalidate();
     }

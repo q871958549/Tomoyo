@@ -207,23 +207,18 @@ impl QueryRouter {
         ctx.attached = attached;
 
         // 1. Dedicated `:` system commands & `?` / `/` command hub
-        let is_cmd_hub = trimmed.starts_with('?')
-            || trimmed.starts_with('？')
-            || (trimmed.starts_with('/') && !trimmed[1..].contains('/'));
-        if trimmed.starts_with(':') || is_cmd_hub {
-            let mut results = Vec::new();
-            for p in &self.providers {
-                if p.prefixes().contains(&":") {
-                    results.extend(p.query(&ctx));
+            let is_cmd_hub = trimmed.starts_with('?') || trimmed.starts_with('？')
+                || (trimmed.starts_with('/') && !trimmed[1..].contains('/'));
+            if trimmed.starts_with(':') || is_cmd_hub {
+                let mut results = Vec::new();
+                for p in &self.providers {
+                    if p.prefixes().contains(&":") { results.extend(p.query(&ctx)); }
                 }
+                return FastQueryBatch {
+                    items: self.rank_and_cap_for_query(trimmed, results, limit),
+                    effective_ctx: ctx, is_dedicated_route: true, run_slow_ipc: false,
+                };
             }
-            return FastQueryBatch {
-                items: self.rank_and_cap_for_query(trimmed, results, limit),
-                effective_ctx: ctx,
-                is_dedicated_route: true,
-                run_slow_ipc: false,
-            };
-        }
 
         // 1.5. Super Match pasted capsule routing:
         // If user typed an explicit plugin keyword (e.g. `ocr`, `ocr en`), invoke that plugin
@@ -284,7 +279,14 @@ impl QueryRouter {
             let mut matched_prefix_providers = Vec::new();
             for p in &self.providers {
                 let exact_match = p.matches_prefix(&first_lower);
-                let trigger_now = exact_match
+                let is_file_prefix = p.is_slow_ipc();
+                let allowed_for_filter = if filter == SearchFilter::All {
+                    true
+                } else {
+                    is_file_prefix && (filter.is_file_only() || filter == SearchFilter::Folder)
+                };
+                let trigger_now = allowed_for_filter
+                    && exact_match
                     && (has_space_after
                         || matches!(first_lower.as_str(), "cb" | "w" | "kill" | "ps" | "port"));
                 if trigger_now {
@@ -294,7 +296,12 @@ impl QueryRouter {
             if !matched_prefix_providers.is_empty() {
                 let p_ctx = ctx.clone().with_keyword(&first_lower, rest);
                 let mut results = Vec::new();
+                let mut has_slow_prefix = false;
                 for p in matched_prefix_providers {
+                    if p.is_slow_ipc() {
+                        has_slow_prefix = true;
+                        continue;
+                    }
                     if self.is_stale(generation) {
                         return empty_fast_batch(p_ctx);
                     }
@@ -304,11 +311,12 @@ impl QueryRouter {
                     items: self.rank_and_cap_for_query(trimmed, results, limit),
                     effective_ctx: p_ctx,
                     is_dedicated_route: true,
-                    run_slow_ipc: false,
+                    run_slow_ipc: has_slow_prefix,
                 };
             }
 
-            if let Some(bridge) = &self.plugin_bridge
+            if filter == SearchFilter::All
+                && let Some(bridge) = &self.plugin_bridge
                 && bridge.matches_keyword(&first_lower)
             {
                 let settings_only = has_space_after && is_settings_intent_token(rest.trim());
@@ -339,27 +347,20 @@ impl QueryRouter {
     ) -> FastQueryBatch {
         let mut results = Vec::new();
         for p in &self.providers {
-            if !p.supports_global() || p.is_slow_ipc() {
+            if !p.supports_global() || p.is_slow_ipc() || !provider_allowed_for_filter(p.as_ref(), ctx.filter) {
                 continue;
             }
-            if !provider_allowed_for_filter(p.as_ref(), ctx.filter) {
-                continue;
-            }
-            if self.is_stale(generation) {
-                return empty_fast_batch(ctx);
-            }
+            if self.is_stale(generation) { return empty_fast_batch(ctx); }
             results.extend(p.query(&ctx));
         }
 
-        let run_slow_ipc = !matches!(ctx.filter, SearchFilter::App | SearchFilter::Plugin)
+        let run_plugin_global = matches!(ctx.filter, SearchFilter::All | SearchFilter::Plugin)
+            && !ctx.trimmed.is_empty() && self.plugin_bridge.is_some();
+        let run_file_ipc = !matches!(ctx.filter, SearchFilter::App | SearchFilter::Plugin)
             && (!ctx.trimmed.is_empty() || ctx.filter.is_file_only());
+        let run_slow_ipc = run_plugin_global || run_file_ipc;
         let ranked = self.rank_and_cap_for_query(&ctx.trimmed, results, limit);
-        FastQueryBatch {
-            items: ranked,
-            effective_ctx: ctx,
-            is_dedicated_route: false,
-            run_slow_ipc,
-        }
+        FastQueryBatch { items: ranked, effective_ctx: ctx, is_dedicated_route: false, run_slow_ipc }
     }
 }
 

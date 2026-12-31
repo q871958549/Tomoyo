@@ -60,6 +60,11 @@ id = "toggle_pins"
 label = "一键隐藏/恢复全部贴图 (Boss Key)"
 default_hotkey = ""
 
+[[hotkeys]]
+id = "reopen_last_pin"
+label = "恢复最近关闭的贴图 (Reopen Closed Pin)"
+default_hotkey = ""
+
 [[tray_actions]]
 id = "region"
 label = "区域截图与标注"
@@ -128,6 +133,14 @@ subtitle = "网页与长列表纵/横向自动滚动拼接 · 支持 Esc/Ctrl+Z"
 keywords = ["changjietu", "cjt", "scroll", "长截图", "滚动截图"]
 badge = "LONG"
 action_id = "run_scroll"
+
+[[quick_entries]]
+id = "reopen_last_pin"
+title = "恢复最近关闭的贴图 (Reopen Closed Pin)"
+subtitle = "一键找回误双击或中键关闭的桌面贴图（最多保留最近 3 张）"
+keywords = ["reopen", "unpin", "huifu", "恢复贴图", "贴图恢复"]
+badge = "UNDO"
+action_id = "run_reopen_last_pin"
 
 [[quick_entries]]
 id = "record"

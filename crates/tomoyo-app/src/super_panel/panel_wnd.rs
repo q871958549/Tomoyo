@@ -77,6 +77,7 @@ pub(super) struct PanelState {
     pub(super) actions: Vec<SuperAction>,
     pub(super) layout: SuperPanelLayout,
     pub(super) hovered: Option<SuperHit>,
+    pub(super) focused_btn: Option<SuperHit>,
     pressed_hit: Option<SuperHit>,
     pub(super) selected_row: Option<usize>,
     mouse_tracked: bool,
@@ -142,7 +143,7 @@ pub fn open_super_panel(cfg: SuperPanelLaunch) {
         translate_spec: cfg.translate_spec, pal: cfg.pal, lang: cfg.lang, fonts, scale,
         anchor: cfg.anchor, opened_at: Instant::now(), seq, ctx: cfg.ctx, trans: initial_trans,
         trans_slot, translate_enabled: cfg.translate_enabled, actions: cfg.actions, layout,
-        hovered: None, pressed_hit: None, selected_row: None, mouse_tracked: false, surface: None,
+        hovered: None, focused_btn: None, pressed_hit: None, selected_row: None, mouse_tracked: false, surface: None,
     });
 
     if want_auto_tr
@@ -201,7 +202,7 @@ unsafe extern "system" fn super_panel_wndproc(
             paint_super_panel(
                 hdc, rc.right - rc.left, rc.bottom - rc.top, st.scale, st.pal, st.lang,
                 &st.fonts, &mut st.surface, &st.ctx, &st.trans, &st.actions, &st.layout,
-                st.hovered, st.selected_row,
+                st.hovered, st.focused_btn, st.selected_row,
             );
             let _ = unsafe { EndPaint(hwnd, &ps) };
             LRESULT(0)
@@ -234,10 +235,9 @@ unsafe extern "system" fn super_panel_wndproc(
             let next = st.layout.hit_test(x_dip, y_dip);
             if next != st.hovered {
                 st.hovered = next;
-                st.selected_row = match next {
-                    Some(SuperHit::Row(i)) => Some(i),
-                    _ => None,
-                };
+                if let Some(SuperHit::Row(i)) = next {
+                    st.selected_row = Some(i);
+                }
                 unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
             }
             LRESULT(0)

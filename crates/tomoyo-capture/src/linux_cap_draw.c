@@ -2,6 +2,7 @@
 #include <gtk/gtk.h>
 #include <cairo.h>
 #include <pango/pangocairo.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -98,13 +99,95 @@ void tomoyo_cap_pango_draw(
     g_object_unref(ly);
 }
 
-uint8_t *tomoyo_cap_render_text_card(
-    const char *text, const char *meta, int swatch_rgb, uint32_t bg, uint32_t fg, uint32_t muted,
-    uint32_t border, double scale, int *ow, int *oh, size_t *olen
+typedef struct {
+    int32_t x0, y0, x1, y1;
+    int32_t byte_start, byte_len;
+    int32_t line_idx;
+    int32_t char_count;
+    float *char_xs;
+} tomoyo_cap_text_box_t;
+
+void tomoyo_cap_free_text_boxes(tomoyo_cap_text_box_t *boxes, int count) {
+    if (!boxes) return;
+    for (int i = 0; i < count; i++) free(boxes[i].char_xs);
+    free(boxes);
+}
+
+static void extract_layout_line_boxes(
+    PangoLayout *ly, const char *text, int pad_x, int pad_y, int max_y,
+    tomoyo_cap_text_box_t **out_boxes, int *out_count
 ) {
+    if (!out_boxes || !out_count) return;
+    *out_boxes = NULL; *out_count = 0;
+    int cap = 8, n = 0;
+    tomoyo_cap_text_box_t *arr = (tomoyo_cap_text_box_t *)calloc((size_t)cap, sizeof(*arr));
+    if (!arr) return;
+    PangoLayoutIter *it = pango_layout_get_iter(ly);
+    int line_idx = 0;
+    do {
+        PangoLayoutLine *ln = pango_layout_iter_get_line_readonly(it);
+        if (!ln || ln->length <= 0) { line_idx++; continue; }
+        PangoRectangle logical;
+        pango_layout_iter_get_line_extents(it, NULL, &logical);
+        int y0 = pad_y + (int)floor((double)logical.y / PANGO_SCALE);
+        int y1 = pad_y + (int)ceil((double)(logical.y + logical.height) / PANGO_SCALE);
+        if (y0 >= max_y) break;
+        int start = ln->start_index, end = ln->start_index + ln->length;
+        while (end > start && (text[end - 1] == '\n' || text[end - 1] == '\r')) end--;
+        if (end <= start) { line_idx++; continue; }
+        const char *p = text + start, *pe = text + end;
+        int cc = 0;
+        for (const char *q = p; q < pe; q = g_utf8_next_char(q)) cc++;
+        if (cc <= 0) { line_idx++; continue; }
+        float *xs = (float *)calloc((size_t)cc * 2, sizeof(float));
+        if (!xs) break;
+        double min_x = 1e9, max_x = -1e9;
+        int ci = 0;
+        for (const char *q = p; q < pe && ci < cc; q = g_utf8_next_char(q), ci++) {
+            PangoRectangle pos;
+            pango_layout_index_to_pos(ly, (int)(q - text), &pos);
+            double lx = (pos.width < 0 ? pos.x + pos.width : pos.x) / (double)PANGO_SCALE;
+            double w = fabs((double)pos.width / PANGO_SCALE);
+            if (w < 0.5) w = 0.5;
+            double rx = lx + w;
+            if (lx < min_x) min_x = lx;
+            if (rx > max_x) max_x = rx;
+            xs[ci * 2] = (float)lx; xs[ci * 2 + 1] = (float)rx;
+        }
+        if (min_x > max_x) { free(xs); line_idx++; continue; }
+        double span = max_x - min_x; if (span < 1.0) span = 1.0;
+        for (int i = 0; i < ci; i++) {
+            xs[i * 2] = (float)((xs[i * 2] - min_x) / span);
+            xs[i * 2 + 1] = (float)((xs[i * 2 + 1] - min_x) / span);
+        }
+        if (n == cap) {
+            cap *= 2;
+            tomoyo_cap_text_box_t *tmp = (tomoyo_cap_text_box_t *)realloc(arr, (size_t)cap * sizeof(*arr));
+            if (!tmp) { free(xs); break; }
+            arr = tmp;
+        }
+        arr[n].x0 = pad_x + (int)floor(min_x); arr[n].y0 = y0;
+        arr[n].x1 = pad_x + (int)ceil(max_x); arr[n].y1 = y1;
+        arr[n].byte_start = start; arr[n].byte_len = end - start;
+        arr[n].line_idx = line_idx++; arr[n].char_count = ci; arr[n].char_xs = xs;
+        n++;
+    } while (pango_layout_iter_next_line(it));
+    pango_layout_iter_free(it);
+    if (n == 0) { free(arr); arr = NULL; }
+    *out_boxes = arr; *out_count = n;
+}
+
+uint8_t *tomoyo_cap_render_text_card_ex(
+    const char *text, const char *meta, int swatch_rgb, uint32_t bg, uint32_t fg, uint32_t muted,
+    uint32_t border, uint32_t accent, double scale, int *ow, int *oh, size_t *olen,
+    tomoyo_cap_text_box_t **out_boxes, int *out_count
+) {
+    if (out_boxes) *out_boxes = NULL;
+    if (out_count) *out_count = 0;
     char fstr[96], mstr[96];
     snprintf(fstr, sizeof(fstr), "sans-serif %dpx", (int)(13.5 * scale));
     snprintf(mstr, sizeof(mstr), "sans-serif %dpx", (int)(11.0 * scale));
+    int acc_h = (int)(3.0 * scale + 0.5); if (acc_h < 2) acc_h = 2;
     if (swatch_rgb >= 0) {
         int cw = (int)(290.0 * scale + 0.5), ch = (int)(124.0 * scale + 0.5);
         cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, cw, ch);
@@ -113,10 +196,24 @@ uint8_t *tomoyo_cap_render_text_card(
         cairo_paint(cr);
         cairo_set_source_rgb(cr, ((border >> 16) & 0xff) / 255.0, ((border >> 8) & 0xff) / 255.0, (border & 0xff) / 255.0);
         cairo_rectangle(cr, 0.5, 0.5, cw - 1.0, ch - 1.0); cairo_stroke(cr);
+        cairo_set_source_rgb(cr, ((accent >> 16) & 0xff) / 255.0, ((accent >> 8) & 0xff) / 255.0, (accent & 0xff) / 255.0);
+        cairo_rectangle(cr, 0.0, 0.0, (double)cw, (double)acc_h); cairo_fill(cr);
         cairo_set_source_rgb(cr, ((swatch_rgb >> 16) & 0xff) / 255.0, ((swatch_rgb >> 8) & 0xff) / 255.0, (swatch_rgb & 0xff) / 255.0);
         cairo_rectangle(cr, 16.0 * scale, 16.0 * scale, 72.0 * scale, 72.0 * scale); cairo_fill(cr);
         tomoyo_cap_pango_draw(cr, fstr, fg, 0, 0, text, 102.0 * scale, 24.0 * scale, cw - 116.0 * scale, 28.0 * scale);
         tomoyo_cap_pango_draw(cr, mstr, muted, 0, 0, meta, 102.0 * scale, 56.0 * scale, cw - 116.0 * scale, 24.0 * scale);
+        if (out_boxes && out_count) {
+            tomoyo_cap_text_box_t *arr = (tomoyo_cap_text_box_t *)calloc(2, sizeof(*arr));
+            if (arr) {
+                arr[0].x0 = (int)(102.0 * scale); arr[0].y0 = (int)(24.0 * scale);
+                arr[0].x1 = cw - (int)(14.0 * scale); arr[0].y1 = (int)(52.0 * scale);
+                arr[0].byte_start = 0; arr[0].byte_len = (int)strlen(text); arr[0].line_idx = 0;
+                arr[1].x0 = (int)(102.0 * scale); arr[1].y0 = (int)(56.0 * scale);
+                arr[1].x1 = cw - (int)(14.0 * scale); arr[1].y1 = (int)(80.0 * scale);
+                arr[1].byte_start = -1; arr[1].byte_len = (int)strlen(meta); arr[1].line_idx = 1;
+                *out_boxes = arr; *out_count = 2;
+            }
+        }
         cairo_surface_flush(surf);
         size_t sz = (size_t)cw * (size_t)ch * 4;
         uint8_t *out = (uint8_t *)malloc(sz);
@@ -125,6 +222,7 @@ uint8_t *tomoyo_cap_render_text_card(
         return out;
     }
     int max_tw = (int)(440.0 * scale), pad_x = (int)(20.0 * scale), pad_y = (int)(16.0 * scale);
+    int foot_h = (int)(26.0 * scale);
     cairo_surface_t *tmp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 16, 16);
     cairo_t *tcr = cairo_create(tmp);
     PangoLayout *ly = pango_cairo_create_layout(tcr);
@@ -136,10 +234,10 @@ uint8_t *tomoyo_cap_render_text_card(
     pango_layout_set_wrap(ly, PANGO_WRAP_WORD_CHAR);
     int tw = 0, th = 0; pango_layout_get_pixel_size(ly, &tw, &th);
     if (tmp_desc) pango_font_description_free(tmp_desc);
-    g_object_unref(ly); cairo_destroy(tcr); cairo_surface_destroy(tmp);
+    cairo_destroy(tcr); cairo_surface_destroy(tmp);
 
     int cw = (tw + pad_x * 2); if (cw < (int)(240 * scale)) cw = (int)(240 * scale);
-    int ch = th + pad_y * 2 + (int)(26.0 * scale); if (ch < (int)(64 * scale)) ch = (int)(64 * scale);
+    int ch = th + pad_y * 2 + foot_h; if (ch < (int)(64 * scale)) ch = (int)(64 * scale);
     if (ch > (int)(720 * scale)) ch = (int)(720 * scale);
     cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, cw, ch);
     cairo_t *cr = cairo_create(surf);
@@ -147,7 +245,17 @@ uint8_t *tomoyo_cap_render_text_card(
     cairo_paint(cr);
     cairo_set_source_rgb(cr, ((border >> 16) & 0xff) / 255.0, ((border >> 8) & 0xff) / 255.0, (border & 0xff) / 255.0);
     cairo_rectangle(cr, 0.5, 0.5, cw - 1.0, ch - 1.0); cairo_stroke(cr);
-    tomoyo_cap_pango_draw(cr, fstr, fg, 0, 1, text, pad_x, pad_y, cw - pad_x * 2.0, th + 6.0);
+    cairo_set_source_rgb(cr, ((accent >> 16) & 0xff) / 255.0, ((accent >> 8) & 0xff) / 255.0, (accent & 0xff) / 255.0);
+    cairo_rectangle(cr, 0.0, 0.0, (double)cw, (double)acc_h); cairo_fill(cr);
+    cairo_save(cr);
+    cairo_rectangle(cr, pad_x, pad_y, cw - pad_x * 2.0, ch - pad_y - foot_h);
+    cairo_clip(cr);
+    cairo_set_source_rgb(cr, ((fg >> 16) & 0xff) / 255.0, ((fg >> 8) & 0xff) / 255.0, (fg & 0xff) / 255.0);
+    cairo_move_to(cr, pad_x, pad_y);
+    pango_cairo_show_layout(cr, ly);
+    cairo_restore(cr);
+    extract_layout_line_boxes(ly, text, pad_x, pad_y, ch - foot_h, out_boxes, out_count);
+    g_object_unref(ly);
     tomoyo_cap_pango_draw(cr, mstr, muted, 0, 0, meta, pad_x, ch - (int)(24.0 * scale), cw - pad_x * 2.0, 20.0 * scale);
     cairo_surface_flush(surf);
     size_t sz = (size_t)cw * (size_t)ch * 4;
@@ -155,6 +263,13 @@ uint8_t *tomoyo_cap_render_text_card(
     if (out) { memcpy(out, cairo_image_surface_get_data(surf), sz); *ow = cw; *oh = ch; *olen = sz; }
     cairo_destroy(cr); cairo_surface_destroy(surf);
     return out;
+}
+
+uint8_t *tomoyo_cap_render_text_card(
+    const char *text, const char *meta, int swatch_rgb, uint32_t bg, uint32_t fg, uint32_t muted,
+    uint32_t border, double scale, int *ow, int *oh, size_t *olen
+) {
+    return tomoyo_cap_render_text_card_ex(text, meta, swatch_rgb, bg, fg, muted, border, 0x2563EB, scale, ow, oh, olen, NULL, NULL);
 }
 
 void tomoyo_cap_bake_pango_text(

@@ -11,6 +11,7 @@ mod hints;
 mod image_gc;
 mod items;
 mod paste_stack;
+mod pin_spawn;
 mod secrets_guard;
 mod store;
 mod store_ops;
@@ -177,16 +178,18 @@ impl TomoyoPlugin for ClipboardPlugin {
                     ..Default::default()
                 }
             }
+            "pin_desktop" => {
+                let (k, t, p) = (req.payload.get("kind").and_then(Value::as_str).unwrap_or("text"), req.payload.get("text").and_then(Value::as_str).unwrap_or(""), req.payload.get("path").and_then(Value::as_str).unwrap_or(""));
+                match pin_spawn::spawn_capture_pin(k, t, p) {
+                    Ok(()) => ExecuteResponse { hide_window: true, toast: Some("◈ 已贴到桌面".into()), ..Default::default() },
+                    Err(e) => ExecuteResponse { toast: Some(e), ..Default::default() },
+                }
+            }
             "toggle_capture" => {
                 let paused = toggle_runtime_paused();
                 ExecuteResponse {
-                    hide_window: false,
-                    refresh_query: true,
-                    toast: Some(if paused {
-                        "已暂停后台剪贴板采集（隐私临时开关）".into()
-                    } else {
-                        "✓ 已恢复后台剪贴板采集".into()
-                    }),
+                    hide_window: false, refresh_query: true,
+                    toast: Some(if paused { "已暂停后台剪贴板采集（隐私临时开关）".into() } else { "✓ 已恢复后台剪贴板采集".into() }),
                     ..Default::default()
                 }
             }
@@ -315,6 +318,13 @@ impl TomoyoPlugin for ClipboardPlugin {
             "delete" => {
                 let id_key = req.params.get("id_key").and_then(Value::as_str).unwrap_or("");
                 Ok(json!({ "ok": self.with_store(&cfg, |s| s.delete_item(id_key)), "action": "delete" }))
+            }
+            "pin_item" => {
+                let (k, t, p) = (req.params.get("kind").and_then(Value::as_str).unwrap_or("text"), req.params.get("text").and_then(Value::as_str).unwrap_or(""), req.params.get("path").and_then(Value::as_str).unwrap_or(""));
+                Ok(match pin_spawn::spawn_capture_pin(k, t, p) {
+                    Ok(()) => json!({ "ok": true, "action": "pin_desktop" }),
+                    Err(e) => json!({ "ok": false, "action": "pin_desktop", "message": e }),
+                })
             }
             "clear_unpinned" => Ok(json!({ "ok": true, "action": "clear", "count": self.with_store(&cfg, |s| s.clear_unpinned()) })),
             "export" => Ok(json!({ "ok": true, "json": self.with_store(&cfg, |s| s.export_json()) })),

@@ -13,7 +13,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_PRIOR, VK_RIGHT, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, DestroyWindow, GetCursorPos, SetForegroundWindow,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, SetForegroundWindow,
     SetWindowPos, TrackPopupMenu, HWND_NOTOPMOST, HWND_TOPMOST, MF_CHECKED, MF_GRAYED,
     MF_SEPARATOR, MF_STRING, MF_UNCHECKED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, TPM_LEFTALIGN,
     TPM_RETURNCMD,
@@ -39,6 +39,7 @@ const CMD_GRID: u32 = 17;
 const CMD_OP_DOWN: u32 = 18;
 const CMD_OP_UP: u32 = 19;
 const CMD_ZOOM_100: u32 = 20;
+const CMD_REOPEN_LAST: u32 = 21;
 
 fn key_down(vk: VIRTUAL_KEY) -> bool {
     unsafe { (GetKeyState(vk.0 as i32) as u16 & 0x8000) != 0 }
@@ -105,6 +106,8 @@ impl PinState {
             let _ = AppendMenuW(menu, MF_STRING, CMD_RESET as usize, w!("重置 100% 与不透明度 (R)"));
             let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("Alt+拖局部复制 · 空格/中键拖漫游 · +/- 缩放"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let reopen_flag = if crate::pin_history::has_closed_pins() { MF_STRING } else { MF_STRING | MF_GRAYED };
+            let _ = AppendMenuW(menu, reopen_flag, CMD_REOPEN_LAST as usize, w!("↺ 恢复刚关闭的贴图\tCtrl+Shift+Z"));
             let _ = AppendMenuW(menu, MF_STRING, CMD_CLOSE as usize, w!("关闭贴图 (双击 / 中键 / Esc)"));
 
             let mut pt = POINT::default();
@@ -137,7 +140,8 @@ impl PinState {
                     let _ = SetWindowPos(hwnd, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 }
                 CMD_RESET => self.reset_all(hwnd),
-                CMD_CLOSE => { let _ = DestroyWindow(hwnd); }
+                CMD_REOPEN_LAST => self.reopen_last_pin(hwnd),
+                CMD_CLOSE => self.close_pin(hwnd),
                 _ => {}
             }
         }

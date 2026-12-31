@@ -26,87 +26,16 @@ struct CaptureCmd {
 }
 
 const COMMANDS: &[CaptureCmd] = &[
-    CaptureCmd {
-        id: "capture:region",
-        mode: "region",
-        title: "区域截图与标注 (Screenshot & Annotate)",
-        subtitle: "多屏 DPI 精准选区 · 窗口吸附 · 取色放大镜 (C) · 框/箭/画笔/马赛克/贴图",
-        badge: "CAP",
-        keywords: "截图 截屏 区域截图 标注 取色 screenshot capture snap cap shot jt",
-        base_score: 9_850,
-    },
-    CaptureCmd {
-        id: "capture:pin_clip",
-        mode: "pin_clipboard",
-        title: "将最近复制内容贴图置顶 (Pin Latest Clipboard)",
-        subtitle: "支持图片、文件、色值与文本卡片 · 滚轮缩放 · Ctrl+滚轮调透明度 · Ctrl+C 复制原文",
-        badge: "PIN",
-        keywords: "贴图 置顶贴图 悬浮图片 文本贴图 色值贴图 pin tie tu clipboard f3",
-        base_score: 9_760,
-    },
-    CaptureCmd {
-        id: "capture:ocr",
-        mode: "ocr",
-        title: "截图识字 OCR (Capture & Extract Text)",
-        subtitle: "框选屏幕任意区域后直接调用离线 OCR 并打开对照审校窗",
-        badge: "OCR",
-        keywords: "截图识字 截屏识别 提取文字 截图ocr jtocr capture ocr",
-        base_score: 9_720,
-    },
-    CaptureCmd {
-        id: "capture:translate",
-        mode: "translate",
-        title: "截图翻译 (Capture & Translate)",
-        subtitle: "框选外文区域 → 离线 OCR 识字 → 自动打开多引擎双语对照翻译窗",
-        badge: "TR",
-        keywords: "截图翻译 截屏翻译 屏幕翻译 jtfy capture translate",
-        base_score: 9_700,
-    },
-    CaptureCmd {
-        id: "capture:record",
-        mode: "record",
-        title: "屏幕录制 MP4 / GIF (Record Screen)",
-        subtitle: "智能预选窗口/区域 → 实时暂停继续 · 支持系统音/麦克风与高清调色板 GIF",
-        badge: "REC",
-        keywords: "录屏 屏幕录制 区域录屏 录制视频 动图 gif mp4 video record rec luping lp",
-        base_score: 9_740,
-    },
-    CaptureCmd {
-        id: "capture:scroll",
-        mode: "scroll",
-        title: "滚动长截图 (Scroll Capture)",
-        subtitle: "选区或吸附窗口后直接进入纵/横向长截图 · 支持自动滚动、Ctrl+Z 撤销与 Esc 取消",
-        badge: "LONG",
-        keywords: "长截图 滚动截图 纵横长图 scroll long capture cjt",
-        base_score: 9_750,
-    },
-    CaptureCmd {
-        id: "capture:repeat",
-        mode: "repeat_region",
-        title: "重截上次选区并复制 (Repeat Last Region)",
-        subtitle: "一键无弹窗复用上次截图坐标直接截取并复制（首次使用时自动回退选区）",
-        badge: "RPT",
-        keywords: "重截 重复截图 上次区域 repeat last region again",
-        base_score: 9_680,
-    },
-    CaptureCmd {
-        id: "capture:toggle_pins",
-        mode: "toggle_pins",
-        title: "一键隐藏 / 恢复全部桌面贴图 (Boss Key)",
-        subtitle: "跨进程广播隐藏或恢复所有置顶贴图窗口（可在插件热键绑定老板键）",
-        badge: "HIDE",
-        keywords: "隐藏贴图 恢复贴图 老板键 boss key hide show toggle pins",
-        base_score: 9_660,
-    },
-    CaptureCmd {
-        id: "capture:merge",
-        mode: "merge",
-        title: "合并图片 / 拼图工作台 (Stitch & Collage)",
-        subtitle: "多图竖拼长图、横向拼接与网格拼图 · 拖拽排序调间距 · 亦可粘贴图片进 Tomoyo 秒拼",
-        badge: "拼图",
-        keywords: "合并图片 拼图 拼长图 长图拼接 宫格拼图 merge stitch collage pt hb pintu",
-        base_score: 9_780,
-    },
+    CaptureCmd { id: "capture:region", mode: "region", title: "区域截图与标注 (Screenshot & Annotate)", subtitle: "多屏 DPI 精准选区 · 窗口吸附 · 取色放大镜 (C) · 框/箭/画笔/马赛克/贴图", badge: "CAP", keywords: "截图 截屏 区域截图 标注 取色 screenshot capture snap cap shot jt", base_score: 9_850 },
+    CaptureCmd { id: "capture:pin_clip", mode: "pin_clipboard", title: "将最近复制内容贴图置顶 (Pin Latest Clipboard)", subtitle: "支持图片、文件、色值与文本卡片 · 滚轮缩放 · Ctrl+滚轮调透明度 · Ctrl+C 复制原文", badge: "PIN", keywords: "贴图 置顶贴图 悬浮图片 文本贴图 色值贴图 pin tie tu clipboard f3", base_score: 9_760 },
+    CaptureCmd { id: "capture:ocr", mode: "ocr", title: "截图识字 OCR (Capture & Extract Text)", subtitle: "框选屏幕任意区域后直接调用离线 OCR 并打开对照审校窗", badge: "OCR", keywords: "截图识字 截屏识别 提取文字 截图ocr jtocr capture ocr", base_score: 9_720 },
+    CaptureCmd { id: "capture:translate", mode: "translate", title: "截图翻译 (Capture & Translate)", subtitle: "框选外文区域 → 离线 OCR 识字 → 自动打开多引擎双语对照翻译窗", badge: "TR", keywords: "截图翻译 截屏翻译 屏幕翻译 jtfy capture translate", base_score: 9_700 },
+    CaptureCmd { id: "capture:record", mode: "record", title: "屏幕录制 MP4 / GIF (Record Screen)", subtitle: "智能预选窗口/区域 → 实时暂停继续 · 支持系统音/麦克风与高清调色板 GIF", badge: "REC", keywords: "录屏 屏幕录制 区域录屏 录制视频 动图 gif mp4 video record rec luping lp", base_score: 9_740 },
+    CaptureCmd { id: "capture:scroll", mode: "scroll", title: "滚动长截图 (Scroll Capture)", subtitle: "选区或吸附窗口后直接进入纵/横向长截图 · 支持自动滚动、Ctrl+Z 撤销与 Esc 取消", badge: "LONG", keywords: "长截图 滚动截图 纵横长图 scroll long capture cjt", base_score: 9_750 },
+    CaptureCmd { id: "capture:repeat", mode: "repeat_region", title: "重截上次选区并复制 (Repeat Last Region)", subtitle: "一键无弹窗复用上次截图坐标直接截取并复制（首次使用时自动回退选区）", badge: "RPT", keywords: "重截 重复截图 上次区域 repeat last region again", base_score: 9_680 },
+    CaptureCmd { id: "capture:toggle_pins", mode: "toggle_pins", title: "一键隐藏 / 恢复全部桌面贴图 (Boss Key)", subtitle: "跨进程广播隐藏或恢复所有置顶贴图窗口（可在插件热键绑定老板键）", badge: "HIDE", keywords: "隐藏贴图 恢复贴图 老板键 boss key hide show toggle pins", base_score: 9_660 },
+    CaptureCmd { id: "capture:reopen_last_pin", mode: "reopen_last_pin", title: "恢复最近关闭的贴图 (Reopen Closed Pin)", subtitle: "一键恢复刚误关的桌面贴图（保留最近 3 张，零常驻内存）", badge: "UNDO", keywords: "恢复贴图 撤销关闭 贴图恢复 reopen unpin huifu closed pin", base_score: 9_650 },
+    CaptureCmd { id: "capture:merge", mode: "merge", title: "合并图片 / 拼图工作台 (Stitch & Collage)", subtitle: "多图竖拼长图、横向拼接与网格拼图 · 拖拽排序调间距 · 亦可粘贴图片进 Tomoyo 秒拼", badge: "拼图", keywords: "合并图片 拼图 拼长图 长图拼接 宫格拼图 merge stitch collage pt hb pintu", base_score: 9_780 },
 ];
 
 struct CapturePlugin;
@@ -242,6 +171,18 @@ fn resolve_capture_mode(req: &ExecuteRequest) -> &str {
 }
 
 fn launch_capture_mode(mode: &str, delay_for_launcher_hide: bool) -> ExecuteResponse {
+    if mode == "reopen_last_pin" {
+        let dir = merge_rpc::tomoyo_data_dir().join("cache").join("closed_pins");
+        let has_any = std::fs::read_dir(dir)
+            .ok()
+            .is_some_and(|rd| rd.flatten().any(|e| e.path().extension().and_then(|s| s.to_str()) == Some("json")));
+        if !has_any {
+            return ExecuteResponse {
+                toast: Some("暂无最近关闭的贴图".into()),
+                ..Default::default()
+            };
+        }
+    }
     let flag = match mode {
         "ocr" => "--ocr",
         "translate" => "--translate",
@@ -250,6 +191,7 @@ fn launch_capture_mode(mode: &str, delay_for_launcher_hide: bool) -> ExecuteResp
         "pin_clipboard" | "pin" => "--pin-clipboard",
         "repeat_region" => "--repeat-region",
         "toggle_pins" => "--toggle-pins",
+        "reopen_last_pin" => "--reopen-last-pin",
         _ => "--capture",
     };
     match spawn_capture_args(&[flag], delay_for_launcher_hide) {
@@ -339,7 +281,7 @@ fn main() {
         let mut ctx = QueryContext::new("cap", 1, 10);
         ctx.keyword = Some("cap".into());
         ctx.args.clear();
-        assert_eq!(p.query(&ctx).len(), 9);
+        assert_eq!(p.query(&ctx).len(), 10);
         println!("[OK] tomoyo-plugin-capture v{} self-test passed", env!("CARGO_PKG_VERSION"));
         return;
     }

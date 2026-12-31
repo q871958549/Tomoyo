@@ -41,7 +41,7 @@
     { tok: '@text', label: '纯文本', key: 'text', icon: FileText },
     { tok: '@img', label: '图片截图', key: 'image', icon: Image },
     { tok: '@link', label: '网址链接', key: 'link', icon: Link2 },
-    { tok: '@file', label: '文件目录', key: 'files', icon: FolderOpen },
+    { tok: '@file', label: '文件 / 路径', key: 'files', icon: FolderOpen },
     { tok: '@code', label: '代码 JSON', key: 'code', icon: Code2 },
     { tok: '@color', label: '色值', key: 'color', icon: Palette },
   ];

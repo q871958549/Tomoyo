@@ -227,6 +227,31 @@ impl PinState {
         }
     }
 
+    pub(crate) fn save_closed_snapshot(&mut self) {
+        if self.saved_on_close { return; }
+        self.saved_on_close = true;
+        let (mut wx, mut wy) = (i32::MIN, i32::MIN);
+        let has_pos = unsafe { tomoyo_cap_win_get_pos(&mut wx, &mut wy) != 0 };
+        if !has_pos { (wx, wy) = (i32::MIN, i32::MIN); }
+        let (scale, view_x, view_y, win_w, win_h) = if let Some(prev) = self.mini_thumb {
+            let (_, _, mw, mh, _) = active_monitor_metrics();
+            let (nw, nh) = pin_view::zoom_window(self.w, self.h, prev.scale, (mw as f32 * pin_view::FIT_RATIO) as i32, (mh as f32 * pin_view::FIT_RATIO) as i32);
+            (prev.scale, prev.view_x as f32, prev.view_y as f32, nw, nh)
+        } else {
+            (self.scale, self.view_x, self.view_y, self.win_w, self.win_h)
+        };
+        let text_boxes = if self.source_text.is_some() {
+            self.ocr.boxes.iter().map(crate::pin_history::SavedOcrBox::from).collect()
+        } else { Vec::new() };
+        let meta = crate::pin_history::ClosedPinMeta {
+            width: self.w, height: self.h, win_x: wx, win_y: wy, win_w, win_h,
+            scale, view_x, view_y, opacity_pct: (self.opacity * 100.0).round().clamp(20.0, 100.0) as u8,
+            topmost: true, is_long_initial: self.is_long_initial,
+            source_text: self.source_text.clone(), text_boxes, closed_at_ms: crate::pin_history::now_epoch_ms(),
+        };
+        crate::pin_history::save_closed_pin(&meta, &self.bgra);
+    }
+
     pub(crate) fn exec_menu_cmd(&mut self, cmd: c_int) {
         match cmd {
             1 => self.copy_primary(),
@@ -239,7 +264,12 @@ impl PinState {
             6 => { self.opacity = (self.opacity - 0.15).clamp(0.2, 1.0); unsafe { tomoyo_cap_pin_set_opacity(self.opacity); } self.show_toast(format!("透明度 {}%", (self.opacity * 100.0).round() as i32)); }
             7 => { self.opacity = (self.opacity + 0.15).clamp(0.2, 1.0); unsafe { tomoyo_cap_pin_set_opacity(self.opacity); } self.show_toast(format!("透明度 {}%", (self.opacity * 100.0).round() as i32)); }
             8 => self.toggle_click_through(),
-            9 => unsafe { tomoyo_cap_win_quit(); },
+            9 => { self.save_closed_snapshot(); unsafe { tomoyo_cap_win_quit(); } },
+            21 => {
+                if !crate::pin_history::has_closed_pins() { self.show_toast("暂无最近关闭的贴图"); }
+                else if let Err(e) = crate::pin_history::spawn_reopen_last_pin() { self.show_toast(format!("恢复贴图失败: {e}")); }
+                else { self.show_toast("↺ 已恢复最近关闭的贴图"); }
+            }
             12 => self.start_silent_ocr(),
             13 => self.toggle_live_ocr(),
             14 => self.fit_to_screen(),

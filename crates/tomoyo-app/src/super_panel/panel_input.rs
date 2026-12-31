@@ -7,7 +7,10 @@ use super::{InlineTransState, SuperActionKind, SuperPanelExec};
 use std::sync::Arc;
 use windows::Win32::Foundation::{LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB,
+    VK_UP,
+};
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, PostMessageW, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE};
 
 impl PanelState {
@@ -107,11 +110,38 @@ impl PanelState {
             }
             return;
         }
-        if (b'1' as u16..=b'6' as u16).contains(&vk) {
+        if (b'1' as u16..=b'8' as u16).contains(&vk) {
             let idx = (vk - b'1' as u16) as usize;
             if idx < self.actions.len() {
                 self.trigger_hit(SuperHit::Row(idx));
             }
+            return;
+        }
+        let btns = self.layout.header_buttons();
+        if vk == VK_TAB.0 && !btns.is_empty() {
+            let shift = unsafe { (GetKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0 };
+            self.focused_btn = match self.focused_btn.and_then(|b| btns.iter().position(|x| *x == b)) {
+                None => Some(if shift { btns[btns.len() - 1] } else { btns[0] }),
+                Some(i) if !shift && i + 1 < btns.len() => Some(btns[i + 1]),
+                Some(i) if shift && i > 0 => Some(btns[i - 1]),
+                Some(_) => {
+                    if self.selected_row.is_none() && !self.actions.is_empty() {
+                        self.selected_row = Some(0);
+                    }
+                    None
+                }
+            };
+            unsafe { let _ = InvalidateRect(Some(self.hwnd), None, false); }
+            return;
+        }
+        if (vk == VK_LEFT.0 || vk == VK_RIGHT.0) && !btns.is_empty() {
+            let step = if vk == VK_RIGHT.0 { 1 } else { btns.len() - 1 };
+            let next_idx = self.focused_btn
+                .and_then(|b| btns.iter().position(|x| *x == b))
+                .map(|i| (i + step) % btns.len())
+                .unwrap_or(0);
+            self.focused_btn = Some(btns[next_idx]);
+            unsafe { let _ = InvalidateRect(Some(self.hwnd), None, false); }
             return;
         }
         let n = self.actions.len();
@@ -119,7 +149,9 @@ impl PanelState {
             return;
         }
         if vk == VK_RETURN.0 {
-            if let Some(idx) = self.selected_row {
+            if let Some(btn) = self.focused_btn {
+                self.trigger_hit(btn);
+            } else if let Some(idx) = self.selected_row {
                 self.trigger_hit(SuperHit::Row(idx));
             } else if matches!(self.trans, InlineTransState::Ready { .. }) {
                 self.trigger_hit(SuperHit::CopyTranslation);
@@ -133,6 +165,7 @@ impl PanelState {
             x if x == VK_UP.0 => self.selected_row.map(|c| (c + n - 1) % n).unwrap_or(n - 1),
             _ => return,
         };
+        self.focused_btn = None;
         self.selected_row = Some(next);
         self.hovered = Some(SuperHit::Row(next));
         unsafe { let _ = InvalidateRect(Some(self.hwnd), None, false); }

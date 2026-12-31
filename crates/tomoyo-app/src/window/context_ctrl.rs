@@ -1,7 +1,7 @@
 //! Windows click-driven Remote/Local hotkey context controller & tray status indicator.
 
 use super::hotkey_avoid;
-use super::input::unregister_yieldable_hotkeys_keep_host;
+use super::hotkeys_win::unregister_yieldable_hotkeys_keep_host;
 use super::{AppShell, WM_APP_POINTER_CLICK};
 use std::time::Instant;
 use windows::Win32::Foundation::POINT;

@@ -290,6 +290,9 @@ impl Provider for SystemProvider {
         if command_hub::is_command_hub_query(trimmed) {
             return command_hub::build_command_hub_items(self.id(), trimmed, lang);
         }
+        if !matches!(ctx.filter, SearchFilter::All | SearchFilter::Plugin) {
+            return Vec::new();
+        }
 
         if ctx.filter == SearchFilter::Plugin {
             let mut out = Vec::new();

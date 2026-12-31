@@ -60,7 +60,7 @@ static gboolean on_sp_key(GtkWidget *w, GdkEventKey *ev, gpointer ud) {
         tomoyo_linux_super_panel_close();
         return TRUE;
     }
-    if (ev->keyval >= GDK_KEY_1 && ev->keyval <= GDK_KEY_6) {
+    if (ev->keyval >= GDK_KEY_1 && ev->keyval <= GDK_KEY_8) {
         size_t idx = (size_t)(ev->keyval - GDK_KEY_1);
         if (idx < g_sp_count) {
             dispatch_pick((int)idx);
@@ -158,7 +158,7 @@ void tomoyo_linux_super_panel_show(
 ) {
     tomoyo_linux_super_panel_close();
     if (!labels || n == 0) return;
-    if (n > 6) n = 6;
+    if (n > 8) n = 8;
     int width_px = show_inline_trans ? 316 : 240;
 
     GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);

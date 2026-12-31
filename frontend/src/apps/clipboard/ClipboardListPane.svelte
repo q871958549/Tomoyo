@@ -40,10 +40,10 @@
   }: Props = $props();
 
   const TYPE_LABELS_ZH: Record<string, string> = {
-    '@text': '纯文本', '@img': '图片截图', '@link': '网址链接', '@file': '文件目录', '@code': '代码', '@color': '色值',
+    '@text': '纯文本', '@img': '图片截图', '@link': '网址链接', '@file': '文件 / 路径', '@code': '代码', '@color': '色值',
   };
   const TYPE_LABELS_EN: Record<string, string> = {
-    '@text': 'Text', '@img': 'Image', '@link': 'Link', '@file': 'Files', '@code': 'Code', '@color': 'Color',
+    '@text': 'Text', '@img': 'Image', '@link': 'Link', '@file': 'Files / Paths', '@code': 'Code', '@color': 'Color',
   };
   const TIME_LABELS_ZH: Record<string, string> = { '@today': '今天', '@7d': '近 7 天', '@30d': '近 30 天' };
   const TIME_LABELS_EN: Record<string, string> = { '@today': 'Today', '@7d': '7 days', '@30d': '30 days' };

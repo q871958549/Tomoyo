@@ -1,6 +1,6 @@
 //! Win32 window bootstrap, EDIT control creation, and two-phase async query worker setup.
 
-use super::input::register_all_hotkeys;
+use super::hotkeys_win::register_all_hotkeys;
 use super::input_edit::edit_subclass_proc;
 use super::query_worker::spawn_query_worker;
 use super::wndproc::main_wndproc;

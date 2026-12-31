@@ -167,8 +167,7 @@ impl ParsedClipQuery {
                 "@img" | "@image" | "@图片" | "@图" => out.subtype = Some(ClipboardSubtype::Image),
                 "@text" | "@txt" | "@文本" | "@文字" => out.subtype = Some(ClipboardSubtype::Text),
                 "@link" | "@url" | "@链接" | "@网址" => out.subtype = Some(ClipboardSubtype::Link),
-                "@file" | "@files" | "@文件" => out.subtype = Some(ClipboardSubtype::Files),
-                "@path" | "@路径" => out.subtype = Some(ClipboardSubtype::Path),
+                "@file" | "@files" | "@path" | "@文件" | "@路径" => out.subtype = Some(ClipboardSubtype::Files),
                 "@color" | "@颜色" | "@色值" => out.subtype = Some(ClipboardSubtype::Color),
                 "@code" | "@代码" => out.subtype = Some(ClipboardSubtype::Code),
                 "@today" | "@今天" | "@今日" => out.time_range = Some(ClipTimeRange::Today),
@@ -279,5 +278,7 @@ mod tests {
         assert_eq!(q2.subtype, Some(ClipboardSubtype::Code));
         assert_eq!(q2.time_range, Some(ClipTimeRange::Days7));
         assert_eq!(q2.source_app.as_deref(), Some("code"));
+        assert_eq!(ParsedClipQuery::parse("@path").subtype, Some(ClipboardSubtype::Files));
+        assert_eq!(ParsedClipQuery::parse("@路径").subtype, Some(ClipboardSubtype::Files));
     }
 }

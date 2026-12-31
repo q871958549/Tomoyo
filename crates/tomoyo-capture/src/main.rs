@@ -80,9 +80,13 @@ mod overlay_toolbar;
 mod overlay_toolbar_sub;
 mod toolbar_compact;
 #[cfg(windows)]
+mod pin_actions;
+#[cfg(windows)]
 mod pin_card;
 #[cfg(windows)]
 mod pin_clipboard;
+#[cfg(any(windows, target_os = "linux", test))]
+mod pin_history;
 #[cfg(windows)]
 mod pin_input;
 #[cfg(windows)]
@@ -93,6 +97,8 @@ mod pin_ocr_select;
 mod pin_render;
 mod pin_resample;
 mod pin_resample_fx;
+#[cfg(any(windows, target_os = "linux", test))]
+mod pin_resize;
 #[cfg(any(windows, target_os = "linux", test))]
 mod pin_view;
 #[cfg(windows)]
@@ -155,6 +161,13 @@ fn run_windows_main() {
 
     if args.iter().any(|a| a == "--toggle-pins") {
         region_prefs::broadcast_toggle_all_pins();
+        return;
+    }
+
+    if args.iter().any(|a| a == "--reopen-last-pin") {
+        if let Some(snap) = pin_history::pop_last_closed_pin() {
+            let _ = pin_window::run_restored_pin_window(snap);
+        }
         return;
     }
 
@@ -243,7 +256,7 @@ fn run_windows_main() {
     use export::load_png_as_bgra;
     use linux_clip::save_and_copy_dialog;
     use linux_overlay::{run_capture_overlay, CaptureMode, CaptureOutcome};
-    use linux_pin::{read_latest_clipboard_for_pin, render_text_or_color_pin_card, run_pin_window, run_pin_window_with_text};
+    use linux_pin::{read_latest_clipboard_for_pin, render_text_or_color_pin_card, run_pin_window};
     use screen::ScreenRect;
 
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -255,6 +268,13 @@ fn run_windows_main() {
 
     if args.iter().any(|a| a == "--toggle-pins") {
         region_prefs::broadcast_toggle_all_pins();
+        return;
+    }
+
+    if args.iter().any(|a| a == "--reopen-last-pin") {
+        if let Some(snap) = pin_history::pop_last_closed_pin() {
+            linux_pin::run_restored_pin_window(snap);
+        }
         return;
     }
 
@@ -275,7 +295,7 @@ fn run_windows_main() {
     if args.iter().any(|a| a == "--pin-clipboard") {
         let cfg = tomoyo_core::TomoyoConfig::load_or_create();
         if let Some(p) = read_latest_clipboard_for_pin(&cfg.theme) {
-            run_pin_window_with_text(p.width, p.height, p.bgra, i32::MIN, i32::MIN, p.source_text);
+            linux_pin::run_pin_window_with_boxes(p.width, p.height, p.bgra, i32::MIN, i32::MIN, p.source_text, p.text_boxes);
         }
         return;
     }
@@ -286,7 +306,7 @@ fn run_windows_main() {
         let cfg = tomoyo_core::TomoyoConfig::load_or_create();
         let scale = linux_pin::active_monitor_metrics().4;
         if let Some(p) = render_text_or_color_pin_card(txt, &cfg.theme, scale) {
-            run_pin_window_with_text(p.width, p.height, p.bgra, i32::MIN, i32::MIN, p.source_text);
+            linux_pin::run_pin_window_with_boxes(p.width, p.height, p.bgra, i32::MIN, i32::MIN, p.source_text, p.text_boxes);
         }
         return;
     }
@@ -294,7 +314,11 @@ fn run_windows_main() {
     if let Some(pos) = args.iter().position(|a| a == "--pin")
         && let Some(path) = args.get(pos + 1)
     {
-        if let Ok((w, h, bgra)) = load_png_as_bgra(std::path::Path::new(path)) {
+        let img_path = std::path::Path::new(path);
+        let loaded = load_png_as_bgra(img_path)
+            .ok()
+            .or_else(|| tomoyo_core::image_master::decode_master_bgra(img_path).ok());
+        if let Some((w, h, bgra)) = loaded {
             run_pin_window(w, h, bgra, 120, 120);
         }
         return;

@@ -16,7 +16,7 @@ impl Drop for TempSpecFile {
     }
 }
 
-fn tomoyo_data_dir() -> PathBuf {
+pub(crate) fn tomoyo_data_dir() -> PathBuf {
     if let Ok(custom) = std::env::var("TOMOYO_DATA_DIR")
         && !custom.trim().is_empty()
     {

@@ -238,7 +238,7 @@ int tomoyo_cap_win_get_pos(int *ox, int *oy) {
 
 void tomoyo_cap_pin_popup_menu(
     int has_text, double opacity, int click_through, int ocr_active,
-    int mini_thumb, int show_grid, const char *filter_lbl, cap_pin_menu_cb cb, void *ctx
+    int mini_thumb, int show_grid, int has_closed_pin, const char *filter_lbl, cap_pin_menu_cb cb, void *ctx
 ) {
     if (g_pin_menu) {
         gtk_widget_destroy(g_pin_menu);
@@ -278,6 +278,13 @@ void tomoyo_cap_pin_popup_menu(
     add_pin_menu_item(menu, "鼠标穿透 (Alt+X)", 1, click_through, cb, ctx, 8);
     add_pin_menu_item(menu, "重置 100% 与不透明度 (R)", 0, 0, cb, ctx, 5);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+    add_pin_menu_item(menu, "↺ 恢复刚关闭的贴图 (Ctrl+Shift+Z)", 0, 0, cb, ctx, 21);
+    GList *children = gtk_container_get_children(GTK_CONTAINER(menu));
+    GList *last = g_list_last(children);
+    if (last && last->data && !has_closed_pin) {
+        gtk_widget_set_sensitive(GTK_WIDGET(last->data), FALSE);
+    }
+    g_list_free(children);
     add_pin_menu_item(menu, "关闭贴图 (双击 / 中键 / Esc)", 0, 0, cb, ctx, 9);
 
     gtk_widget_show_all(menu);

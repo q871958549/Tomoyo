@@ -6,6 +6,7 @@
 
 use crate::export::handoff_to_ocr_or_translate;
 use crate::pin_clipboard::{clamp_pin_origin, virtual_desktop_rect};
+use crate::pin_render::PIN_SHADOW_PAD;
 use crate::pin_view::{self, ResizeEdge};
 use crate::pin_window::{
     set_transparent_ex_style, work_rect_for, DragMode, DragState, PinState, TIMER_FRAME_FLUSH,
@@ -20,26 +21,31 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowLongPtrW, KillTimer, LoadCursorW,
+    DefWindowProcW, GetCursorPos, GetWindowLongPtrW, KillTimer, LoadCursorW,
     PostQuitMessage, SetCursor, SetForegroundWindow, ShowWindow, GWLP_USERDATA, HTCLIENT,
-    IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE,
-    IDC_SIZEWE, MA_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_DESTROY,
-    WM_ERASEBKGND, WM_IME_COMPOSITION, WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
-    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCMBUTTONUP, WM_NCRBUTTONUP, WM_PAINT, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SETCURSOR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
+    IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS,
+    IDC_SIZENWSE, IDC_SIZEWE, MA_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WM_CAPTURECHANGED,
+    WM_CHAR, WM_DESTROY, WM_ERASEBKGND, WM_IME_COMPOSITION, WM_IME_SETCONTEXT,
+    WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+    WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCMBUTTONUP,
+    WM_NCRBUTTONUP, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WM_TIMER,
 };
 
 const WM_DPICHANGED_MSG: u32 = 0x02E0;
 const EDGE_GRIP: i32 = 5;
 
 fn key_down(vk: u16) -> bool { unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 } }
-fn client_pt(lparam: LPARAM) -> POINT { POINT { x: (lparam.0 & 0xFFFF) as i16 as i32, y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32 } }
+fn screen_pt(lparam: LPARAM) -> POINT { POINT { x: (lparam.0 & 0xFFFF) as i16 as i32, y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32 } }
+fn content_pt(lparam: LPARAM) -> POINT {
+    let raw = screen_pt(lparam);
+    POINT { x: raw.x - PIN_SHADOW_PAD, y: raw.y - PIN_SHADOW_PAD }
+}
 
 fn live_client_pt(hwnd: HWND) -> POINT {
     let mut pt = POINT::default();
     unsafe { let _ = GetCursorPos(&mut pt); let _ = ScreenToClient(hwnd, &mut pt); }
-    pt
+    POINT { x: pt.x - PIN_SHADOW_PAD, y: pt.y - PIN_SHADOW_PAD }
 }
 
 fn focus_pin(hwnd: HWND) {
@@ -128,13 +134,13 @@ pub(crate) unsafe extern "system" fn pin_wndproc(hwnd: HWND, msg: u32, wparam: W
         WM_DPICHANGED_MSG => {
             if st.mini_thumb.is_none() && lparam.0 != 0 {
                 let sug = unsafe { *(lparam.0 as *const RECT) };
-                let nw = (sug.right - sug.left).max(48);
-                let nh = (sug.bottom - sug.top).max(48);
+                let nw = ((sug.right - sug.left) - PIN_SHADOW_PAD * 2).max(48);
+                let nh = ((sug.bottom - sug.top) - PIN_SHADOW_PAD * 2).max(48);
                 let ratio = nw as f32 / st.win_w.max(1) as f32;
                 st.scale = (st.scale * ratio).clamp(0.05, 8.0);
-                (st.win_x, st.win_y, st.win_w, st.win_h) = (sug.left, sug.top, nw, nh);
+                (st.win_x, st.win_y, st.win_w, st.win_h) = (sug.left + PIN_SHADOW_PAD, sug.top + PIN_SHADOW_PAD, nw, nh);
                 if st.drag.mode == DragMode::MoveWindow {
-                    st.drag.start_win = sug;
+                    st.drag.start_win = RECT { left: st.win_x, top: st.win_y, right: st.win_x + nw, bottom: st.win_y + nh };
                     let mut cur = POINT::default();
                     unsafe { let _ = GetCursorPos(&mut cur); }
                     st.drag.start_cursor = cur;
@@ -146,7 +152,7 @@ pub(crate) unsafe extern "system" fn pin_wndproc(hwnd: HWND, msg: u32, wparam: W
         WM_SETCURSOR if (lparam.0 & 0xFFFF) as u16 == HTCLIENT as u16 => { refresh_cursor(hwnd, st); LRESULT(1) }
         WM_RBUTTONDOWN => { focus_pin(hwnd); LRESULT(0) }
         WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
-            let (mut pt, cp) = (POINT::default(), client_pt(lparam));
+            let (mut pt, cp) = (POINT::default(), content_pt(lparam));
             unsafe { let _ = GetCursorPos(&mut pt); SetCapture(hwnd); }
             let (cw, ch) = (st.win_w.max(1), st.win_h.max(1));
             let rc = RECT { left: st.win_x, top: st.win_y, right: st.win_x + cw, bottom: st.win_y + ch };
@@ -221,7 +227,7 @@ pub(crate) unsafe extern "system" fn pin_wndproc(hwnd: HWND, msg: u32, wparam: W
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            let cp = client_pt(lparam);
+            let cp = content_pt(lparam);
             st.hover_pt = Some((cp.x, cp.y));
             if st.drag.mode == DragMode::None {
                 sync_hover(hwnd, st, cp, key_down(VK_SHIFT.0));
@@ -278,8 +284,8 @@ pub(crate) unsafe extern "system" fn pin_wndproc(hwnd: HWND, msg: u32, wparam: W
             let (mode, moved) = (st.drag.mode, st.drag.moved);
             st.drag.mode = DragMode::None;
             unsafe { let _ = ReleaseCapture(); }
-            if mode == DragMode::PendingClose { unsafe { let _ = DestroyWindow(hwnd); } return LRESULT(0); }
-            if matches!(msg, WM_MBUTTONUP | WM_NCMBUTTONUP) && !moved { unsafe { let _ = DestroyWindow(hwnd); } return LRESULT(0); }
+            if mode == DragMode::PendingClose { st.close_pin(hwnd); return LRESULT(0); }
+            if matches!(msg, WM_MBUTTONUP | WM_NCMBUTTONUP) && !moved { st.close_pin(hwnd); return LRESULT(0); }
             if moved { st.click_streak = 0; st.last_click_at = None; }
             if mode == DragMode::MoveWindow && !moved {
                 focus_pin(hwnd);
@@ -295,7 +301,7 @@ pub(crate) unsafe extern "system" fn pin_wndproc(hwnd: HWND, msg: u32, wparam: W
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {
-            let ev_pt = client_pt(lparam);
+            let ev_pt = screen_pt(lparam);
             st.on_wheel(hwnd, ((wparam.0 >> 16) & 0xFFFF) as i16, ev_pt);
             LRESULT(0)
         }
@@ -328,8 +334,9 @@ pub(crate) unsafe extern "system" fn pin_wndproc(hwnd: HWND, msg: u32, wparam: W
                     if st.crop_rect.take().is_some() { st.present_layered(hwnd, false); }
                     else if st.ocr.has_selection() { st.ocr.clear_selection(); st.present_layered(hwnd, false); }
                     else if st.ocr.active { st.ocr.active = false; st.ocr_hovered = None; st.show_toast(hwnd, "已切回拖动模式"); }
-                    else { unsafe { let _ = DestroyWindow(hwnd); } }
+                    else { st.close_pin(hwnd); }
                 }
+                v if ctrl && shift && v == b'Z' as u16 => st.reopen_last_pin(hwnd),
                 v if ctrl && shift && v == b'C' as u16 => st.copy_current_view(hwnd),
                 v if ctrl && v == b'C' as u16 => st.copy_primary(hwnd),
                 v if ctrl && v == b'A' as u16 && !st.ocr.boxes.is_empty() => { st.ocr.select_all(); st.show_toast(hwnd, "已全选文字"); }

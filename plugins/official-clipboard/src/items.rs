@@ -76,6 +76,18 @@ fn build_text_item(
     if subtype == ClipboardSubtype::Link {
         actions.push(ActionSpec { id: "open_url".into(), label: "在浏览器中打开链接".into(), shortcut: None, kind: ActionKind::OpenUrl { url: text.trim().to_string() } });
     }
+    if subtype == ClipboardSubtype::Path {
+        let clean = text.trim().trim_matches('"').to_string();
+        actions.push(ActionSpec { id: "open_path".into(), label: "打开路径".into(), shortcut: None, kind: ActionKind::LaunchPath { path: clean.clone(), args: None, working_dir: None } });
+        actions.push(ActionSpec { id: "reveal_path".into(), label: "在文件管理器定位路径".into(), shortcut: None, kind: ActionKind::RevealInExplorer { path: clean } });
+    }
+    actions.push(ActionSpec {
+        id: "pin_desktop".into(), label: "◈ 贴到桌面置顶".into(), shortcut: None,
+        kind: ActionKind::PluginExecute {
+            plugin_id: PLUGIN_ID.into(), action_id: "pin_desktop".into(),
+            payload: json!({ "kind": "text", "text": text }),
+        },
+    });
     actions.push(crate::paste_stack::enqueue_action(&text));
     actions.extend(common_manage_actions(&key, pinned));
 
@@ -127,36 +139,12 @@ fn build_image_item(
     let badge = if pinned { "置顶图".into() } else { "IMG".into() };
     let subtitle = format!("{time_str}{src_suffix} · {width}×{height}{note_suffix} · Shift+Enter 一键 OCR · Ctrl+E 工作台");
     let mut actions = vec![
-        ActionSpec {
-            id: "paste_img".into(),
-            label: "粘贴图片到原窗口".into(),
-            shortcut: Some("Enter".into()),
-            kind: ActionKind::CopyImage { path: path.clone(), paste_immediately: true },
-        },
-        ActionSpec {
-            id: "copy_img".into(),
-            label: "仅复制图片到剪贴板".into(),
-            shortcut: Some("Ctrl+Enter".into()),
-            kind: ActionKind::CopyImage { path: path.clone(), paste_immediately: false },
-        },
-        ActionSpec {
-            id: "ocr_img".into(),
-            label: "OCR 识别图片中的文字".into(),
-            shortcut: Some("Shift+Enter".into()),
-            kind: ActionKind::FillQuery { query: format!("ocr \"{path}\"") },
-        },
-        ActionSpec {
-            id: "open_img".into(),
-            label: "用系统看图打开".into(),
-            shortcut: None,
-            kind: ActionKind::LaunchPath { path: path.clone(), args: None, working_dir: None },
-        },
-        ActionSpec {
-            id: "reveal_img".into(),
-            label: "在文件管理器定位图片".into(),
-            shortcut: None,
-            kind: ActionKind::RevealInExplorer { path: path.clone() },
-        },
+        ActionSpec { id: "paste_img".into(), label: "粘贴图片到原窗口".into(), shortcut: Some("Enter".into()), kind: ActionKind::CopyImage { path: path.clone(), paste_immediately: true } },
+        ActionSpec { id: "copy_img".into(), label: "仅复制图片到剪贴板".into(), shortcut: Some("Ctrl+Enter".into()), kind: ActionKind::CopyImage { path: path.clone(), paste_immediately: false } },
+        ActionSpec { id: "ocr_img".into(), label: "OCR 识别图片中的文字".into(), shortcut: Some("Shift+Enter".into()), kind: ActionKind::FillQuery { query: format!("ocr \"{path}\"") } },
+        ActionSpec { id: "open_img".into(), label: "用系统看图打开".into(), shortcut: None, kind: ActionKind::LaunchPath { path: path.clone(), args: None, working_dir: None } },
+        ActionSpec { id: "reveal_img".into(), label: "在文件管理器定位图片".into(), shortcut: None, kind: ActionKind::RevealInExplorer { path: path.clone() } },
+        ActionSpec { id: "pin_desktop".into(), label: "◈ 贴到桌面置顶".into(), shortcut: None, kind: ActionKind::PluginExecute { plugin_id: PLUGIN_ID.into(), action_id: "pin_desktop".into(), payload: json!({ "kind": "image", "path": path }) } },
     ];
     actions.extend(common_manage_actions(&key, pinned));
 
@@ -210,6 +198,19 @@ fn build_files_item(
             label: "在所在目录打开终端".into(),
             shortcut: Some("Shift+Enter".into()),
             kind: ActionKind::OpenTerminalAt { dir },
+        },
+        ActionSpec {
+            id: "pin_desktop".into(),
+            label: "◈ 贴到桌面置顶".into(),
+            shortcut: None,
+            kind: ActionKind::PluginExecute {
+                plugin_id: PLUGIN_ID.into(), action_id: "pin_desktop".into(),
+                payload: if paths.len() == 1 && matches!(Path::new(&first).extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).as_deref(), Some("png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif" | "ico")) {
+                    json!({ "kind": "image", "path": first })
+                } else {
+                    json!({ "kind": "text", "text": joined })
+                },
+            },
         },
     ];
     actions.extend(common_manage_actions(&key, pinned));

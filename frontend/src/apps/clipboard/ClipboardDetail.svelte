@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Copy, ExternalLink, Hash, Languages, Save, Star, Trash2, WrapText } from '@lucide/svelte';
+  import { Copy, ExternalLink, FolderOpen, Hash, Languages, Pin, Save, Star, Trash2, WrapText } from '@lucide/svelte';
   import { postHost } from '../../lib/ipc';
   import Button from '../../lib/ui/Button.svelte';
   import Input from '../../lib/ui/Input.svelte';
@@ -17,6 +17,7 @@
     fmtTime: (ts: number) => string;
     onCopy: (item: ClipItem, singleLine: boolean) => void;
     onTranslate: (item: ClipItem) => void;
+    onPinDesktop: (item: ClipItem) => void;
     onTogglePin: (key: string) => void;
     onDelete: (key: string) => void;
     onSave: () => void;
@@ -25,8 +26,15 @@
   let {
     lang = 'zh',
     current, draftText = $bindable(), draftTag = $bindable(), draftNote = $bindable(),
-    deleteArmed, previewCache, fmtTime, onCopy, onTranslate, onTogglePin, onDelete, onSave,
+    deleteArmed, previewCache, fmtTime, onCopy, onTranslate, onPinDesktop, onTogglePin, onDelete, onSave,
   }: Props = $props();
+
+  let targetPath = $derived.by(() => {
+    if (!current) return '';
+    if (current.kind === 'files') return current.files?.[0] || '';
+    if (current.subtype === 'path') return (draftText || current.text || '').trim().replace(/^"|"$/g, '');
+    return '';
+  });
 
   let metaExpanded = $state(false);
   let showMeta = $derived(
@@ -64,6 +72,22 @@
             <Languages size={13} />{wbPick(lang, '翻译', 'Translate')}
           </Button>
         {/if}
+        {#if current.subtype === 'link'}
+          <Button variant="secondary" size="sm" onclick={() => postHost({ cmd: 'open_external', url: (draftText || current.text || '').trim() })}>
+            <ExternalLink size={13} />{wbPick(lang, '打开链接', 'Open URL')}
+          </Button>
+        {/if}
+        {#if targetPath}
+          <Button variant="secondary" size="sm" onclick={() => postHost({ cmd: 'open_path', path: targetPath })}>
+            <ExternalLink size={13} />{wbPick(lang, '打开路径', 'Open')}
+          </Button>
+          <Button variant="secondary" size="sm" onclick={() => postHost({ cmd: 'reveal_path', path: targetPath })}>
+            <FolderOpen size={13} />{wbPick(lang, '定位', 'Reveal')}
+          </Button>
+        {/if}
+        <Button variant="secondary" size="sm" onclick={() => onPinDesktop(current)}>
+          <Pin size={13} />{wbPick(lang, '贴到桌面', 'Pin')}
+        </Button>
         <Button variant="secondary" size="sm" active={current.pinned} onclick={() => onTogglePin(current.key)}>
           <Star size={13} />{current.pinned ? wbPick(lang, '取消置顶', 'Unpin') : wbPick(lang, '置顶', 'Pin')}
         </Button>

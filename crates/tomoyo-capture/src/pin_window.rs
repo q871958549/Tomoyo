@@ -7,7 +7,7 @@ use crate::pin_card::resolve_ui_font_face;
 use crate::pin_clipboard::{clamp_pin_origin, compute_pin_zoom_origin, virtual_desktop_rect};
 use crate::pin_input::pin_wndproc;
 use crate::pin_ocr_select::{OcrWordBox, PinOcrOverlay};
-use crate::pin_render::PinRenderCache;
+use crate::pin_render::{PinRenderCache, PIN_SHADOW_PAD};
 use crate::pin_resample::{ColorCopyFormat, PixelFilterMode};
 use crate::pin_view::{self, MiniThumbState, ResizeEdge};
 use crate::screen::ScreenRect;
@@ -98,6 +98,7 @@ pub(crate) struct PinState {
     pub(crate) crop_rect: Option<ScreenRect>,
     pub(crate) ui_timer_on: bool,
     pub(crate) drag: DragState,
+    pub(crate) saved_on_close: bool,
     pub(crate) last_click_at: Option<Instant>,
     pub(crate) last_click_pt: POINT,
     pub(crate) click_streak: u8,
@@ -233,6 +234,23 @@ pub fn run_pin_window_with_boxes(
     width: u32, height: u32, bgra: Vec<u8>, screen_x: i32, screen_y: i32,
     source_text: Option<String>, text_boxes: Vec<OcrWordBox>,
 ) -> Result<(), String> {
+    run_pin_window_inner(width, height, bgra, screen_x, screen_y, source_text, text_boxes, None)
+}
+
+pub fn run_restored_pin_window(snap: crate::pin_history::RestoredPin) -> Result<(), String> {
+    let boxes = snap.meta.text_boxes.iter().cloned().map(OcrWordBox::from).collect();
+    run_pin_window_inner(
+        snap.meta.width, snap.meta.height, snap.bgra,
+        snap.meta.win_x, snap.meta.win_y, snap.meta.source_text.clone(), boxes, Some(snap.meta),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_pin_window_inner(
+    width: u32, height: u32, bgra: Vec<u8>, screen_x: i32, screen_y: i32,
+    source_text: Option<String>, text_boxes: Vec<OcrWordBox>,
+    restore: Option<crate::pin_history::ClosedPinMeta>,
+) -> Result<(), String> {
     let cfg = TomoyoConfig::load_or_create();
     unsafe {
         let hinst = GetModuleHandleW(None).map_err(|e| format!("{e}"))?;
@@ -243,20 +261,27 @@ pub fn run_pin_window_with_boxes(
         });
         let mut cur = POINT::default();
         let _ = GetCursorPos(&mut cur);
-        let work = work_rect_for(if screen_x == i32::MIN { cur } else { POINT { x: screen_x, y: screen_y } });
-        let (init_scale, init_w, init_h) = pin_view::fit_pin(width, height, (work.right - work.left).max(640), (work.bottom - work.top).max(480));
-        let (can_x, can_y) = pin_view::can_scroll(width, height, init_scale, init_w, init_h);
-        let px = (if screen_x == i32::MIN { cur.x - init_w / 2 } else { screen_x }).clamp(work.left + 16, (work.right - init_w - 16).max(work.left + 16));
-        let py = (if screen_y == i32::MIN { cur.y - init_h / 2 } else { screen_y }).clamp(work.top + 16, (work.bottom - init_h - 16).max(work.top + 16));
         let cap = cfg.capture.with_plugin_overrides(cfg.plugin_settings.get(tomoyo_core::PLUGIN_CAPTURE));
-        let init_op = cap.pin_opacity.clamp(30, 100);
+        let (px, py, init_w, init_h, init_scale, view_x, view_y, is_long_initial, init_op, topmost) = if let Some(ref m) = restore {
+            let (rw, rh) = (m.win_w.max(48), m.win_h.max(32));
+            let (nx, ny) = clamp_pin_origin(m.win_x, m.win_y, rw, rh, virtual_desktop_rect());
+            let (vx, vy) = pin_view::clamp_view_f32(width, height, m.scale.clamp(0.05, 8.0), rw, rh, m.view_x, m.view_y);
+            (nx, ny, rw, rh, m.scale.clamp(0.05, 8.0), vx, vy, m.is_long_initial, m.opacity_pct.clamp(20, 100), m.topmost)
+        } else {
+            let work = work_rect_for(if screen_x == i32::MIN { cur } else { POINT { x: screen_x, y: screen_y } });
+            let (s, w, h) = pin_view::fit_pin(width, height, (work.right - work.left).max(640), (work.bottom - work.top).max(480));
+            let (can_x, can_y) = pin_view::can_scroll(width, height, s, w, h);
+            let x = (if screen_x == i32::MIN { cur.x - w / 2 } else { screen_x }).clamp(work.left + 16, (work.right - w - 16).max(work.left + 16));
+            let y = (if screen_y == i32::MIN { cur.y - h / 2 } else { screen_y }).clamp(work.top + 16, (work.bottom - h - 16).max(work.top + 16));
+            (x, y, w, h, s, 0.0, 0.0, can_x || can_y, cap.pin_opacity.clamp(30, 100), true)
+        };
         let ocr = if !text_boxes.is_empty() {
             PinOcrOverlay::from_boxes(text_boxes, source_text.clone().unwrap_or_default())
         } else { PinOcrOverlay::default() };
         let mut st = Box::new(PinState {
             img_w: width, img_h: height, bgra, source_text, win_x: px, win_y: py, win_w: init_w, win_h: init_h,
-            scale: init_scale, view_x: 0.0, view_y: 0.0, is_long_initial: can_x || can_y, mini_thumb: None,
-            opacity_pct: init_op, topmost: true, click_through: false, ghost_alt_paused: false,
+            scale: init_scale, view_x, view_y, is_long_initial, mini_thumb: None,
+            opacity_pct: init_op, topmost, click_through: false, ghost_alt_paused: false,
             pre_ghost_opacity: init_op, toggle_msg: crate::region_prefs::toggle_all_pins_msg(),
             hidden_by_boss: false, save_dir: cap.save_dir, filter_mode: PixelFilterMode::Auto,
             show_pixel_grid: true, color_fmt: ColorCopyFormat::Hex,
@@ -265,11 +290,13 @@ pub fn run_pin_window_with_boxes(
             last_present_at: None, present_dirty: false, present_dirty_fast: false,
             hover_pt: None, pill_hovered: None, ocr, ocr_hovered: None, ocr_silent_load: false,
             ocr_rx: None, silent_ocr_rx: None, crop_rect: None, ui_timer_on: false, drag: DragState::default(),
-            last_click_at: None, last_click_pt: POINT::default(), click_streak: 0,
+            saved_on_close: false, last_click_at: None, last_click_pt: POINT::default(), click_streak: 0,
         });
+        let ex_style = WS_EX_TOOLWINDOW | WS_EX_LAYERED | if topmost { WS_EX_TOPMOST } else { Default::default() };
         let hwnd = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, cls, w!("Tomoyo Pin"), WS_POPUP,
-            px, py, init_w, init_h, None, None, Some(hinst.into()), None,
+            ex_style, cls, w!("Tomoyo Pin"), WS_POPUP,
+            px - PIN_SHADOW_PAD, py - PIN_SHADOW_PAD, init_w + PIN_SHADOW_PAD * 2, init_h + PIN_SHADOW_PAD * 2,
+            None, None, Some(hinst.into()), None,
         ).map_err(|e| format!("CreateWindowExW pin failed: {e}"))?;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, &mut *st as *mut PinState as isize);
         crate::overlay_ime::disable_ime_for_window(hwnd);

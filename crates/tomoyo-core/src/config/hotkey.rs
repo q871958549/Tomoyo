@@ -23,7 +23,7 @@ pub struct HotkeySlotStatus {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
 pub struct HotkeyHealthReport {
     pub main: HotkeySlotStatus,
     pub clipboard: HotkeySlotStatus,
@@ -36,6 +36,10 @@ pub struct HotkeyHealthReport {
     #[serde(default)]
     pub record: HotkeySlotStatus,
     #[serde(default)]
+    pub super_panel: HotkeySlotStatus,
+    #[serde(default)]
+    pub local_toggle: HotkeySlotStatus,
+    #[serde(default)]
     pub plugins: BTreeMap<String, HotkeySlotStatus>,
     pub updated_at_unix: u64,
 }
@@ -44,7 +48,10 @@ impl HotkeyHealthReport {
     /// Returns `true` only when at least one enabled hotkey slot (core or plugin) is currently failing (`!ok`).
     /// Auto-rescued slots (`ok == true, overridden == true`) are working and do not require tear-down churn.
     pub fn has_unresolved_conflicts(&self) -> bool {
-        [&self.main, &self.clipboard, &self.translate, &self.capture, &self.pin, &self.ocr, &self.record]
+        [
+            &self.main, &self.clipboard, &self.translate, &self.capture, &self.pin,
+            &self.ocr, &self.record, &self.super_panel, &self.local_toggle,
+        ]
             .into_iter()
             .chain(self.plugins.values())
             .any(|s| !s.disabled && !s.spec.is_empty() && !s.ok)

@@ -1,6 +1,6 @@
 use std::sync::{Arc, RwLock};
 use tomoyo_core::{score_match, IndexedText, Lang, Provider, TomoyoConfig};
-use tomoyo_protocol::{ActionKind, ActionSpec, IconSpec, QueryContext, ResultCategory, ResultItem};
+use tomoyo_protocol::{ActionKind, ActionSpec, IconSpec, QueryContext, ResultCategory, ResultItem, SearchFilter};
 
 /// Live desktop window switcher (`w <query>` or global match).
 pub struct WindowsSwitcherProvider {
@@ -44,7 +44,7 @@ impl Provider for WindowsSwitcherProvider {
             ctx.trimmed.as_str()
         };
 
-        if !dedicated && q.chars().count() < 2 {
+        if !dedicated && (ctx.filter != SearchFilter::All || q.chars().count() < 2) {
             return Vec::new();
         }
 

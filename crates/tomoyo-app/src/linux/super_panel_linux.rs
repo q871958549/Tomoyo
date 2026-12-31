@@ -40,14 +40,20 @@ pub(super) enum LinuxSuperKind {
 fn append_pinned_flows(actions: &mut Vec<LinuxSuperAction>, input: &str, max_total: usize) {
     let flows = pinned_super_panel_flows();
     if flows.is_empty() { return; }
-    while actions.len() + flows.len() > max_total && actions.len() > 1 { actions.pop(); }
-    for f in flows {
-        if actions.len() >= max_total { break; }
-        actions.push(LinuxSuperAction {
-            label: format!("⚡ {}", f.name),
-            kind: LinuxSuperKind::RunFlow { flow_id: f.id, input: input.into() },
-        });
+    while actions.len() + flows.len() > max_total && actions.len() > 1 {
+        if let Some(rm) = actions.iter().rposition(|a| !matches!(a.kind, LinuxSuperKind::FillLauncher(_))) {
+            actions.remove(rm);
+        } else {
+            break;
+        }
     }
+    let insert_at = actions.iter().rposition(|a| matches!(a.kind, LinuxSuperKind::FillLauncher(_))).unwrap_or(actions.len());
+    let mut to_add = Vec::new();
+    for f in flows {
+        if actions.len() + to_add.len() >= max_total { break; }
+        to_add.push(LinuxSuperAction { label: format!("⚡ {}", f.name), kind: LinuxSuperKind::RunFlow { flow_id: f.id, input: input.into() } });
+    }
+    actions.splice(insert_at..insert_at, to_add);
 }
 
 #[derive(Debug, Clone)]
@@ -179,12 +185,8 @@ pub(super) fn build_linux_super_actions(
         }
         let mut has_plugin_note_action = false;
         for spec in host.text_actions_for(raw, kind.as_str()).into_iter().take(2) {
-            if spec.id == "plug:dev.tomoyo.notes:save_selection_note" {
-                has_plugin_note_action = true;
-            }
-            if !actions.iter().any(|a| a.label == spec.label) {
-                push(&mut actions, &spec.label, LinuxSuperKind::CoreAction(spec.kind));
-            }
+            if spec.id == "plug:dev.tomoyo.notes:save_selection_note" { has_plugin_note_action = true; }
+            if !actions.iter().any(|a| a.label == spec.label) { push(&mut actions, &spec.label, LinuxSuperKind::CoreAction(spec.kind)); }
         }
         push(&mut actions, lang.pick("网页搜索", "Web Search"), LinuxSuperKind::WebSearch(raw.into()));
         if has_notes && !has_plugin_note_action {
@@ -192,7 +194,7 @@ pub(super) fn build_linux_super_actions(
             push(&mut actions, lang.pick("存为速记", "Save Note"), LinuxSuperKind::FillLauncher(format!("note + {snip}")));
         }
         actions.truncate(6);
-        append_pinned_flows(&mut actions, raw, 6);
+        append_pinned_flows(&mut actions, raw, 8);
         return (hdr, actions);
     }
 
@@ -239,7 +241,7 @@ pub(super) fn build_linux_super_actions(
     if has_notes { push(&mut actions, lang.pick("快速备忘录", "Quick Notes"), LinuxSuperKind::FillLauncher("note ".into())); }
     push(&mut actions, lang.pick("呼出 Tomoyo", "Open Tomoyo"), LinuxSuperKind::FillLauncher(String::new()));
     actions.truncate(6);
-    append_pinned_flows(&mut actions, "", 6);
+    append_pinned_flows(&mut actions, "", 8);
     (lang.pick("Tomoyo 超级面板", "Tomoyo Super Panel").into(), actions)
 }
 

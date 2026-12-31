@@ -125,6 +125,7 @@ export function buildClipContextMenu(
   list.push(
     { id: 'single', label: wbPick(lang, '合并单行复制', 'Copy as single line'), disabled: it.kind === 'image' },
     { id: 'translate', label: wbPick(lang, '发送到多源翻译', 'Send to Translator'), disabled: it.kind !== 'text' },
+    { id: 'pin_desktop', label: wbPick(lang, '贴到桌面置顶', 'Pin to Desktop') },
     { id: 'pin', label: it.pinned ? wbPick(lang, '取消置顶', 'Unpin') : wbPick(lang, '置顶收藏', 'Pin item'), checked: it.pinned },
     { id: 'sep', label: '', separator: true },
     {

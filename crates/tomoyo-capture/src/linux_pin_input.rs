@@ -118,7 +118,11 @@ impl PinState {
             else if self.click_through { (139, 92, 246) }
             else if self.ocr.active { (16, 185, 129) }
             else { (59, 130, 246) };
-        draw_pin_border(&mut self.cache_frame, cw, ch, border);
+        let preserve_top = self.source_text.is_some() && self.copy_flash_until.is_none()
+            && !self.click_through && !self.ocr.active && self.mini_thumb.is_none();
+        if !preserve_top {
+            draw_pin_border(&mut self.cache_frame, cw, ch, border);
+        }
         unsafe { tomoyo_cap_cairo_blit_bgra(cr, self.cache_frame.as_ptr(), cw, ch, cw, ch); }
         if let Some((cp, tr)) = pill_opt {
             unsafe {
@@ -177,11 +181,12 @@ impl PinState {
             }
             1 if btn == 3 => {
                 let fl = CString::new(self.filter_mode.label()).unwrap_or_default();
+                let has_closed = c_int::from(crate::pin_history::has_closed_pins());
                 unsafe {
                     tomoyo_cap_pin_popup_menu(
                         c_int::from(self.source_text.is_some()), self.opacity, c_int::from(self.click_through),
                         c_int::from(self.ocr.active), c_int::from(self.mini_thumb.is_some()), c_int::from(self.show_pixel_grid),
-                        fl.as_ptr(), on_pin_menu_cmd, ctx_ptr,
+                        has_closed, fl.as_ptr(), on_pin_menu_cmd, ctx_ptr,
                     );
                 }
                 0
@@ -299,8 +304,8 @@ impl PinState {
             4 => {
                 let (mode, moved) = (self.drag.mode, self.drag.moved);
                 self.drag.mode = DragMode::None;
-                if mode == DragMode::PendingClose && btn == 1 { return 1; }
-                if btn == 2 && !moved { return 1; }
+                if mode == DragMode::PendingClose && btn == 1 { self.save_closed_snapshot(); return 1; }
+                if btn == 2 && !moved { self.save_closed_snapshot(); return 1; }
                 if mode == DragMode::CropSelect && let Some(crop) = self.crop_rect.take() {
                     if crop.w >= 6 && crop.h >= 6 { self.copy_crop_rect(crop); }
                     unsafe { tomoyo_cap_win_redraw(); }

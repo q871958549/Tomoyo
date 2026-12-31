@@ -1,13 +1,61 @@
 //! Minimalist pure-Rust SDF + ClearType GDI painter for Tomoyo Super Panel.
 
 use super::panel_layout::{SuperHit, SuperPanelLayout, PAD_X};
-use super::{InlineTransState, SuperAction, SuperContext};
+use super::{InlineTransState, SuperAction, SuperActionKind, SuperContext};
+use crate::context_card::TextKind;
 use crate::renderer::{
-    dip_rect, draw_multiline_gdi, draw_text_gdi, Canvas, DibSurface, FontPack, ThemePalette,
+    dip_rect, draw_multiline_gdi, draw_text_gdi, Canvas, DibSurface, FontPack, Rgb, ThemePalette,
 };
 use std::path::Path;
 use tomoyo_core::Lang;
 use windows::Win32::Graphics::Gdi::{BitBlt, GdiFlush, HDC, DT_CENTER, DT_LEFT, DT_RIGHT, SRCCOPY};
+
+fn action_tile_colors(kind: &SuperActionKind, pal: &ThemePalette) -> (Rgb, Rgb, Rgb) {
+    let dark = pal.is_dark;
+    let tint = |lr, lg, lb, dr, dg, db| if dark { Rgb(dr, dg, db) } else { Rgb(lr, lg, lb) };
+    match kind {
+        SuperActionKind::QuickTranslate | SuperActionKind::OpenTranslator(_) => (
+            tint(238, 242, 255, 39, 44, 78),
+            tint(199, 210, 254, 67, 74, 128),
+            tint(79, 70, 229, 165, 180, 252),
+        ),
+        SuperActionKind::CopyText { .. } => (
+            tint(236, 253, 245, 22, 54, 43),
+            tint(167, 243, 208, 40, 96, 76),
+            tint(5, 150, 105, 110, 231, 183),
+        ),
+        SuperActionKind::OpenUrl(_) | SuperActionKind::WebSearch(_) => (
+            tint(255, 247, 237, 66, 44, 24),
+            tint(254, 215, 170, 120, 74, 38),
+            tint(217, 119, 6, 251, 191, 36),
+        ),
+        SuperActionKind::RunFlow { .. } => (
+            tint(245, 243, 255, 52, 36, 76),
+            tint(221, 214, 254, 88, 60, 128),
+            tint(124, 58, 237, 196, 181, 253),
+        ),
+        SuperActionKind::AttachFiles(_) | SuperActionKind::CoreAction(_) => (
+            tint(240, 249, 255, 24, 48, 68),
+            tint(186, 230, 253, 44, 86, 120),
+            tint(2, 132, 199, 125, 211, 252),
+        ),
+        SuperActionKind::FillLauncher(_) => (pal.pill_bg, pal.divider, pal.accent),
+    }
+}
+
+fn context_pill_spec(ctx: &SuperContext, pal: &ThemePalette) -> (&'static str, Rgb, Rgb, Rgb) {
+    let dark = pal.is_dark;
+    let tint = |lr, lg, lb, dr, dg, db| if dark { Rgb(dr, dg, db) } else { Rgb(lr, lg, lb) };
+    match ctx {
+        SuperContext::Files { all_images: true, .. } => ("IMG", tint(240, 249, 255, 24, 48, 68), tint(186, 230, 253, 44, 86, 120), tint(2, 132, 199, 125, 211, 252)),
+        SuperContext::Files { .. } => ("FILE", tint(255, 251, 235, 62, 48, 24), tint(253, 230, 138, 114, 84, 34), tint(180, 83, 9, 252, 211, 77)),
+        SuperContext::Text { kind: TextKind::Url, .. } => ("URL", tint(238, 242, 255, 39, 44, 78), tint(199, 210, 254, 67, 74, 128), tint(79, 70, 229, 165, 180, 252)),
+        SuperContext::Text { kind: TextKind::Path, .. } => ("PATH", tint(255, 251, 235, 62, 48, 24), tint(253, 230, 138, 114, 84, 34), tint(180, 83, 9, 252, 211, 77)),
+        SuperContext::Text { kind: TextKind::Color, .. } => ("CLR", tint(245, 243, 255, 52, 36, 76), tint(221, 214, 254, 88, 60, 128), tint(124, 58, 237, 196, 181, 253)),
+        SuperContext::Text { kind: TextKind::Json, .. } => ("JSON", tint(236, 253, 245, 22, 54, 43), tint(167, 243, 208, 40, 96, 76), tint(5, 150, 105, 110, 231, 183)),
+        _ => ("TXT", pal.pill_bg, pal.divider, pal.text_muted),
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub fn paint_super_panel(
@@ -24,6 +72,7 @@ pub fn paint_super_panel(
     actions: &[SuperAction],
     layout: &SuperPanelLayout,
     hovered: Option<SuperHit>,
+    focused_btn: Option<SuperHit>,
     selected_row: Option<usize>,
 ) {
     if width <= 0 || height <= 0 {
@@ -37,12 +86,19 @@ pub fn paint_super_panel(
         return;
     };
 
+    let (pill_lbl, pill_bg, pill_bd, pill_fg) = context_pill_spec(ctx, &pal);
+    let pill_w = 34.0;
     {
         let mut canvas = Canvas { buf: surf.pixels_mut(), w: width, h: height, scale };
         canvas.clear(pal.pop_bg);
 
+        if let Some(cy) = layout.caption_y {
+            canvas.fill_rounded_rect(PAD_X + 2.0, cy + 2.0, PAD_X + 2.0 + pill_w, cy + 18.0, 4.0, pill_bg);
+            canvas.stroke_rounded_rect(PAD_X + 2.0, cy + 2.0, PAD_X + 2.0 + pill_w, cy + 18.0, 4.0, pill_bd);
+        }
+
         if let Some(area) = layout.trans_area {
-            let card_bg = if hovered == Some(SuperHit::CopyTranslation) {
+            let card_bg = if hovered == Some(SuperHit::CopyTranslation) && layout.copy_btn.is_some() {
                 pal.card_sel
             } else {
                 pal.footer_bg
@@ -50,30 +106,36 @@ pub fn paint_super_panel(
             canvas.fill_rounded_rect(area.x0, area.y0, area.x1, area.y1, 8.0, card_bg);
             canvas.stroke_rounded_rect(area.x0, area.y0, area.x1, area.y1, 8.0, pal.divider);
         }
-        if let Some(rc) = layout.retry_btn
-            && hovered == Some(SuperHit::RetryTranslation)
-        {
-            canvas.fill_rounded_rect(rc.x0, rc.y0, rc.x1, rc.y1, 5.0, pal.chip_active_bg);
-        }
-        if let Some(rc) = layout.copy_btn
-            && hovered == Some(SuperHit::CopyTranslation)
-        {
-            canvas.fill_rounded_rect(rc.x0, rc.y0, rc.x1, rc.y1, 5.0, pal.chip_active_bg);
-        }
-        if let Some(rc) = layout.open_tr_btn
-            && hovered == Some(SuperHit::OpenTranslator)
-        {
-            canvas.fill_rounded_rect(rc.x0, rc.y0, rc.x1, rc.y1, 5.0, pal.chip_active_bg);
+        for (rc_opt, hit) in [
+            (layout.retry_btn, SuperHit::RetryTranslation),
+            (layout.copy_btn, SuperHit::CopyTranslation),
+            (layout.open_tr_btn, SuperHit::OpenTranslator),
+        ] {
+            if let Some(rc) = rc_opt {
+                let is_hov = hovered == Some(hit);
+                let is_foc = focused_btn == Some(hit);
+                if is_hov || is_foc {
+                    canvas.fill_rounded_rect(rc.x0, rc.y0, rc.x1, rc.y1, 5.0, pal.chip_active_bg);
+                }
+                if is_foc {
+                    canvas.stroke_rounded_rect(rc.x0, rc.y0, rc.x1, rc.y1, 5.0, pal.accent);
+                }
+            }
         }
 
         if let Some(dy) = layout.divider_y {
             canvas.fill_rect_dip(10.0, dy, layout.w_dip - 10.0, dy + 1.0, pal.divider);
         }
 
-        for (idx, rc) in layout.row_rects.iter().enumerate() {
+        for (idx, (act, rc)) in actions.iter().zip(layout.row_rects.iter()).enumerate() {
             if hovered == Some(SuperHit::Row(idx)) || selected_row == Some(idx) {
-                canvas.fill_rounded_rect(rc.x0, rc.y0 + 1.0, rc.x1, rc.y1 - 1.0, 6.0, pal.chip_active_bg);
+                canvas.fill_rounded_rect(rc.x0, rc.y0 + 1.0, rc.x1, rc.y1 - 1.0, 6.0, pal.card_sel);
+                canvas.stroke_rounded_rect(rc.x0, rc.y0 + 1.0, rc.x1, rc.y1 - 1.0, 6.0, pal.sel_border);
+                canvas.fill_rounded_rect(rc.x0 + 0.5, rc.y0 + 6.0, rc.x0 + 3.5, rc.y1 - 6.0, 1.5, pal.accent);
             }
+            let (sq_bg, sq_bd, _) = action_tile_colors(&act.kind, &pal);
+            canvas.fill_rounded_rect(rc.x0 + 8.0, rc.y0 + 4.0, rc.x0 + 32.0, rc.y0 + 28.0, 6.0, sq_bg);
+            canvas.stroke_rounded_rect(rc.x0 + 8.0, rc.y0 + 4.0, rc.x0 + 32.0, rc.y0 + 28.0, 6.0, sq_bd);
         }
 
         canvas.stroke_rounded_rect(0.5, 0.5, layout.w_dip - 0.5, layout.h_dip - 0.5, 8.0, pal.border);
@@ -83,30 +145,34 @@ pub fn paint_super_panel(
         let _ = GdiFlush();
 
         if let Some(cy) = layout.caption_y {
+            draw_text_gdi(
+                surf, &fonts.footer, pill_fg, pill_lbl,
+                dip_rect(PAD_X + 2.0, cy + 2.0, PAD_X + 2.0 + pill_w, cy + 18.0, scale), DT_CENTER,
+            );
             let cap = format_caption(ctx, lang);
             draw_text_gdi(
                 surf, &fonts.footer, pal.text_muted, &cap,
-                dip_rect(PAD_X + 6.0, cy + 1.0, layout.w_dip - PAD_X - 6.0, cy + 20.0, scale), DT_LEFT,
+                dip_rect(PAD_X + pill_w + 8.0, cy + 1.0, layout.w_dip - PAD_X - 4.0, cy + 20.0, scale), DT_LEFT,
             );
         }
 
         if let Some(area) = layout.trans_area {
-            paint_trans_block(surf, fonts, pal, lang, scale, ctx, trans, layout, area, hovered);
+            paint_trans_block(surf, fonts, pal, lang, scale, trans, layout, area, hovered, focused_btn);
         }
 
         for (idx, (act, rc)) in actions.iter().zip(layout.row_rects.iter()).enumerate() {
             let is_hov = hovered == Some(SuperHit::Row(idx)) || selected_row == Some(idx);
             let fg = if is_hov { pal.chip_active_text } else { pal.text_primary };
-            let glyph_col = if is_hov { pal.accent } else { pal.text_muted };
+            let (_, _, sq_fg) = action_tile_colors(&act.kind, &pal);
             draw_text_gdi(
-                surf, &fonts.footer, glyph_col, &act.glyph,
-                dip_rect(rc.x0 + 4.0, rc.y0, rc.x0 + 24.0, rc.y1, scale), DT_CENTER,
+                surf, &fonts.footer, sq_fg, &act.glyph,
+                dip_rect(rc.x0 + 8.0, rc.y0 + 4.0, rc.x0 + 32.0, rc.y0 + 28.0, scale), DT_CENTER,
             );
             draw_text_gdi(
                 surf, if is_hov { &fonts.chip_active } else { &fonts.chip }, fg, &act.label,
-                dip_rect(rc.x0 + 26.0, rc.y0, rc.x1 - 24.0, rc.y1, scale), DT_LEFT,
+                dip_rect(rc.x0 + 38.0, rc.y0, rc.x1 - 24.0, rc.y1, scale), DT_LEFT,
             );
-            if idx < 6 {
+            if idx < 8 {
                 let digit = (idx + 1).to_string();
                 let hint_col = if is_hov { pal.accent } else { pal.text_muted };
                 draw_text_gdi(
@@ -127,28 +193,18 @@ unsafe fn paint_trans_block(
     pal: ThemePalette,
     lang: Lang,
     scale: f32,
-    ctx: &SuperContext,
     trans: &InlineTransState,
     layout: &SuperPanelLayout,
     area: super::panel_layout::DipRect,
     hovered: Option<SuperHit>,
+    focused_btn: Option<SuperHit>,
 ) {
     unsafe {
         match trans {
             InlineTransState::Loading => {
-                let snip = format_caption(ctx, lang);
-                let src_line = if snip.is_empty() {
-                    lang.pick("选区文本", "Selection").to_string()
-                } else {
-                    format!("“{snip}”")
-                };
-                draw_text_gdi(
-                    surf, &fonts.footer, pal.text_primary, &src_line,
-                    dip_rect(area.x0 + 8.0, area.y0 + 5.0, area.x1 - 8.0, area.y0 + 22.0, scale), DT_LEFT,
-                );
                 draw_text_gdi(
                     surf, &fonts.footer, pal.accent, lang.pick("正在翻译…", "Translating…"),
-                    dip_rect(area.x0 + 8.0, area.y0 + 23.0, area.x1 - 8.0, area.y1 - 4.0, scale), DT_LEFT,
+                    dip_rect(area.x0 + 8.0, area.y0 + 2.0, area.x1 - 8.0, area.y1 - 2.0, scale), DT_LEFT,
                 );
             }
             InlineTransState::Error { message } => {
@@ -192,15 +248,15 @@ unsafe fn paint_trans_block(
         }
 
         if let Some(rc) = layout.retry_btn {
-            let fg = if hovered == Some(SuperHit::RetryTranslation) { pal.accent } else { pal.text_muted };
+            let fg = if hovered == Some(SuperHit::RetryTranslation) || focused_btn == Some(SuperHit::RetryTranslation) { pal.accent } else { pal.text_muted };
             draw_text_gdi(surf, &fonts.footer, fg, lang.pick("重试", "Retry"), dip_rect(rc.x0, rc.y0, rc.x1, rc.y1, scale), DT_CENTER);
         }
         if let Some(rc) = layout.copy_btn {
-            let fg = if hovered == Some(SuperHit::CopyTranslation) { pal.accent } else { pal.text_muted };
+            let fg = if hovered == Some(SuperHit::CopyTranslation) || focused_btn == Some(SuperHit::CopyTranslation) { pal.accent } else { pal.text_muted };
             draw_text_gdi(surf, &fonts.footer, fg, lang.pick("复制", "Copy"), dip_rect(rc.x0, rc.y0, rc.x1, rc.y1, scale), DT_CENTER);
         }
         if let Some(rc) = layout.open_tr_btn {
-            let fg = if hovered == Some(SuperHit::OpenTranslator) { pal.accent } else { pal.text_muted };
+            let fg = if hovered == Some(SuperHit::OpenTranslator) || focused_btn == Some(SuperHit::OpenTranslator) { pal.accent } else { pal.text_muted };
             draw_text_gdi(surf, &fonts.footer, fg, lang.pick("对照 ↗", "More ↗"), dip_rect(rc.x0, rc.y0, rc.x1, rc.y1, scale), DT_CENTER);
         }
     }

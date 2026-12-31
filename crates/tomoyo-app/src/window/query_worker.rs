@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::Duration;
 use tomoyo_core::QueryRouter;
+use tomoyo_protocol::SearchFilter;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
@@ -67,6 +68,7 @@ pub(super) fn spawn_query_worker(
                 // Debounce slow IPC: 85ms for unprefixed global typing bursts, 25ms for dedicated `f ` / file tabs.
                 let debounce_ms = if batch.effective_ctx.keyword.is_some()
                     || batch.effective_ctx.filter.is_file_only()
+                    || batch.effective_ctx.filter == SearchFilter::Plugin
                 {
                     25
                 } else {

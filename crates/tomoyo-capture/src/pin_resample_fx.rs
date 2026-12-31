@@ -240,6 +240,7 @@ pub(crate) fn draw_pin_crop_rect(buf: &mut [u8], dw: i32, dh: i32, r: ScreenRect
     stroke_rect_blend(buf, dw, dh, r, (59, 130, 246), 0.95);
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) fn draw_pin_border(buf: &mut [u8], dw: i32, dh: i32, inner_rgb: (u8, u8, u8)) {
     stroke_rect_blend(buf, dw, dh, ScreenRect { x: 0, y: 0, w: dw, h: dh }, (30, 41, 59), 1.0);
     if dw > 4 && dh > 4 {

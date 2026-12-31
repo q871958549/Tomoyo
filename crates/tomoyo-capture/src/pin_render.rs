@@ -1,18 +1,14 @@
-//! Atomic `UpdateLayeredWindow` pin compositor (zero resize-before-paint tear, dual-speed
-//! resampling with 120ms HQ refine, char-level OCR overlay, floating Copy|Translate pill).
+//! Atomic `UpdateLayeredWindow` pin compositor with premultiplied-alpha soft shadow gutter,
+//! dual-speed resampling + 120ms HQ refine, OCR overlay & floating Copy|Translate pill.
 
 #![cfg(windows)]
 
 use crate::annotate::AnnotColor;
-use crate::export::{copy_bgra_to_clipboard, copy_text_to_clipboard, handoff_to_ocr_or_translate};
-use crate::export_handoff::{run_offline_ocr_boxes, run_offline_ocr_copy_text};
 use crate::overlay_icons::{fill_rounded_rect_aa, stroke_rounded_rect_aa};
-use crate::pin_clipboard::handoff_text_to_translator;
-use crate::pin_ocr_select::{paint_ocr_overlay_f32, parse_ocr_boxes_json};
+use crate::pin_ocr_select::paint_ocr_overlay_f32;
 use crate::pin_resample::{
-    draw_pin_border, draw_pin_crop_rect, draw_pin_scrollbars_f32, draw_pixel_grid_f32,
-    extract_bgra_subrect, format_color, parse_color_literal_rgb, resample_viewport_bgra,
-    sample_pixel_rgb, ColorCopyFormat, PixelFilterMode,
+    draw_pin_crop_rect, draw_pin_scrollbars_f32, draw_pixel_grid_f32, format_color,
+    resample_viewport_bgra, sample_pixel_rgb, ColorCopyFormat, PixelFilterMode,
 };
 use crate::pin_view::screen_to_image_f32;
 use crate::pin_window::{PinState, TIMER_FRAME_FLUSH};
@@ -20,18 +16,18 @@ use crate::screen::ScreenRect;
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
 use tomoyo_core::dwrite::{draw_text, DWriteAlign};
-use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, AC_SRC_ALPHA,
     AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP,
     HDC,
 };
-use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    KillTimer, SetTimer, SetWindowPos, SWP_NOACTIVATE, SWP_NOREDRAW, SWP_NOSIZE, SWP_NOZORDER,
+    KillTimer, SetTimer, SetWindowPos, UpdateLayeredWindow, SWP_NOACTIVATE, SWP_NOREDRAW,
+    SWP_NOSIZE, SWP_NOZORDER, ULW_ALPHA,
 };
-use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, SW_SHOW, ULW_ALPHA};
+
+pub(crate) const PIN_SHADOW_PAD: i32 = 6;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct CacheKey {
@@ -51,13 +47,18 @@ pub(crate) struct PinRenderCache {
     dib_bits: *mut u8,
     dib_w: i32,
     dib_h: i32,
+    shadow_key: (i32, i32),
     key: Option<CacheKey>,
     base: Vec<u8>,
+    frame: Vec<u8>,
 }
 
 impl Default for PinRenderCache {
     fn default() -> Self {
-        Self { mem_dc: HDC::default(), dib_bmp: HBITMAP::default(), dib_bits: std::ptr::null_mut(), dib_w: 0, dib_h: 0, key: None, base: Vec::new() }
+        Self {
+            mem_dc: HDC::default(), dib_bmp: HBITMAP::default(), dib_bits: std::ptr::null_mut(),
+            dib_w: 0, dib_h: 0, shadow_key: (0, 0), key: None, base: Vec::new(), frame: Vec::new(),
+        }
     }
 }
 
@@ -99,6 +100,7 @@ impl PinRenderCache {
             self.dib_bits = bits as *mut u8;
             self.dib_w = w;
             self.dib_h = h;
+            self.shadow_key = (0, 0);
             true
         }
     }
@@ -106,6 +108,58 @@ impl PinRenderCache {
 
 fn filter_id(m: PixelFilterMode) -> u8 {
     match m { PixelFilterMode::Auto => 0, PixelFilterMode::Nearest => 1, PixelFilterMode::Smooth => 2 }
+}
+
+fn paint_shadow_gutter(dib: &mut [u8], dib_w: i32, dib_h: i32, cw: i32, ch: i32) {
+    let pad = PIN_SHADOW_PAD;
+    let (x0, y0, x1, y1) = (pad, pad, pad + cw, pad + ch);
+    dib.fill(0);
+    for y in 0..dib_h {
+        let row = &mut dib[(y as usize) * (dib_w as usize) * 4..((y + 1) as usize) * (dib_w as usize) * 4];
+        for (x, px) in (0..dib_w).zip(row.as_chunks_mut::<4>().0.iter_mut()) {
+            if x >= x0 && x < x1 && y >= y0 && y < y1 {
+                continue;
+            }
+            // Crisp 1px dark contrast halo right around content so white screenshots separate on white pages.
+            let on_ring = x >= x0 - 1 && x <= x1 && y >= y0 - 1 && y <= y1
+                && (x == x0 - 1 || x == x1 || y == y0 - 1 || y == y1);
+            if on_ring {
+                let a = 174u32; // ~0.68 alpha on slate-900 (15, 23, 42) premultiplied BGRA
+                *px = [((42 * a) / 255) as u8, ((23 * a) / 255) as u8, ((15 * a) / 255) as u8, a as u8];
+                continue;
+            }
+            let sy = y - 2; // subtle +2px drop offset
+            let dx = if x < x0 { x0 - x } else if x >= x1 { x - (x1 - 1) } else { 0 };
+            let dy = if sy < y0 { y0 - sy } else if sy >= y1 { sy - (y1 - 1) } else { 0 };
+            let dist = ((dx * dx + dy * dy) as f32).sqrt();
+            if dist <= pad as f32 {
+                let t = (1.0 - dist / pad as f32).clamp(0.0, 1.0);
+                let a = (t * t * 56.0).round() as u8;
+                *px = [0, 0, 0, a];
+            }
+        }
+    }
+}
+
+fn draw_inner_pin_frame(buf: &mut [u8], cw: i32, ch: i32, rgb: (u8, u8, u8), preserve_top_accent: bool) {
+    if cw < 3 || ch < 3 {
+        return;
+    }
+    let y_start = if preserve_top_accent { 3 } else { 0 };
+    for x in 0..cw {
+        if !preserve_top_accent {
+            let top = (x as usize) * 4;
+            buf[top..top + 3].copy_from_slice(&[rgb.2, rgb.1, rgb.0]);
+        }
+        let bot = (((ch - 1) as usize) * (cw as usize) + (x as usize)) * 4;
+        buf[bot..bot + 3].copy_from_slice(&[rgb.2, rgb.1, rgb.0]);
+    }
+    for y in y_start..ch {
+        let l = ((y as usize) * (cw as usize)) * 4;
+        let r = l + ((cw - 1) as usize) * 4;
+        buf[l..l + 3].copy_from_slice(&[rgb.2, rgb.1, rgb.0]);
+        buf[r..r + 3].copy_from_slice(&[rgb.2, rgb.1, rgb.0]);
+    }
 }
 
 impl PinState {
@@ -117,7 +171,7 @@ impl PinState {
     pub(crate) fn move_layered_only(&self, hwnd: HWND) {
         unsafe {
             let _ = SetWindowPos(
-                hwnd, None, self.win_x, self.win_y, 0, 0,
+                hwnd, None, self.win_x - PIN_SHADOW_PAD, self.win_y - PIN_SHADOW_PAD, 0, 0,
                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW,
             );
         }
@@ -169,205 +223,28 @@ impl PinState {
         self.ensure_ui_timer(hwnd);
     }
 
-    pub(crate) fn copy_primary(&mut self, hwnd: HWND) {
-        if self.ocr.has_selection()
-            && let Some((txt, has_tabs)) = self.ocr.extract_selected_text()
-        {
-            copy_text_to_clipboard(&txt);
-            let n = txt.chars().count();
-            self.trigger_copy_flash(hwnd);
-            self.show_toast(hwnd, if has_tabs { format!("✓ 已复制 {n} 字（含表格制表符）") } else { format!("✓ 已复制 {n} 字") });
-            return;
-        }
-        if let Some(txt) = self.source_text.clone() {
-            copy_text_to_clipboard(&txt);
-            self.trigger_copy_flash(hwnd);
-            self.show_toast(hwnd, format!("✓ 已复制 {} 字", txt.chars().count()));
-        } else {
-            self.copy_full_image(hwnd);
-        }
-    }
-
-    pub(crate) fn copy_full_image(&mut self, hwnd: HWND) {
-        if copy_bgra_to_clipboard(self.img_w, self.img_h, &self.bgra).is_ok() {
-            self.trigger_copy_flash(hwnd);
-            self.show_toast(hwnd, format!("✓ 已复制原图 {}×{}", self.img_w, self.img_h));
-        } else { self.show_toast(hwnd, "复制图片失败"); }
-    }
-
-    pub(crate) fn copy_current_view(&mut self, hwnd: HWND) {
-        let (cw, ch) = (self.win_w.max(1), self.win_h.max(1));
-        let mut buf = vec![0u8; (cw as usize) * (ch as usize) * 4];
-        resample_viewport_bgra(&self.bgra, self.img_w, self.img_h, self.view_x, self.view_y, self.scale, &mut buf, cw, ch, self.filter_mode, false);
-        if copy_bgra_to_clipboard(cw as u32, ch as u32, &buf).is_ok() {
-            self.trigger_copy_flash(hwnd);
-            self.show_toast(hwnd, format!("✓ 已复制视野 {cw}×{ch}"));
-        } else { self.show_toast(hwnd, "复制视野失败"); }
-    }
-
-    pub(crate) fn copy_crop_rect(&mut self, hwnd: HWND, rect: ScreenRect) {
-        let (ix0, iy0) = screen_to_image_f32(rect.x, rect.y, self.scale, self.view_x, self.view_y);
-        let (ix1, iy1) = screen_to_image_f32(rect.right(), rect.bottom(), self.scale, self.view_x, self.view_y);
-        let src_r = ScreenRect { x: ix0.min(ix1), y: iy0.min(iy1), w: (ix1 - ix0).abs().max(1), h: (iy1 - iy0).abs().max(1) };
-        if let Some((w, h, sub)) = extract_bgra_subrect(&self.bgra, self.img_w, self.img_h, src_r) {
-            if copy_bgra_to_clipboard(w, h, &sub).is_ok() {
-                self.trigger_copy_flash(hwnd);
-                self.show_toast(hwnd, format!("✓ 已复制局部 {w}×{h}"));
-            } else { self.show_toast(hwnd, "复制局部失败"); }
-        }
-    }
-
-    pub(crate) fn copy_color_at_cursor(&mut self, hwnd: HWND, cycle_fmt: bool) {
-        if cycle_fmt { self.color_fmt = self.color_fmt.next(); }
-        let rgb = self.source_text.as_deref().and_then(parse_color_literal_rgb).or_else(|| {
-            let (px, py) = self.hover_pt.unwrap_or((self.win_w / 2, self.win_h / 2));
-            let (ix, iy) = screen_to_image_f32(px, py, self.scale, self.view_x, self.view_y);
-            sample_pixel_rgb(&self.bgra, self.img_w, self.img_h, ix, iy)
-        });
-        if let Some((r, g, b)) = rgb {
-            let txt = format_color(r, g, b, self.color_fmt);
-            copy_text_to_clipboard(&txt);
-            self.trigger_copy_flash(hwnd);
-            self.show_toast(hwnd, format!("✓ 已复制 {txt}"));
-        }
-    }
-
-    pub(crate) fn start_auto_bg_ocr(&mut self, hwnd: HWND) {
-        if self.source_text.is_some() || self.ocr_rx.is_some() || !self.ocr.boxes.is_empty() { return; }
-        let (tx, rx) = std::sync::mpsc::channel();
-        let (w, h, bgra) = (self.img_w, self.img_h, self.bgra.clone());
-        std::thread::spawn(move || { let _ = tx.send(run_offline_ocr_boxes(w, h, &bgra)); });
-        self.ocr_silent_load = true;
-        self.ocr_rx = Some(rx);
-        self.ensure_ui_timer(hwnd);
-    }
-
-    pub(crate) fn toggle_live_ocr(&mut self, hwnd: HWND) {
-        if self.ocr.active {
-            self.ocr.active = false;
-            self.ocr.clear_selection();
-            self.ocr_hovered = None;
-            self.show_toast(hwnd, "已切回拖动模式");
-            return;
-        }
-        if !self.ocr.boxes.is_empty() {
-            self.ocr.active = true;
-            self.show_toast(hwnd, "划选模式已开启 · 再按 T/Esc 退出");
-            return;
-        }
-        if self.ocr_rx.is_some() { self.ocr_silent_load = false; self.show_toast(hwnd, "正在识别文字…"); return; }
-        let (tx, rx) = std::sync::mpsc::channel();
-        let (w, h, bgra) = (self.img_w, self.img_h, self.bgra.clone());
-        std::thread::spawn(move || { let _ = tx.send(run_offline_ocr_boxes(w, h, &bgra)); });
-        self.ocr_silent_load = false;
-        self.ocr_rx = Some(rx);
-        self.ensure_ui_timer(hwnd);
-        self.show_toast(hwnd, "正在识别图中文字…");
-    }
-
-    pub(crate) fn start_silent_ocr(&mut self, hwnd: HWND) {
-        if self.silent_ocr_rx.is_some() { self.show_toast(hwnd, "正在静默识别…"); return; }
-        if !self.ocr.full_text.is_empty() {
-            copy_text_to_clipboard(&self.ocr.full_text);
-            self.trigger_copy_flash(hwnd);
-            self.show_toast(hwnd, format!("✓ 已识别并复制 {} 字", self.ocr.full_text.chars().count()));
-            return;
-        }
-        let (tx, rx) = std::sync::mpsc::channel();
-        let (w, h, bgra) = (self.img_w, self.img_h, self.bgra.clone());
-        std::thread::spawn(move || { let _ = tx.send(run_offline_ocr_copy_text(w, h, &bgra)); });
-        self.silent_ocr_rx = Some(rx);
-        self.ensure_ui_timer(hwnd);
-        self.show_toast(hwnd, "正在静默识别文字…");
-    }
-
-    pub(crate) fn start_async_translate(&mut self, hwnd: HWND) {
-        if self.ocr.has_selection() && let Some((txt, _)) = self.ocr.extract_selected_text() {
-            handoff_text_to_translator(&txt);
-            return;
-        }
-        if let Some(txt) = &self.source_text { handoff_text_to_translator(txt); return; }
-        if !self.ocr.full_text.is_empty() { handoff_text_to_translator(&self.ocr.full_text); return; }
-        let (w, h, bgra) = (self.img_w, self.img_h, self.bgra.clone());
-        std::thread::spawn(move || { let _ = handoff_to_ocr_or_translate(w, h, &bgra, true); });
-        self.show_toast(hwnd, "正在识别并打开翻译…");
-    }
-
-    pub(crate) fn open_link_or_copy(&mut self, hwnd: HWND, target: &str) {
-        if target.starts_with("http://") || target.starts_with("https://") {
-            let wide: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
-            unsafe { ShellExecuteW(None, w!("open"), PCWSTR(wide.as_ptr()), None, None, SW_SHOW); }
-            self.show_toast(hwnd, "已打开链接");
-        } else {
-            let _ = tomoyo_core::reveal_file_in_file_manager(target);
-            copy_text_to_clipboard(target);
-            self.show_toast(hwnd, "已定位并复制路径");
-        }
-    }
-
-    pub(crate) fn poll_async_and_toast(&mut self, hwnd: HWND) {
-        let now = Instant::now();
-        let mut need_present = false;
-        let mut force_hq = false;
-        if let Some(rx) = self.ocr_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(val)) => {
-                    self.ocr = parse_ocr_boxes_json(&val);
-                    if !self.ocr_silent_load {
-                        if !self.ocr.boxes.is_empty() {
-                            self.ocr.active = true;
-                            self.show_toast(hwnd, "划选模式已开启 · 可直接拖选文字（再按 T/Esc 退出）");
-                        } else {
-                            self.show_toast(hwnd, if self.ocr.full_text.is_empty() { "未检测到文字" } else { "引擎未返回词框" });
-                        }
-                    }
-                    need_present = true;
-                }
-                Ok(Err(e)) => if !self.ocr_silent_load { self.show_toast(hwnd, format!("识别失败: {e}")); need_present = true; },
-                Err(std::sync::mpsc::TryRecvError::Empty) => self.ocr_rx = Some(rx),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
-            }
-        }
-        if let Some(rx) = self.silent_ocr_rx.take() {
-            match rx.try_recv() {
-                Ok(Ok(0)) => { self.show_toast(hwnd, "未识别到文字"); need_present = true; }
-                Ok(Ok(n)) => { self.trigger_copy_flash(hwnd); self.show_toast(hwnd, format!("✓ 已识别并复制 {n} 字")); need_present = true; }
-                Ok(Err(e)) => { self.show_toast(hwnd, format!("识别失败: {e}")); need_present = true; }
-                Err(std::sync::mpsc::TryRecvError::Empty) => self.silent_ocr_rx = Some(rx),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
-            }
-        }
-        if let Some(t) = self.hq_refine_at && now >= t {
-            self.hq_refine_at = None;
-            need_present = true;
-            force_hq = true;
-        }
-        if let Some(u) = self.toast_until {
-            if now >= u { self.toast_until = None; self.toast_text.clear(); need_present = true; }
-            else if u.saturating_duration_since(now).as_millis() <= 260 { need_present = true; }
-        }
-        if let Some(u) = self.copy_flash_until && now >= u { self.copy_flash_until = None; need_present = true; }
-        if need_present { self.present_layered(hwnd, !force_hq && self.hq_refine_at.is_some()); }
-        self.stop_ui_timer_if_idle(hwnd);
-    }
-
     pub(crate) fn present_layered(&mut self, hwnd: HWND, fast_interactive: bool) {
         let (cw, ch) = (self.win_w.max(1), self.win_h.max(1));
-        if !self.render_cache.ensure_dib(cw, ch) { return; }
+        let (dib_w, dib_h) = (cw + PIN_SHADOW_PAD * 2, ch + PIN_SHADOW_PAD * 2);
+        if !self.render_cache.ensure_dib(dib_w, dib_h) { return; }
         let draw_scale = if self.mini_thumb.is_some() {
             (cw as f32 / self.img_w.max(1) as f32).min(ch as f32 / self.img_h.max(1) as f32).max(0.05)
         } else { self.scale };
         let (vx, vy) = if self.mini_thumb.is_some() { (0.0f32, 0.0f32) } else { (self.view_x, self.view_y) };
         let need_grid = self.mini_thumb.is_none() && self.show_pixel_grid && draw_scale >= 4.0;
-        let key = CacheKey { cw, ch, vx_q: (vx * 16.0).round() as i32, vy_q: (vy * 16.0).round() as i32, scale_bits: draw_scale.to_bits(), filter: filter_id(self.filter_mode), grid: need_grid, fast: fast_interactive };
-        let needed = (cw as usize) * (ch as usize) * 4;
-        if self.render_cache.key != Some(key) || self.render_cache.base.len() != needed {
-            self.render_cache.base.resize(needed, 0);
+        let key = CacheKey {
+            cw, ch, vx_q: (vx * 16.0).round() as i32, vy_q: (vy * 16.0).round() as i32,
+            scale_bits: draw_scale.to_bits(), filter: filter_id(self.filter_mode), grid: need_grid, fast: fast_interactive,
+        };
+        let frame_bytes = (cw as usize) * (ch as usize) * 4;
+        if self.render_cache.key != Some(key) || self.render_cache.base.len() != frame_bytes {
+            self.render_cache.base.resize(frame_bytes, 0);
             resample_viewport_bgra(&self.bgra, self.img_w, self.img_h, vx, vy, draw_scale, &mut self.render_cache.base, cw, ch, self.filter_mode, fast_interactive);
             if need_grid { draw_pixel_grid_f32(&mut self.render_cache.base, cw, ch, draw_scale, vx, vy); }
             self.render_cache.key = Some(key);
         }
-        let buf = unsafe { std::slice::from_raw_parts_mut(self.render_cache.dib_bits, needed) };
+        self.render_cache.frame.resize(frame_bytes, 0);
+        let buf = &mut self.render_cache.frame;
         buf.copy_from_slice(&self.render_cache.base);
         if self.mini_thumb.is_none() {
             paint_ocr_overlay_f32(buf, cw, ch, draw_scale, vx, vy, &self.ocr, self.ocr_hovered);
@@ -385,11 +262,15 @@ impl PinState {
             draw_pin_scrollbars_f32(buf, cw, ch, self.img_w, self.img_h, draw_scale, vx, vy);
         }
         let now = Instant::now();
-        let border_rgb = if self.copy_flash_until.is_some_and(|t| now < t) { (34, 197, 94) }
+        let copy_flash = self.copy_flash_until.is_some_and(|t| now < t);
+        let state_active = copy_flash || self.click_through || self.ocr.active;
+        let border_rgb = if copy_flash { (34, 197, 94) }
             else if self.click_through { (139, 92, 246) }
             else if self.ocr.active { (16, 185, 129) }
+            else if self.source_text.is_some() { (228, 228, 231) }
             else { (59, 130, 246) };
-        draw_pin_border(buf, cw, ch, border_rgb);
+        let preserve_top = self.source_text.is_some() && !state_active && self.mini_thumb.is_none();
+        draw_inner_pin_frame(buf, cw, ch, border_rgb, preserve_top);
         if self.mini_thumb.is_none() && draw_scale >= 4.0 && cw >= 168 && ch >= 52 && let Some((px, py)) = self.hover_pt {
             let (ix, iy) = screen_to_image_f32(px, py, draw_scale, vx, vy);
             if let Some((r, g, b)) = sample_pixel_rgb(&self.bgra, self.img_w, self.img_h, ix, iy) {
@@ -410,7 +291,22 @@ impl PinState {
             if let Some(ref f) = self.font { draw_text(buf, cw, ch, f, (248, 250, 252), &self.toast_text, RECT { left: tr.x + 6, top: tr.y, right: tr.right() - 6, bottom: tr.bottom() }, DWriteAlign::Center); }
         }
         for px in buf.as_chunks_mut::<4>().0 { px[3] = 255; }
-        let (pt_dst, sz, pt_src, blend) = (POINT { x: self.win_x, y: self.win_y }, SIZE { cx: cw, cy: ch }, POINT { x: 0, y: 0 }, self.blend_fn());
+        let dib_bytes = (dib_w as usize) * (dib_h as usize) * 4;
+        let dib = unsafe { std::slice::from_raw_parts_mut(self.render_cache.dib_bits, dib_bytes) };
+        if self.render_cache.shadow_key != (cw, ch) {
+            paint_shadow_gutter(dib, dib_w, dib_h, cw, ch);
+            self.render_cache.shadow_key = (cw, ch);
+        }
+        let src_row_bytes = (cw as usize) * 4;
+        let dst_stride = (dib_w as usize) * 4;
+        let pad_x = (PIN_SHADOW_PAD as usize) * 4;
+        for y in 0..(ch as usize) {
+            let src = &buf[y * src_row_bytes..(y + 1) * src_row_bytes];
+            let dst_off = (y + PIN_SHADOW_PAD as usize) * dst_stride + pad_x;
+            dib[dst_off..dst_off + src_row_bytes].copy_from_slice(src);
+        }
+        let pt_dst = POINT { x: self.win_x - PIN_SHADOW_PAD, y: self.win_y - PIN_SHADOW_PAD };
+        let (sz, pt_src, blend) = (SIZE { cx: dib_w, cy: dib_h }, POINT { x: 0, y: 0 }, self.blend_fn());
         unsafe { let _ = UpdateLayeredWindow(hwnd, None, Some(&pt_dst), Some(&sz), Some(self.render_cache.mem_dc), Some(&pt_src), COLORREF(0), Some(&blend), ULW_ALPHA); }
         self.last_present_at = Some(Instant::now());
         self.present_dirty = false;

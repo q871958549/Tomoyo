@@ -70,6 +70,13 @@ impl AppCore {
         self.scroll_offset = 0;
         self.hovered = None;
         self.action_menu_open = false;
+        if filter != SearchFilter::All
+            && !crate::renderer::is_clipboard_mode_query(&self.current_query)
+            && let Some(stripped) = self.router.strip_non_file_dedicated_prefix(&self.current_query)
+        {
+            self.set_query_text(&stripped);
+            return;
+        }
         self.dispatch_query_inner(true);
     }
 

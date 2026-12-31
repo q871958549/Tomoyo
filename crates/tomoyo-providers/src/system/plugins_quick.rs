@@ -109,10 +109,7 @@ pub(super) fn query_plugin_quick_entries(
     ctx: &QueryContext,
     lang: Lang,
 ) -> Vec<ResultItem> {
-    if !matches!(
-        ctx.filter,
-        SearchFilter::All | SearchFilter::App | SearchFilter::Plugin
-    ) {
+    if !matches!(ctx.filter, SearchFilter::All | SearchFilter::Plugin) {
         return Vec::new();
     }
     let q = ctx.trimmed.trim();

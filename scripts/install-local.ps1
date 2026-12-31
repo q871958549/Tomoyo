@@ -10,7 +10,9 @@ param(
     [switch]$NoLaunch,
     [switch]$EnableAutostart,
     [switch]$CoreOnly,
-    [switch]$WithExamples
+    [switch]$WithExamples,
+    [switch]$Build,
+    [switch]$AllowSkew
 )
 
 $ErrorActionPreference = "Stop"
@@ -18,13 +20,77 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $releaseDir = Join-Path $repoRoot "target\release"
 
+if ($Build) {
+    Push-Location $repoRoot
+    try {
+        cargo build --release --workspace
+        if ($LASTEXITCODE -ne 0) { throw "cargo build --release --workspace failed ($LASTEXITCODE)" }
+    } finally {
+        Pop-Location
+    }
+}
+
 if (-not (Test-Path (Join-Path $releaseDir "tomoyo.exe"))) {
     throw "Release binary not found at $releaseDir\tomoyo.exe. Run `cargo build --release --workspace` first."
 }
 
 # Read version from [workspace.package] in root Cargo.toml
-$cargoToml = Get-Content (Join-Path $repoRoot "Cargo.toml") -Raw
+$cargoPath = Join-Path $repoRoot "Cargo.toml"
+$cargoToml = Get-Content $cargoPath -Raw
 $version = if ($cargoToml -match '(?ms)\[workspace\.package\][^\[]*?^\s*version\s*=\s*"([^"]+)"') { $Matches[1] } else { "3.0.0" }
+$isCore = $CoreOnly -or ($Profile -eq "Core")
+$bins = @("tomoyo.exe", "tomoyo-webview-host.exe", "tomoyo-cli.exe")
+if (-not $isCore) {
+    $bins += @("tomoyo-capture.exe", "tomoyo-plugin-ocr.exe", "tomoyo-plugin-notes.exe", "tomoyo-plugin-md-editor.exe", "tomoyo-plugin-translate.exe", "tomoyo-plugin-capture.exe", "tomoyo-plugin-clipboard.exe", "tomoyo-plugin-winlayout.exe", "tomoyo-plugin-ai.exe", "tomoyo-plugin-projects.exe", "tomoyo-plugin-ssh.exe")
+}
+if ($WithExamples) {
+    $bins += @("tomoyo-plugin-hello.exe")
+}
+
+# Skew & downgrade guard BEFORE stopping running processes
+$mainTime = (Get-Item (Join-Path $releaseDir "tomoyo.exe")).LastWriteTimeUtc
+$cargoTime = (Get-Item $cargoPath).LastWriteTimeUtc
+$targetVer = $null
+try { $targetVer = [version]$version } catch {}
+$skewIssues = @()
+foreach ($bin in $bins) {
+    $srcBin = Join-Path $releaseDir $bin
+    if (-not (Test-Path $srcBin)) {
+        $skewIssues += "$bin (missing in target\release)"
+        continue
+    }
+    $srcItem = Get-Item $srcBin
+    if (($mainTime - $srcItem.LastWriteTimeUtc).TotalMinutes -gt 30) {
+        $skewIssues += "$bin (older than tomoyo.exe by $([math]::Round(($mainTime - $srcItem.LastWriteTimeUtc).TotalMinutes)) min)"
+    } elseif ($srcItem.LastWriteTimeUtc -lt $cargoTime) {
+        $skewIssues += "$bin (older than Cargo.toml)"
+    }
+    $srcVer = $null
+    $rawSrcVer = $srcItem.VersionInfo.ProductVersion
+    if ($rawSrcVer -and ($rawSrcVer -match '^(\d+\.\d+\.\d+)')) {
+        try { $srcVer = [version]$Matches[1] } catch {}
+    }
+    if ($targetVer -and $srcVer -and $srcVer -lt $targetVer) {
+        $skewIssues += "$bin (source v$srcVer < workspace v$targetVer)"
+    }
+    $dstBin = Join-Path $InstallDir $bin
+    if (Test-Path $dstBin) {
+        $dstItem = Get-Item $dstBin
+        $dstVer = $null
+        $rawDstVer = $dstItem.VersionInfo.ProductVersion
+        if ($rawDstVer -and ($rawDstVer -match '^(\d+\.\d+\.\d+)')) {
+            try { $dstVer = [version]$Matches[1] } catch {}
+        }
+        if ($dstVer -and $srcVer -and $srcVer -lt $dstVer) {
+            $skewIssues += "$bin (would downgrade v$dstVer -> v$srcVer)"
+        } elseif ($srcItem.LastWriteTimeUtc -lt $dstItem.LastWriteTimeUtc) {
+            $skewIssues += "$bin (source timestamp older than installed)"
+        }
+    }
+}
+if ($skewIssues.Count -gt 0 -and -not $AllowSkew) {
+    throw "Binary skew/downgrade detected:`n  - $($skewIssues -join "`n  - ")`nRun `cargo build --release --workspace` (or pass -Build / -AllowSkew)."
+}
 
 Write-Host "=== Installing Tomoyo v$version ($Profile profile) -> $InstallDir ===" -ForegroundColor Cyan
 
@@ -38,14 +104,6 @@ New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir "assets\plugin-
 New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir "registry") | Out-Null
 
 # Copy executables & license/docs (Core/-CoreOnly = minimal microkernel; Suite = official toolkit; -WithExamples = dev examples)
-$isCore = $CoreOnly -or ($Profile -eq "Core")
-$bins = @("tomoyo.exe", "tomoyo-webview-host.exe", "tomoyo-cli.exe")
-if (-not $isCore) {
-    $bins += @("tomoyo-capture.exe", "tomoyo-plugin-ocr.exe", "tomoyo-plugin-notes.exe", "tomoyo-plugin-md-editor.exe", "tomoyo-plugin-translate.exe", "tomoyo-plugin-capture.exe", "tomoyo-plugin-clipboard.exe", "tomoyo-plugin-winlayout.exe", "tomoyo-plugin-ai.exe", "tomoyo-plugin-projects.exe", "tomoyo-plugin-ssh.exe")
-}
-if ($WithExamples) {
-    $bins += @("tomoyo-plugin-hello.exe")
-}
 foreach ($bin in $bins) {
     $srcBin = Join-Path $releaseDir $bin
     if (Test-Path $srcBin) { Copy-Item $srcBin $InstallDir -Force }

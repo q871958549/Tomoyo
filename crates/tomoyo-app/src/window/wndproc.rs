@@ -2,7 +2,7 @@
 
 use super::clipboard_ctrl::TIMER_CLIP_DEBOUNCE;
 use super::commands::{dispatch_menu_id, dispatch_wm_command};
-use super::input::unregister_all_hotkeys;
+use super::hotkeys_win::unregister_all_hotkeys;
 use super::super_panel_ctrl::{
     TIMER_SP_HOLD, WM_APP_SP_ARM, WM_APP_SP_EXEC, WM_APP_SP_EXEC_DONE, WM_APP_SP_FIRE,
     WM_APP_SP_PROBED,

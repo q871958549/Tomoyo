@@ -239,7 +239,22 @@ fn build_browse_all_cards(
                 },
             },
         }],
-        preview: None,
+        preview: Some(PreviewSpec::RichCard {
+            title: lang.pick("Tomoyo 插件市场", "Tomoyo Plugin Store").into(),
+            subtitle: "plugins:store".into(),
+            badges: vec![
+                lang.pick("插件市场", "Store").into(),
+                lang.pick("一键安装", "1-Click").into(),
+            ],
+            rows: vec![
+                (lang.pick("入口", "Route").into(), lang.pick("设置 → 插件 → 插件市场", "Settings → Plugins → Store").into()),
+                (lang.pick("支持形态", "Runtimes").into(), "WebView / WASM / Python / Native".into()),
+            ],
+            body: lang.pick(
+                "浏览、安装并管理官方与社区扩展，所有插件默认按需拉起、关闭即释放内存。",
+                "Browse, install, and manage official and community extensions. Plugins launch on demand and free memory on close.",
+            ).into(),
+        }),
     });
     out
 }
@@ -250,7 +265,7 @@ pub(super) fn query_installed_plugins(
     ctx: &QueryContext,
     lang: Lang,
 ) -> Vec<ResultItem> {
-    if !matches!(ctx.filter, SearchFilter::All | SearchFilter::App | SearchFilter::Plugin) {
+    if !matches!(ctx.filter, SearchFilter::All | SearchFilter::Plugin) {
         return Vec::new();
     }
     let trimmed = ctx.trimmed.trim();

@@ -46,15 +46,18 @@ impl HotkeyManager {
         health.record = HotkeySlotStatus { disabled: true, ..Default::default() };
 
         let mut summary = vec![format!("main={}({})", self.active_label, if health.main.ok { "ok" } else { "fail" })];
-        if cfg.super_panel.enabled && !cfg.super_panel.hotkey.trim().is_empty() {
+        health.super_panel = if cfg.super_panel.enabled && !cfg.super_panel.hotkey.trim().is_empty() {
             let sp = cfg.super_panel.hotkey.trim();
             let st = self.try_slot("super_panel", "Tomoyo 超级面板", sp, ov, HotkeyAction::SuperPanel);
             summary.push(format!("super_panel={sp}({})", if st.ok { "ok" } else { "fail" }));
             if !st.ok && !st.reason.is_empty() {
                 tracing::warn!(slot = "super_panel", hotkey = %sp, reason = %st.reason, "Super panel global hotkey failed");
             }
-        }
-        if !cfg.hotkey_local_toggle.trim().is_empty() {
+            st
+        } else {
+            HotkeySlotStatus { disabled: true, ..Default::default() }
+        };
+        health.local_toggle = if !cfg.hotkey_local_toggle.trim().is_empty() {
             let ht = cfg.hotkey_local_toggle.trim();
             let st = self.try_slot(
                 crate::linux::hotkeys::HOST_TOGGLE_SLOT_ID,
@@ -67,7 +70,10 @@ impl HotkeyManager {
             if !st.ok && !st.reason.is_empty() {
                 tracing::warn!(slot = "host_toggle", hotkey = %ht, reason = %st.reason, "Host toggle hotkey failed");
             }
-        }
+            st
+        } else {
+            HotkeySlotStatus { disabled: true, ..Default::default() }
+        };
         for (i, hk) in plugin_host.active_plugin_hotkeys(cfg).into_iter().take(16).enumerate() {
             let id = format!("plugin_{i}");
             let label = format!("{} ({})", hk.plugin_id, hk.hotkey_id);

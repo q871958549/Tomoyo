@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use tomoyo_core::{read_file_preview, read_image_thumbnail, Lang, ResolvedPreview};
+use tomoyo_core::{read_file_preview_with_lang, read_image_thumbnail_with_lang, Lang, ResolvedPreview};
 use tomoyo_protocol::PreviewSpec;
 #[cfg(windows)]
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -26,7 +26,7 @@ pub struct PreviewOutcome {
 }
 
 enum PreviewJob {
-    Resolve(u64, String, PreviewSpec),
+    Resolve(u64, String, PreviewSpec, Lang),
     Purge,
 }
 
@@ -75,16 +75,16 @@ impl AsyncPreviewLoader {
                         PreviewJob::Purge => {
                             ran_heavy_decode = true;
                         }
-                        PreviewJob::Resolve(job_seq, item_id, spec) => {
+                        PreviewJob::Resolve(job_seq, item_id, spec, lang) => {
                             if job_seq == w_seq.load(Ordering::Acquire) {
                                 let resolved = match spec {
                                     PreviewSpec::FilePreview { path } => {
                                         ran_heavy_decode = true;
-                                        Some(read_file_preview(&path))
+                                        Some(read_file_preview_with_lang(&path, lang))
                                     }
                                     PreviewSpec::ImagePreview { path, .. } => {
                                         ran_heavy_decode = true;
-                                        Some(read_image_thumbnail(&path, 280, 200))
+                                        Some(read_image_thumbnail_with_lang(&path, 280, 200, lang))
                                     }
                                     _ => None,
                                 };
@@ -198,9 +198,19 @@ impl AsyncPreviewLoader {
                 image_rgba: None,
             }),
             PreviewSpec::KeyValue { title, entries } => {
+                let pad_to = entries
+                    .iter()
+                    .map(|(k, _)| display_width(k))
+                    .max()
+                    .unwrap_or(8)
+                    .clamp(8, 18)
+                    + 2;
                 let body = entries
                     .iter()
-                    .map(|(k, v)| format!("{k:<14} {v}"))
+                    .map(|(k, v)| {
+                        let pad = pad_to.saturating_sub(display_width(k));
+                        format!("{k}{}{v}", " ".repeat(pad))
+                    })
                     .collect::<Vec<_>>()
                     .join("\n");
                 Some(ResolvedPreview {
@@ -216,11 +226,12 @@ impl AsyncPreviewLoader {
                 })
             }
             PreviewSpec::RichCard { title, subtitle, badges, rows, body } => {
+                let sep = lang.pick("：", ": ");
                 let mut sections = Vec::new();
                 if !rows.is_empty() {
                     sections.push(
                         rows.iter()
-                            .map(|(k, v)| format!("{k:<14} {v}"))
+                            .map(|(k, v)| format!("{k}{sep}{v}"))
                             .collect::<Vec<_>>()
                             .join("\n"),
                     );
@@ -240,7 +251,7 @@ impl AsyncPreviewLoader {
                     },
                     badges: badges.iter().take(5).cloned().collect(),
                     body: sections.join("\n\n"),
-                    is_monospace: !rows.is_empty(),
+                    is_monospace: false,
                     image_rgba: None,
                 })
             }
@@ -248,7 +259,7 @@ impl AsyncPreviewLoader {
                 self.in_flight.fetch_add(1, Ordering::AcqRel);
                 if self
                     .req_tx
-                    .send(PreviewJob::Resolve(next_seq, item_id.to_string(), spec.clone()))
+                    .send(PreviewJob::Resolve(next_seq, item_id.to_string(), spec.clone(), lang))
                     .is_err()
                 {
                     self.in_flight.fetch_sub(1, Ordering::Release);
@@ -276,4 +287,8 @@ impl AsyncPreviewLoader {
         }
         while self.res_rx.try_recv().is_ok() {}
     }
+}
+
+fn display_width(s: &str) -> usize {
+    s.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
 }

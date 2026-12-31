@@ -56,6 +56,14 @@ pub enum SuperHit {
 }
 
 impl SuperPanelLayout {
+    pub fn header_buttons(&self) -> Vec<SuperHit> {
+        let mut out = Vec::with_capacity(2);
+        if self.copy_btn.is_some() { out.push(SuperHit::CopyTranslation); }
+        if self.retry_btn.is_some() { out.push(SuperHit::RetryTranslation); }
+        if self.open_tr_btn.is_some() { out.push(SuperHit::OpenTranslator); }
+        out
+    }
+
     pub fn hit_test(&self, x_dip: f32, y_dip: f32) -> Option<SuperHit> {
         if let Some(rc) = self.retry_btn
             && rc.contains(x_dip, y_dip)
@@ -99,18 +107,21 @@ pub fn compute_layout(
     let mut caption_y = None;
     let mut divider_y = None;
 
-    let (trans_area, trans_dict_y, copy_btn, open_tr_btn, retry_btn) = match trans {
-        InlineTransState::Hidden => {
-            if !matches!(ctx, SuperContext::Empty) {
-                caption_y = Some(y);
-                y += CAPTION_H;
-                divider_y = Some(y + 2.0);
-                y += 7.0;
-            }
-            (None, None, None, None, None)
+    if !matches!(ctx, SuperContext::Empty) {
+        caption_y = Some(y);
+        y += CAPTION_H;
+        if matches!(trans, InlineTransState::Hidden) {
+            divider_y = Some(y + 2.0);
+            y += 7.0;
+        } else {
+            y += 2.0;
         }
+    }
+
+    let (trans_area, trans_dict_y, copy_btn, open_tr_btn, retry_btn) = match trans {
+        InlineTransState::Hidden => (None, None, None, None, None),
         InlineTransState::Loading => {
-            let h = 46.0;
+            let h = 28.0;
             let area = DipRect { x0: PAD_X, y0: y, x1: w_dip - PAD_X, y1: y + h };
             y += h;
             divider_y = Some(y + 4.0);

@@ -5,6 +5,7 @@ export interface HotkeySlotStatus {
 export interface HotkeyHealthReport {
   main?: HotkeySlotStatus; clipboard?: HotkeySlotStatus; translate?: HotkeySlotStatus;
   capture?: HotkeySlotStatus; pin?: HotkeySlotStatus; ocr?: HotkeySlotStatus; record?: HotkeySlotStatus;
+  super_panel?: HotkeySlotStatus; local_toggle?: HotkeySlotStatus;
   plugins?: Record<string, HotkeySlotStatus>; updated_at_unix?: number;
 }
 

@@ -1,6 +1,6 @@
 //! Protocol v2 declarative plugin & workflow global hotkeys + non-blocking event dispatch.
 
-use super::input::register_optional_hotkey;
+use super::hotkeys_win::register_optional_hotkey;
 use super::translate_ctrl::{clipboard_seq_num, send_ctrl_c_cleanly};
 use super::{AppShell, WM_APP_PLUGIN_EVENT_DONE};
 use crate::actions::{execute_action, read_clipboard_text, set_clipboard_text, shell_open};

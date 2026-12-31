@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "name": "Tomoyo Registry Shard (official)",
-  "updated_at": "2026-12-27",
+  "updated_at": "2026-12-31",
   "total_count": null,
   "shards": [],
   "plugins": [
@@ -137,7 +137,7 @@
         "shell_exec"
       ],
       "source": "plugins/official-capture",
-      "sha256": "4b8be8714253b0fb74875b8cd7c790f99b01c8c804fc9564e762630b735e96c7",
+      "sha256": "133c090956367d6da302b5a87ab34d874237c8876dce84f2f526ca77b4fa4677",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",
@@ -176,7 +176,7 @@
         "filesystem_write"
       ],
       "source": "plugins/official-clipboard",
-      "sha256": "479da500ae8b97d5827d16815426e28ecaea64c2a4e2152948533efec35d6b3c",
+      "sha256": "5134f139ef293c384a5bf621ff0450ea1bbb3d037937b474b504df3d850cbafc",
       "platforms": {},
       "min_tomoyo_version": null,
       "homepage": "https://github.com/q871958549/Tomoyo",

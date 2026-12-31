@@ -59,7 +59,7 @@ export function downloadBackupJsonFile(json: string) {
 }
 
 export function hasActiveHotkeyConflicts(h: HotkeyHealthReport): boolean {
-  return [h.main, h.clipboard, h.translate, h.capture, h.pin, h.ocr, h.record]
+  return [h.main, h.clipboard, h.translate, h.capture, h.pin, h.ocr, h.record, h.super_panel, h.local_toggle]
     .some((s) => s && !s.disabled && !s.ok && s.spec);
 }
 

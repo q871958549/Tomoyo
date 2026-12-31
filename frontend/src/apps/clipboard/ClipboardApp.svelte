@@ -164,6 +164,18 @@
     toast = wbPick(lang, `已发送 ${txt.length} 字到 Tomoyo 翻译`, `Sent ${txt.length} chars to Translator`);
   }
 
+  async function pinDesktop(it: ClipItem | null) {
+    if (!it || !window.tomoyo?.callPlugin) return;
+    const res = await window.tomoyo.callPlugin<{ ok?: boolean; message?: string }>('pin_item', {
+      kind: it.kind,
+      text: it.key === current?.key ? draftText : (it.text || ''),
+      path: it.image_path || it.files?.[0] || '',
+    });
+    toast = res?.ok === false
+      ? (res.message || wbPick(lang, '贴图失败', 'Pin failed'))
+      : wbPick(lang, '◈ 已贴到桌面', '◈ Pinned to desktop');
+  }
+
   function clearUnpinned() {
     if (!clearArmed) { clearArmed = true; setTimeout(() => { clearArmed = false; }, 3500); return; }
     clearArmed = false; manageOpen = false;
@@ -281,7 +293,7 @@
       {lang} {current} bind:draftText bind:draftTag bind:draftNote
       deleteArmed={Boolean(current && deleteArmedKey === current.key)}
       {previewCache} fmtTime={fmtClipTime}
-      onCopy={copyItem} onTranslate={translateItem}
+      onCopy={copyItem} onTranslate={translateItem} onPinDesktop={(it) => void pinDesktop(it)}
       onTogglePin={(k) => void runMutation('toggle_pin', { id_key: k })}
       onDelete={requestDelete} onSave={saveDetail}
     />
@@ -299,6 +311,7 @@
     else if (id === 'copy_path') { postHost({ cmd: 'copy_text', text: it.image_path || it.text || '' }); toast = wbPick(lang, '✓ 已复制路径文本', '✓ Copied file path'); }
     else if (id === 'single') copyItem(it, true);
     else if (id === 'translate') translateItem(it);
+    else if (id === 'pin_desktop') void pinDesktop(it);
     else if (id === 'pin') void runMutation('toggle_pin', { id_key: it.key });
     else if (id === 'delete') requestDelete(it.key);
   }}
