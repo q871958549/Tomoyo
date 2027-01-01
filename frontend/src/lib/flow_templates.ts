@@ -117,6 +117,20 @@ export const FLOW_SCENARIO_TEMPLATES: FlowScenarioTemplate[] = [
       { kind: 'toast', value: isEn ? 'Copied UUID & timestamp' : '已生成 UUID / 时间戳并写入剪贴板' },
     ],
   },
+  {
+    id: 'tpl_shot_err_diag',
+    keyword: 'errdiag',
+    zhName: '截图报错 → 提取代码并 AI 诊断',
+    enName: 'Capture Error → Extract Code & AI Diagnose',
+    zhDesc: '框选报错截图 → 离线 OCR 提取代码与堆栈 → 联动本地 AI 诊断根因与修复步骤',
+    enDesc: 'Capture error region → offline OCR code/stack trace → diagnose root cause & fix steps with AI',
+    steps: (isEn) => [
+      { kind: 'capture_ocr', value: '' },
+      { kind: 'trim_lines', value: '' },
+      { kind: 'fill_query', value: 'ai diag {{text}}' },
+      { kind: 'toast', value: isEn ? 'Captured error — press Ctrl+Shift+A in OCR or run ai diag' : '已启动报错截图识字，可在 OCR 面板一键 AI 诊断 (Ctrl+Shift+A)' },
+    ],
+  },
 ];
 
 export function instantiateFlowTemplate(

@@ -38,6 +38,14 @@ keywords = ["ai", "ask", "mcp", "大模型", "AI助手"]
 badge = "AI"
 open_ui = true
 
+[[quick_entries]]
+id = "diag_clipboard_error"
+title = "AI 诊断报错堆栈（OCR / 剪贴板）"
+subtitle = "一键分析编译器、运行时或系统终端报错根因与修复步骤"
+keywords = ["diag", "diagnose", "报错", "诊断", "排错", "stacktrace"]
+badge = "DIAG"
+trigger_query = "ai diag "
+
 [resources]
 max_memory_mb = 64
 idle_timeout_secs = 30
