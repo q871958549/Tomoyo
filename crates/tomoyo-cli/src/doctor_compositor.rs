@@ -12,7 +12,7 @@ pub(crate) enum DiagLevel {
     Info,
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 impl DiagLevel {
     pub(crate) fn tag(self) -> &'static str {
         match self {

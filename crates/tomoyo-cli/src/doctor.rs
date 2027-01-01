@@ -178,10 +178,18 @@ mod tests {
             (SessionKind::Wayland, DetectedCompositor::Niri)
         );
         let niri_lines = evaluate_desktop_health(&niri_inp);
-        assert!(niri_lines.iter().any(|l| l.level == DiagLevel::Warn && l.message.contains("Portals incomplete")));
+        assert!(niri_lines.iter().any(|l| {
+            l.level == DiagLevel::Warn
+                && l.message.contains("Portals incomplete")
+                && l.remediation.as_deref().is_some_and(|r| r.contains("xdg-desktop-portal"))
+        }));
         assert!(niri_lines.iter().any(|l| l.level == DiagLevel::Warn && l.message.contains("PipeWire")));
         assert!(niri_lines.iter().any(|l| l.level == DiagLevel::Warn && l.message.contains("neither `tesseract`")));
-        assert!(niri_lines.iter().any(|l| l.level == DiagLevel::Warn && l.message.contains("global scale override active on Wayland")));
+        assert!(niri_lines.iter().any(|l| {
+            l.level == DiagLevel::Warn
+                && l.message.contains("global scale override active on Wayland")
+                && l.remediation.as_deref().is_some_and(|r| r.contains("Unset GDK_SCALE"))
+        }));
 
         // 3. COSMIC healthy session with portals, PipeWire, and PP-OCRv4 + Tesseract.
         let cosmic_ok = DesktopHealthInput {
