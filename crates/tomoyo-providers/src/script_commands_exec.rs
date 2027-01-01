@@ -10,19 +10,41 @@ use tomoyo_protocol::{ActionKind, ActionSpec, ResultItem};
 
 const MAX_STDOUT_BYTES: u64 = 64 * 1024;
 
+#[cfg(windows)]
+fn is_usable_executable(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| {
+        meta.is_file()
+            && meta.len() > 0
+            && !path
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .contains(r"\microsoft\windowsapps\")
+    })
+}
+
+#[cfg(not(windows))]
+fn is_usable_executable(path: &Path) -> bool {
+    path.is_file()
+}
+
 pub(crate) fn find_program(candidates: &[&str]) -> Option<String> {
     let path_var = std::env::var_os("PATH").unwrap_or_default();
     for &cand in candidates {
-        if Path::new(cand).is_absolute() && Path::new(cand).is_file() {
+        let cp = Path::new(cand);
+        if cp.is_absolute() && is_usable_executable(cp) {
             return Some(cand.to_string());
         }
         for dir in std::env::split_paths(&path_var) {
-            if dir.join(cand).is_file() {
-                return Some(cand.to_string());
+            let direct = dir.join(cand);
+            if is_usable_executable(&direct) {
+                return Some(direct.to_string_lossy().into_owned());
             }
             #[cfg(windows)]
-            if dir.join(format!("{cand}.exe")).is_file() {
-                return Some(format!("{cand}.exe"));
+            {
+                let with_exe = dir.join(format!("{cand}.exe"));
+                if is_usable_executable(&with_exe) {
+                    return Some(with_exe.to_string_lossy().into_owned());
+                }
             }
         }
     }
@@ -47,6 +69,7 @@ fn build_script_command(path: &Path, ext: ScriptExt, user_arg: &str, clip: &str)
             #[cfg(not(windows))]
             let bin = find_program(&["python3", "python"]).unwrap_or_else(|| "python3".into());
             let mut c = Command::new(bin);
+            c.env("PYTHONIOENCODING", "utf-8").env("PYTHONUTF8", "1");
             c.arg("-u").arg(path).arg(user_arg);
             c
         }

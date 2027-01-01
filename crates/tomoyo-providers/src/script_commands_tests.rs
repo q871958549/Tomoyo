@@ -101,7 +101,12 @@ fn caches_metadata_by_mtime_and_invalidates_on_file_update() {
 fn prevents_command_injection_and_routes_through_query_router_slow_path() {
     let dir = temp_scripts_dir();
     let marker = dir.join("pwned.txt");
-    let py_available = find_program(&["python3", "python"]).is_some();
+    let py_available = find_program(&["python3", "python"]).is_some_and(|bin| {
+        std::process::Command::new(bin)
+            .args(["-c", "import sys; sys.stdout.write('ok')"])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    });
 
     #[cfg(unix)]
     {
@@ -124,7 +129,9 @@ fn prevents_command_injection_and_routes_through_query_router_slow_path() {
     ).unwrap();
 
     let cfg = Arc::new(RwLock::new(TomoyoConfig::default()));
-    let prov = Arc::new(ScriptCommandsProvider::with_dir(cfg.clone(), dir.clone()));
+    let mut prov_raw = ScriptCommandsProvider::with_dir(cfg.clone(), dir.clone());
+    prov_raw.inline_timeout = Duration::from_millis(8_000);
+    let prov = Arc::new(prov_raw);
     let router = QueryRouter::new(vec![prov], None, Arc::new(RwLock::new(FrecencyStore::default()))).with_config(cfg);
 
     // Empty query surfaces both exec-mode (`PluginExecute`) and inline-mode (`FillQuery`) triggers:

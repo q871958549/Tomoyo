@@ -218,6 +218,14 @@ impl AppShell {
         self.core.borrow_mut().run_hibernate()
     }
 
+    pub fn compact_os_heaps(&self) {
+        unsafe {
+            mi_collect(true);
+            mi_collect(true);
+        }
+        tomoyo_core::trim_working_set();
+    }
+
     pub fn is_renderer_hibernated(&self) -> bool {
         self.core.borrow().renderer.is_hibernated()
     }

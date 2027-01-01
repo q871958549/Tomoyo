@@ -76,8 +76,11 @@ impl AppCore {
         self.cached_preview_id = None;
         self.cached_preview = None;
         let cycles = self.router.hibernate_trim();
+        unsafe {
+            mi_collect(true);
+            mi_collect(true);
+        }
         trim_working_set();
-        unsafe { mi_collect(true); }
         cycles
     }
 

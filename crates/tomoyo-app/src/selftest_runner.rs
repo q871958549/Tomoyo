@@ -143,7 +143,6 @@ pub(crate) fn run_self_test(fonts: &PrivateFonts, strict_budget: bool) {
     shell.wait_background_idle_for_test();
     let _ = shell.run_hibernate();
     shell.wait_background_idle_for_test();
-    #[cfg(windows)]
     shell.compact_os_heaps();
     assert!(shell.is_renderer_hibernated(), "renderer should release surfaces on hibernate");
 
@@ -159,7 +158,6 @@ pub(crate) fn run_self_test(fonts: &PrivateFonts, strict_budget: bool) {
         shell.wait_background_idle_for_test();
         let _ = shell.run_hibernate();
         shell.wait_background_idle_for_test();
-        #[cfg(windows)]
         shell.compact_os_heaps();
     }
 
