@@ -15,8 +15,8 @@
         aarch64-linux = "arm64";
       };
       releaseHashes = {
-        x86_64-linux = "468dc58112fbd434fd26644551a69aaa6c7171927142076ee1abe16897c00e1f";
-        aarch64-linux = "f81769ba4a3ce7460681870ae620861256dd3e9df2e357a088b0d2a40b5c65a1";
+        x86_64-linux = "7b3e3ee6a61d743d1924e57d303f550cc5f647733f42bf16a54751866b241493";
+        aarch64-linux = "e838daedc9f4d69949acf8765ebb51bba984fa666c7fd641e8030f2edef3e441";
       };
       suiteBins = [
         "tomoyo" "tomoyo-webview-host" "tomoyo-capture" "tomoyo-cli" "tomoyo-plugin-hello"

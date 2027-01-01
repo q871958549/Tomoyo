@@ -25,6 +25,6 @@ InstallationMetadata:
 Installers:
 - Architecture: x64
   InstallerUrl: https://github.com/q871958549/Tomoyo/releases/download/v4.2.0/Tomoyo-v4.2.0-windows-x64-setup.exe
-  InstallerSha256: 415AEC99F8A17D4C394F8B8D9A4C1F80BD44E9E123985201518F3BAFE73859BC
+  InstallerSha256: 635568C1D28C764C6CD0107B85496BCD4760B094215E44067C4506902B6973E6
 ManifestType: installer
 ManifestVersion: 1.28.0
