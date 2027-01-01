@@ -29,7 +29,7 @@ fn action_tile_colors(kind: &SuperActionKind, pal: &ThemePalette) -> (Rgb, Rgb, 
             tint(254, 215, 170, 120, 74, 38),
             tint(217, 119, 6, 251, 191, 36),
         ),
-        SuperActionKind::RunFlow { .. } => (
+        SuperActionKind::RunFlow { .. } | SuperActionKind::RunScript { .. } => (
             tint(245, 243, 255, 52, 36, 76),
             tint(221, 214, 254, 88, 60, 128),
             tint(124, 58, 237, 196, 181, 253),

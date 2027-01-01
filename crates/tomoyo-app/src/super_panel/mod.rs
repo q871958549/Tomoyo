@@ -286,10 +286,12 @@ pub fn build_actions_for_context(
             }
             for sc in pinned_scripts {
                 if actions.len() + to_add.len() >= MAX_WITH_FLOWS { break; }
+                let id = format!("sp:script:{}", sc.keyword);
+                let label = sc.title.clone();
                 to_add.push(act(
-                    &format!("sp:script:{}", sc.keyword),
+                    &id,
                     "⌘",
-                    &sc.title,
+                    &label,
                     SuperActionKind::RunScript {
                         keyword: sc.keyword,
                         title: sc.title,

@@ -175,12 +175,12 @@ mod tests {
         let rep = probe_macos_permissions(false);
         assert_eq!(rep.entries.len(), 3);
         let plan = build_remediation_plan(&rep);
+        assert!(plan.iter().all(|p| p.tcc_reset_hint.starts_with("tccutil reset ")));
         #[cfg(not(target_os = "macos"))]
         {
             assert!(!rep.all_granted());
             assert_eq!(rep.missing_kinds().len(), 3);
             assert_eq!(plan.len(), 3);
-            assert!(plan.iter().all(|p| p.tcc_reset_hint.starts_with("tccutil reset ")));
         }
         assert!(rep.entries.iter().all(|e| !e.title_zh.is_empty() && !e.reason_en.is_empty()));
     }
