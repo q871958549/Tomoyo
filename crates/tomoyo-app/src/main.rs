@@ -210,10 +210,7 @@ fn main() {
         .with_timer(crash_guard::BeijingTimer)
         .with_writer(log_writer)
         .with_ansi(false)
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
+        .with_max_level(tomoyo_core::resolve_rust_log_level())
         .try_init();
 
     #[cfg(windows)]

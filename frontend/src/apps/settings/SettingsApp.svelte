@@ -12,6 +12,7 @@
   import SettingsSearch from './SettingsSearch.svelte'; import Segmented from '../../lib/ui/Segmented.svelte';
   import AppearanceTab from './AppearanceTab.svelte'; import FlowsTab from './FlowsTab.svelte'; import GeneralTab from './GeneralTab.svelte';
   import HotkeysTab from './HotkeysTab.svelte'; import LogsTab from './LogsTab.svelte'; import PluginsTab from './PluginsTab.svelte';
+  import ScriptsSubTab from './ScriptsSubTab.svelte';
   import SearchClipTab from './SearchClipTab.svelte'; import StoreTab, { type StoreQueryParams } from './StoreTab.svelte';
   import UpdatesTab from './UpdatesTab.svelte'; import WebSearchTab from './WebSearchTab.svelte';
 
@@ -270,8 +271,12 @@
           {:else if activeTab === 'hotkeys'}
             <HotkeysTab {st} {lang} platform={init.platform} runningApps={init.running_apps} onRunAudit={runHotkeyAudit} onProbe={probeHotkeyOwner} onApplyFreeKey={applyFreeKey} {onToggleOverride} {onUpdateAvoidance} {onUpdateSuperPanel} {onUpdatePluginConfig} {onSaveFlows} {onUpdateCaptureTools} onJumpFlows={() => { subFlows = 'flows'; switchTab('flows'); }} />
           {:else if activeTab === 'flows'}
-            {@render subSeg(subFlows, [{ value: 'flows', label: lang === 'en' ? 'Action Flows' : '工作流管道' }, { value: 'snippets', label: lang === 'en' ? 'Snippets (snip)' : '短语模板库' }, { value: 'mcp', label: lang === 'en' ? 'MCP Tools' : 'MCP 服务' }], (v) => (subFlows = v))}
-            <FlowsTab {st} {lang} sub={subFlows} flowsPath={init.flows_path || ''} snippetsPath={init.snippets_path || ''} mcpPath={init.mcp_path || ''} {onSaveFlows} {onSaveSnippets} {onSaveMcp} {onProbeMcp} />
+            {@render subSeg(subFlows, [{ value: 'flows', label: lang === 'en' ? 'Action Flows' : '工作流管道' }, { value: 'snippets', label: lang === 'en' ? 'Snippets (snip)' : '短语模板库' }, { value: 'scripts', label: lang === 'en' ? 'Scripts' : '脚本命令' }, { value: 'mcp', label: lang === 'en' ? 'MCP Tools' : 'MCP 服务' }], (v) => (subFlows = v))}
+            {#if subFlows === 'scripts'}
+              <ScriptsSubTab {st} {lang} platform={init.platform} />
+            {:else}
+              <FlowsTab {st} {lang} sub={subFlows} flowsPath={init.flows_path || ''} snippetsPath={init.snippets_path || ''} mcpPath={init.mcp_path || ''} {onSaveFlows} {onSaveSnippets} {onSaveMcp} {onProbeMcp} />
+            {/if}
           {:else if activeTab === 'plugins'}
             {#if !(subPlugins === 'installed' && expandedPlugin)}
               {@render subSeg(subPlugins, [{ value: 'installed', label: lang === 'en' ? 'Modules & Plugins' : '已安装与插件设置' }, { value: 'store', label: tr(lang, 'nav_store') }], (v) => { subPlugins = v; if (v === 'store' && !st.storeLoaded) { st.storeLoaded = true; fetchStore(); } })}

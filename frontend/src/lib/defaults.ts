@@ -52,6 +52,7 @@ export function hydrateSettingsInit(): SettingsInitPayload {
     plugins: arr(raw.plugins), flows: arr(raw.flows), flows_path: raw.flows_path || '',
     snippets: arr(raw.snippets), snippets_path: raw.snippets_path || '',
     mcp_servers: arr(raw.mcp_servers), mcp_path: raw.mcp_path || '',
+    scripts: arr(raw.scripts), script_presets: arr(raw.script_presets), scripts_dir: raw.scripts_dir || '',
     config_path: raw.config_path || '', sync_dir: raw.sync_dir || '',
     plugins_dir: raw.plugins_dir || '', logs_dir: raw.logs_dir || '',
     running_apps: arr(raw.running_apps),

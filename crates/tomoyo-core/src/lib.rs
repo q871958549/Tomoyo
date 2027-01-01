@@ -5,6 +5,7 @@
 pub mod color_lut;
 pub mod config;
 pub mod diagnostics;
+pub mod diagnostics_filter;
 #[cfg(windows)]
 pub mod dwrite;
 #[cfg(windows)]
@@ -34,6 +35,7 @@ pub mod pixel_contract;
 pub mod pkg_zip;
 pub mod plugin_assets;
 pub mod preview;
+pub mod script_meta;
 mod preview_docs;
 mod preview_format;
 mod preview_xlsx;
@@ -49,6 +51,7 @@ pub mod wic_thumb;
 
 pub use config::*;
 pub use diagnostics::*;
+pub use diagnostics_filter::*;
 pub use engine::*;
 pub use file_manager::{
     resolve_open_folder_command, resolve_reveal_file_command, reveal_file_in_file_manager,
@@ -68,6 +71,7 @@ pub use permissions::*;
 pub use pkg_zip::*;
 pub use plugin_assets::*;
 pub use preview::*;
+pub use script_meta::*;
 pub use sync::*;
 pub use sync_snapshots::*;
 pub use telemetry::*;

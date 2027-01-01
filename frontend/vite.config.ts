@@ -5,7 +5,7 @@ import { viteSingleFile } from 'vite-plugin-singlefile';
 const entry = process.env.TOMOYO_ENTRY || 'settings';
 
 export default defineConfig({
-  plugins: [svelte({ compilerOptions: { discloseVersion: false } }), viteSingleFile()],
+  plugins: [svelte({ compilerOptions: { discloseVersion: false, cssHash: ({ hash, css }) => `s${hash(css).slice(0, 4)}` } }), viteSingleFile()],
   build: {
     target: 'es2022',
     cssTarget: 'chrome122',

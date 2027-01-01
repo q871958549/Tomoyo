@@ -39,6 +39,7 @@ mod linux_workers;
 mod mcp_ops;
 mod plugin_rpc;
 mod result_actions;
+mod scripts_ops;
 mod shim_js;
 #[cfg(windows)]
 mod single_instance;
@@ -106,10 +107,7 @@ fn init_webview_logging() {
         .with_timer(BeijingTimer)
         .with_writer(WebviewLogMakeWriter)
         .with_ansi(false)
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
+        .with_max_level(tomoyo_core::resolve_rust_log_level())
         .try_init();
 }
 
@@ -238,6 +236,9 @@ pub fn build_settings_init_script_for(initial_route: &str) -> String {
         "snippets_path": assets_ops::snippets_file_path().to_string_lossy(),
         "mcp_servers": mcp_ops::load_mcp_servers_list(),
         "mcp_path": mcp_ops::mcp_file_path().to_string_lossy(),
+        "scripts": scripts_ops::list_script_commands(),
+        "script_presets": scripts_ops::list_script_presets(),
+        "scripts_dir": scripts_ops::scripts_dir().to_string_lossy(),
         "config_path": TomoyoConfig::config_path().to_string_lossy(),
         "sync_dir": tomoyo_core::configured_sync_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
         "plugins_dir": plugins_dir.to_string_lossy(),

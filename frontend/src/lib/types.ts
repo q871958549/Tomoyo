@@ -260,6 +260,33 @@ export interface McpProbeResult {
   message?: string;
 }
 
+export interface ScriptCommandEntry {
+  file_name: string;
+  path: string;
+  title: string;
+  keyword: string;
+  description: string;
+  mode: string;
+  badge: string;
+  arg_hint?: string | null;
+  enabled: boolean;
+  valid: boolean;
+  error: string;
+}
+
+export interface ScriptPresetEntry {
+  id: string;
+  file_name: string;
+  keyword: string;
+  badge: string;
+  mode: string;
+  zh_title: string;
+  en_title: string;
+  zh_desc: string;
+  en_desc: string;
+  installed: boolean;
+}
+
 export interface SettingsInitPayload {
   version: string;
   platform?: string;
@@ -272,6 +299,9 @@ export interface SettingsInitPayload {
   snippets_path?: string;
   mcp_servers?: McpServerEntry[];
   mcp_path?: string;
+  scripts?: ScriptCommandEntry[];
+  script_presets?: ScriptPresetEntry[];
+  scripts_dir?: string;
   config_path: string;
   sync_dir?: string;
   plugins_dir: string;

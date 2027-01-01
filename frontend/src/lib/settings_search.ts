@@ -52,6 +52,7 @@ hk_diag|检查快捷键冲突与占用|Hotkey Conflict Diagnostics & Matrix|检�
 flows|动作工作流管道与热键|Action Workflows & Shortcuts|自动化 试跑 场景模板 cleanpaste flow pipeline template|flows|flows
 snippets|快捷短语与文本模板 (snip)|Quick Snippets & Templates|代码片段 日期 变量 uuid|flows|snippets
 mcp|MCP 外部工具服务配置|MCP Tool Services|AI 连通 filesystem github sqlite probe|flows|mcp
+scripts|本地单文件脚本命令与精选库|Local Script Commands & Gallery|脚本 sh py ps1 bash python powershell docker git 音频 哈希|flows|scripts
 mcp_dev|工作流与 MCP 开发者选项|Flows & MCP Developer Options|mcp.toml flows.toml snippets.toml stdio|flows|mcp
 plugins_list|已安装插件管理与体检|Installed Plugins & Health|启用 停用 权限 permission|plugins|installed
 plug_capture|截图、贴图与录屏插件设置|Screenshot, Pin & Record Plugin|长截图 拼图 透明度 保存目录 capture|plugins|installed|dev.tomoyo.capture
@@ -77,6 +78,7 @@ const TAB_LABELS: Record<string, [string, string]> = {
   'flows:flows': ['工作流', 'Flows'],
   'flows:snippets': ['短语库', 'Snippets'],
   'flows:mcp': ['MCP', 'MCP'],
+  'flows:scripts': ['脚本命令', 'Scripts'],
   'plugins:installed': ['已装插件', 'Plugins'],
   'plugins:store': ['插件市场', 'Store'],
   'system:updates': ['更新', 'Updates'],
@@ -199,7 +201,7 @@ export function searchSettingsEntries(query: string, limit = 8, state?: SearchSt
 
 // Sections owned by the flow/plugin workbenches have their own stable entry points.
 const destinations: Record<string, string> = {
-  flows: '[data-flow-templates]', snippets: '.creator', mcp: '.mcp-form', mcp_dev: '[data-mcp-dev]',
+  flows: '[data-flow-templates]', snippets: '.creator', mcp: '.mcp-form', scripts: '[data-script-presets]', mcp_dev: '[data-mcp-dev]',
   plugins_list: '.mod-card .t-input-wrap', store: '.store-toolbar .t-input-wrap',
   web_search: '.web-bar', updates: '.hero-acts', logs: '.log-toolbar', hk_plugins: '[data-plugin-hk]',
 };

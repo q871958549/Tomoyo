@@ -2,7 +2,8 @@
 
 use crate::bridge_ops::{
     handle_clear_logs, handle_copy_diag_bundle, handle_open_logs_dir, handle_read_logs,
-    handle_set_plugin_permission, handle_uninstall_plugin,
+    handle_reveal_path, handle_scripts_mutation, handle_set_plugin_permission,
+    handle_terminate_conflict, handle_uninstall_plugin,
 };
 use crate::bridge_os::{notify_parent_mode, shell_open};
 use crate::result_actions;
@@ -29,6 +30,11 @@ pub enum HostMessage {
     DryRunFlow { flow: tomoyo_core::WorkflowDef, #[serde(default)] sample_clip: String },
     SaveMcpServers { servers: Vec<crate::mcp_ops::McpServerRow> },
     ProbeMcpServer { server: crate::mcp_ops::McpServerRow },
+    InstallScriptPreset { preset_id: String },
+    ToggleScriptCommand { file_name: String, enabled: bool },
+    DeleteScriptCommand { file_name: String },
+    CreateScriptCommand { name: String, lang: String },
+    RefreshScriptCommands,
     PickFolder,
     PickSyncDir,
     PreviewSync,
@@ -195,6 +201,26 @@ pub fn handle_host_message(raw: &str, db: &mut PluginDb, notify_hwnd: Option<isi
             async_probe_mcp: Some(server),
             ..Default::default()
         },
+        HostMessage::InstallScriptPreset { preset_id } => handle_scripts_mutation(
+            crate::scripts_ops::install_script_preset_at(&crate::scripts_ops::scripts_dir(), &preset_id),
+            notify_hwnd,
+        ),
+        HostMessage::ToggleScriptCommand { file_name, enabled } => handle_scripts_mutation(
+            crate::scripts_ops::toggle_script_command_at(&crate::scripts_ops::scripts_dir(), &file_name, enabled),
+            notify_hwnd,
+        ),
+        HostMessage::DeleteScriptCommand { file_name } => handle_scripts_mutation(
+            crate::scripts_ops::delete_script_command_at(&crate::scripts_ops::scripts_dir(), &file_name),
+            notify_hwnd,
+        ),
+        HostMessage::CreateScriptCommand { name, lang } => handle_scripts_mutation(
+            crate::scripts_ops::create_script_command_at(&crate::scripts_ops::scripts_dir(), &name, &lang),
+            notify_hwnd,
+        ),
+        HostMessage::RefreshScriptCommands => {
+            let (reply, _) = crate::scripts_ops::scripts_updated_reply(&crate::scripts_ops::scripts_dir(), Ok(String::new()));
+            HostAction { reply_json: Some(reply), ..Default::default() }
+        }
         HostMessage::PickFolder => HostAction { pick_folder_mode: 1, ..Default::default() },
         HostMessage::PickSyncDir => HostAction { pick_folder_mode: 3, ..Default::default() },
         HostMessage::PreviewSync => HostAction { reply_json: Some(crate::backup::preview_sync_reply()), ..Default::default() },
@@ -270,33 +296,9 @@ pub fn handle_host_message(raw: &str, db: &mut PluginDb, notify_hwnd: Option<isi
         HostMessage::AuditHotkeys => HostAction { async_audit_hotkeys: true, ..Default::default() },
         HostMessage::ProbeHotkeyOwner { spec } => HostAction { async_probe_hotkey: Some(spec), ..Default::default() },
         HostMessage::TerminateConflictProcess { pid, process_name } => {
-            #[cfg(windows)]
-            let res = crate::hotkey_doctor::terminate_conflict_process(pid, &process_name);
-            #[cfg(target_os = "linux")]
-            let res = crate::linux_hotkeys::terminate_conflict_process(pid, &process_name);
-            #[cfg(not(any(windows, target_os = "linux")))]
-            let res: Result<String, String> = Err(format!("Unsupported platform ({pid} {process_name})"));
-            let (ok, msg) = match res { Ok(m) => (true, m), Err(e) => (false, e) };
-            let reply = serde_json::json!({
-                "event": "conflict_process_terminated",
-                "ok": ok, "pid": pid, "process_name": process_name, "message": msg
-            }).to_string();
-            HostAction { reply_json: Some(reply), async_audit_hotkeys: ok, ..Default::default() }
+            handle_terminate_conflict(pid, process_name)
         }
-        HostMessage::RevealPath { path } => {
-            #[cfg(windows)]
-            crate::hotkey_doctor::reveal_file_in_explorer(&path);
-            #[cfg(target_os = "linux")]
-            if !tomoyo_core::linux_sys::dbus_reveal_file(&path) {
-                let fallback = std::path::Path::new(&path)
-                    .parent()
-                    .and_then(|p| p.to_str())
-                    .unwrap_or(&path);
-                shell_open(fallback);
-            }
-            let _ = path;
-            HostAction::default()
-        }
+        HostMessage::RevealPath { path } => handle_reveal_path(path),
         HostMessage::OpenSettings { target } => {
             crate::bridge_os::spawn_settings_center(&target, notify_hwnd);
             HostAction::default()

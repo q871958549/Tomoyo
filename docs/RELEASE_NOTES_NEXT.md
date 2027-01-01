@@ -1,4 +1,12 @@
-# Unreleased (Post-v4.1.1 Polish)
+# Unreleased (Target: Tomoyo v4.2.0 — Release Candidate Ready)
+
+## 零门槛脚本管家、结构化 OCR、多渠道分发与容量减重
+
+- **可视化脚本管家与 8 款官方精选脚本**：设置中心「工作流 → 脚本命令」支持零命令行浏览并一键启用 Git 分支、Docker/Podman 容器、PipeWire/PulseAudio 音频输出、JWT 离线解码、局域网 IP、哈希计算、Windows IP/端口等零依赖单文件脚本，支持启用/停用切换（`.disabled` 重命名）、新建与编辑；新增 `tomoyo-core::script_meta` 复用解析与 `tomoyo-cli script new|check`。
+- **结构化 OCR 导出与报错 AI 诊断闭环**：`OcrApp` 新增表格转 GFM Markdown / CSV、公式转 LaTeX、报错堆栈代码块识别及一键联动 `dev.tomoyo.ai`（`ai diag`），并内置第 6 个工作流场景模板 `tpl_shot_err_diag`。
+- **混合缩放多屏硬化与无头 Wayland CI 门禁**：加固异构 DPI 多屏贴图逻辑坐标钳制，补齐 Niri / COSMIC 合成器识别与 `tomoyo-cli doctor` 体检项，新增隔离 Weston 无头 Wayland 冒烟 CI 门禁。
+- **多渠道安装包与一键发版脚本**：补齐零 root `.deb`（`amd64`/`arm64`）、Nix Flake、AUR `tomoyo-launcher-bin`、Winget/Scoop 清单统一校验脚本（`sync-package-manifests.mjs`）及可选 SignPath 签名钩子；新增 `scripts/prepare-release.mjs`（支持 `--dry-run` 预演切版 `v4.2.0`），并将 `templates/script-commands/` 全量打包进 Tarball、`.deb` 与 Windows 发行包。
+- **预防性微内核瘦身与 debt 棘轮收紧**：移除 `tracing-subscriber` `env-filter`（消除 `regex-automata` / `nu-ansi-term`），为 AI/OCR 叶插件启用 `opt-level = "z"`；`frontend/` 启用短 Svelte CSS hash、静态专用类压缩并清理未用图标，大幅扩展 `settings.html` 余量；再拆分 10 处 `>380` 行 Rust 热点文件，将全仓软水位棘轮由 **`20` 收紧至 `≤ 10`**。
 
 ## 主窗预览、贴图、性能与工作台一致性
 

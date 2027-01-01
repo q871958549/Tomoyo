@@ -3,8 +3,10 @@
 
 use crate::{flag_val, scaffold_templates as tpl};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read};
 use std::path::{Component, Path, PathBuf};
+use tomoyo_core::{
+    is_ignored_script_filename, parse_script_file_checked, ScriptExt, MAX_SCRIPT_FILES,
+};
 
 const TOMOYO_DTS: &str = include_str!("../../../docs/tomoyo.d.ts");
 
@@ -174,12 +176,11 @@ pub fn check_script_dir(dir: &Path) -> Result<Vec<VerifiedScript>, Vec<String>> 
         .filter_map(|ent| {
             let name = ent.file_name();
             let s = name.to_str()?;
-            if s.starts_with(['.', '~']) || s.ends_with('~') || [".tmp", ".swp", ".bak"].iter().any(|x| s.ends_with(x)) {
+            if is_ignored_script_filename(s) {
                 return None;
             }
             let p = ent.path();
-            let ext = p.extension()?.to_str()?.to_ascii_lowercase();
-            (matches!(ext.as_str(), "sh" | "py" | "ps1" | "bat" | "cmd") && p.is_file()).then_some(p)
+            (ScriptExt::from_path(&p).is_some() && p.is_file()).then_some(p)
         })
         .collect();
     paths.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
@@ -187,8 +188,8 @@ pub fn check_script_dir(dir: &Path) -> Result<Vec<VerifiedScript>, Vec<String>> 
     let mut verified = Vec::new();
     let mut errors = Vec::new();
     let mut seen_kw: HashMap<String, String> = HashMap::new();
-    if paths.len() > 64 {
-        errors.push(format!("found {} script files in {} (runtime limit is 64)", paths.len(), dir.display()));
+    if paths.len() > MAX_SCRIPT_FILES {
+        errors.push(format!("found {} script files in {} (runtime limit is {MAX_SCRIPT_FILES})", paths.len(), dir.display()));
     }
     for path in paths {
         let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string();
@@ -207,54 +208,14 @@ pub fn check_script_dir(dir: &Path) -> Result<Vec<VerifiedScript>, Vec<String>> 
 }
 
 fn validate_script_file(path: &Path) -> Result<VerifiedScript, String> {
-    let mut reader = BufReader::new(std::fs::File::open(path).map_err(|e| e.to_string())?.take(8 * 1024));
-    let (mut title, mut keyword, mut arg_hint) = (None, None, None);
-    let mut mode = "inline".to_string();
-    let mut buf = String::new();
-    for _ in 0..30 {
-        buf.clear();
-        if reader.read_line(&mut buf).map_err(|e| e.to_string())? == 0 {
-            break;
-        }
-        let t = buf.trim_start_matches('\u{feff}').trim();
-        let body = if let Some(r) = t.strip_prefix('#').or_else(|| t.strip_prefix("//")).or_else(|| t.strip_prefix("::")) {
-            r.trim_start()
-        } else if t.len() >= 4 && t[..4].eq_ignore_ascii_case("rem ") {
-            t[4..].trim_start()
-        } else if t.len() >= 5 && t[..5].eq_ignore_ascii_case("@rem ") {
-            t[5..].trim_start()
-        } else {
-            continue;
-        };
-        let Some(tag_rest) = body.strip_prefix("@tomoyo.") else { continue };
-        let (k, v) = tag_rest
-            .split_once(char::is_whitespace)
-            .map_or((tag_rest.trim_end_matches(':'), ""), |(k, v)| (k.trim_end_matches(':'), v.trim()));
-        match k {
-            "title" if !v.is_empty() => title = Some(v.to_string()),
-            "keyword" if !v.is_empty() => {
-                if v.contains(char::is_whitespace) || v.starts_with([':', '@']) {
-                    return Err(format!("invalid `@tomoyo.keyword {v}` (must be single token without `:`/`@`)"));
-                }
-                keyword = Some(v.to_ascii_lowercase());
-            }
-            "mode" if !v.is_empty() => {
-                let m = v.to_ascii_lowercase();
-                if !matches!(m.as_str(), "inline" | "exec") {
-                    return Err(format!("invalid `@tomoyo.mode {v}` (expected `inline` or `exec`)"));
-                }
-                mode = m;
-            }
-            "arg" if !v.is_empty() => arg_hint = Some(v.to_string()),
-            _ => {}
-        }
-    }
+    let ext = ScriptExt::from_path(path).ok_or_else(|| "unsupported script extension".to_string())?;
+    let meta = parse_script_file_checked(path, ext)?;
     Ok(VerifiedScript {
-        path: path.to_path_buf(),
-        title: title.ok_or_else(|| "missing required `@tomoyo.title` in first 30 lines".to_string())?,
-        keyword: keyword.ok_or_else(|| "missing required `@tomoyo.keyword` in first 30 lines".to_string())?,
-        mode,
-        arg_hint,
+        path: meta.path,
+        title: meta.title,
+        keyword: meta.keyword,
+        mode: meta.mode.as_str().to_string(),
+        arg_hint: meta.arg_hint,
     })
 }
 

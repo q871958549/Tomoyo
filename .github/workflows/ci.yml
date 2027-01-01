@@ -134,14 +134,16 @@ jobs:
           ./target/release/tomoyo-cli verify plugins/official-projects
           ./target/release/tomoyo-cli verify plugins/official-ssh
           ./target/release/tomoyo-cli mcp list
+          ./target/release/tomoyo-cli script check --dir templates/script-commands
           RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p tomoyo-protocol -p tomoyo-everything -p tomoyo-sdk -p tomoyo-wasm-sdk
           cargo package --list --allow-dirty -p tomoyo-protocol -p tomoyo-everything -p tomoyo-sdk -p tomoyo-wasm-sdk
 
-      - name: Verify Linux release tarball unpack & install-local.sh
+      - name: Verify Linux release tarball unpack & Debian .deb packaging
         run: |
           ver="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)"
           bash scripts/gen-linux-tarball.sh "v${ver}" "x86_64" "/tmp/tomoyo-ci-smoke.tar.gz" --verify
-          rm -f /tmp/tomoyo-ci-smoke.tar.gz
+          bash scripts/package-linux-deb.sh "v${ver}" "amd64" "/tmp/tomoyo-ci-smoke.deb" --verify
+          rm -f /tmp/tomoyo-ci-smoke.tar.gz /tmp/tomoyo-ci-smoke.deb
 
   windows-test:
     runs-on: windows-latest
@@ -267,6 +269,7 @@ jobs:
           .\target\release\tomoyo-cli.exe dev plugins/official-ai --call get_init --once
           .\target\release\tomoyo-cli.exe dev plugins/official-projects --query "" --once
           .\target\release\tomoyo-cli.exe dev plugins/official-ssh --query "" --once
+          .\target\release\tomoyo-cli.exe script check --dir templates/script-commands
 
   macos-core-check:
     runs-on: macos-15-intel

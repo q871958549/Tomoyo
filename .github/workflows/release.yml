@@ -51,7 +51,7 @@ jobs:
       - name: Stage Linux x86_64 Tarball, Debian .deb & Manifests
         run: |
           tag="${GITHUB_REF_NAME:-}"
-          case "$tag" in v*) ;; *) tag="v4.1.1" ;; esac
+          case "$tag" in v*) ;; *) tag="v$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)"; [ "$tag" = "v" ] && tag="v4.1.1" ;; esac
           rm -rf dist/out dist/manifests && mkdir -p dist/out dist/manifests
           tgz="dist/out/Tomoyo-${tag}-linux-x86_64.tar.gz"
           deb="dist/out/Tomoyo-${tag}-linux-amd64.deb"
@@ -96,7 +96,7 @@ jobs:
       - name: Stage Linux ARM64 Tarball, Debian .deb & SHA-256
         run: |
           tag="${GITHUB_REF_NAME:-}"
-          case "$tag" in v*) ;; *) tag="v4.1.1" ;; esac
+          case "$tag" in v*) ;; *) tag="v$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)"; [ "$tag" = "v" ] && tag="v4.1.1" ;; esac
           rm -rf dist/out && mkdir -p dist/out
           tgz="dist/out/Tomoyo-${tag}-linux-arm64.tar.gz"
           deb="dist/out/Tomoyo-${tag}-linux-arm64.deb"
@@ -150,7 +150,7 @@ jobs:
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
-          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { "v4.1.1" }
+          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { $wsVer = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value; if ($wsVer) { "v$wsVer" } else { "v4.1.1" } }
           $ver = $tag.TrimStart("v"); $stage = "dist/stage"
           Remove-Item -Recurse -Force $stage, "dist/out", "dist/manifests" -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force -Path $stage, "$stage/assets/fonts", "$stage/assets/plugin-icons", "$stage/registry/shards", "dist/out", "dist/manifests" | Out-Null
@@ -169,6 +169,7 @@ jobs:
             if (Test-Path assets/fonts/*.ttf) { Copy-Item assets/fonts/*.ttf "$stage/assets/fonts/" }
             Copy-Item assets/plugin-icons/*.png "$stage/assets/plugin-icons/"; Copy-Item assets/tomoyo.ico "$stage/assets/"; Copy-Item registry/index.json "$stage/registry/"
             if (Test-Path registry/shards/*.json) { Copy-Item registry/shards/*.json "$stage/registry/shards/" -Force }
+            if (Test-Path templates/script-commands/*) { New-Item -ItemType Directory -Force -Path "$stage/templates/script-commands" | Out-Null; Copy-Item templates/script-commands/* "$stage/templates/script-commands/" -Force }
             foreach ($p in @("example-hello", "example-python", "example-wasm", "example-webview-json", "builtin-ocr", "official-notes", "official-md-editor", "official-translate", "official-capture", "official-clipboard", "official-devtools-wasm", "official-regex-wasm", "official-winlayout", "official-ai", "official-projects", "official-ssh")) {
               New-Item -ItemType Directory -Force -Path "$stage/plugins/$p" | Out-Null
               Get-ChildItem "plugins/$p" -Exclude "target","__pycache__" | Copy-Item -Destination "$stage/plugins/$p" -Recurse -Force
@@ -205,7 +206,7 @@ jobs:
       - name: Compute Windows x64 SHA-256 & Sync Packaging Manifests
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { "v4.1.1" }
+          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { $wsVer = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value; if ($wsVer) { "v$wsVer" } else { "v4.1.1" } }
           $ver = $tag.TrimStart("v")
           $setupPath = "dist/out/Tomoyo-$tag-windows-x64-setup.exe"; $zipPath = "dist/out/Tomoyo-$tag-windows-x64-portable.zip"
           $setupSha = (Get-FileHash $setupPath -Algorithm SHA256).Hash.ToLower()
@@ -240,7 +241,7 @@ jobs:
       - name: Package Windows ARM64 Portable ZIP
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { "v4.1.1" }
+          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { $wsVer = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value; if ($wsVer) { "v$wsVer" } else { "v4.1.1" } }
           $stage = "dist/stage-arm64"
           Remove-Item -Recurse -Force $stage, "dist/out" -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force -Path $stage, "$stage/assets/fonts", "$stage/assets/plugin-icons", "$stage/registry/shards", "dist/out" | Out-Null
@@ -249,6 +250,7 @@ jobs:
           if (Test-Path assets/fonts/*.ttf) { Copy-Item assets/fonts/*.ttf "$stage/assets/fonts/" }
           Copy-Item assets/plugin-icons/*.png "$stage/assets/plugin-icons/"; Copy-Item assets/tomoyo.ico "$stage/assets/"; Copy-Item registry/index.json "$stage/registry/"
           if (Test-Path registry/shards/*.json) { Copy-Item registry/shards/*.json "$stage/registry/shards/" -Force }
+          if (Test-Path templates/script-commands/*) { New-Item -ItemType Directory -Force -Path "$stage/templates/script-commands" | Out-Null; Copy-Item templates/script-commands/* "$stage/templates/script-commands/" -Force }
           foreach ($p in @("example-hello", "example-python", "example-wasm", "example-webview-json", "builtin-ocr", "official-notes", "official-md-editor", "official-translate", "official-capture", "official-clipboard", "official-devtools-wasm", "official-regex-wasm", "official-winlayout", "official-ai", "official-projects", "official-ssh")) {
             New-Item -ItemType Directory -Force -Path "$stage/plugins/$p" | Out-Null
             Get-ChildItem "plugins/$p" -Exclude "target","__pycache__" | Copy-Item -Destination "$stage/plugins/$p" -Recurse -Force
@@ -278,7 +280,7 @@ jobs:
       - name: Compute Windows ARM64 SHA-256
         shell: pwsh
         run: |
-          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { "v4.1.1" }
+          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { $wsVer = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value; if ($wsVer) { "v$wsVer" } else { "v4.1.1" } }
           $zipPath = "dist/out/Tomoyo-$tag-windows-arm64-portable.zip"
           $h = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLower()
           [System.IO.File]::WriteAllText("dist/out/sha256-windows-arm64.txt", "$h  $(Split-Path -Leaf $zipPath)`n", [System.Text.UTF8Encoding]::new($false))

@@ -217,5 +217,21 @@ if (!pkgLinuxSh.includes('tomoyo-icon-transparent.png') || !pkgLinuxSh.includes(
 if (!relYml.includes('gen-linux-tarball.sh "$tag" "x86_64" "$tgz" --verify') || !relYml.includes('gen-linux-tarball.sh "$tag" "arm64" "$tgz" --verify')) {
   fail('.github/workflows/release.yml must package & verify both x86_64 and arm64 tarballs via gen-linux-tarball.sh');
 }
+assertExists('scripts/package-linux-deb.sh');
+if (fs.readFileSync('scripts/package-linux-deb.sh').includes(0x0D)) {
+  fail('scripts/package-linux-deb.sh must use LF line endings');
+}
+if (!relYml.includes('package-linux-deb.sh "$tag" "amd64" "$deb" --verify') || !relYml.includes('package-linux-deb.sh "$tag" "arm64" "$deb" --verify')) {
+  fail('.github/workflows/release.yml must package & verify both amd64 and arm64 .deb archives');
+}
+const scriptTemplatesDir = 'templates/script-commands';
+const scriptTplFiles = fs.existsSync(scriptTemplatesDir)
+  ? fs.readdirSync(scriptTemplatesDir).filter((f) => /\.(sh|py|ps1)$/i.test(f))
+  : [];
+if (scriptTplFiles.length < 8) {
+  fail(`Expected at least 8 curated scripts in ${scriptTemplatesDir}, found ${scriptTplFiles.length}`);
+}
+execFileSync(process.execPath, ['scripts/sync-package-manifests.mjs', '--check'], { stdio: 'pipe' });
+execFileSync(process.execPath, ['scripts/prepare-release.mjs', '--version', '4.2.0', '--dry-run'], { stdio: 'pipe' });
 
-console.log(`[OK] Release readiness & anti-drift verified (v${wsVersion}, ${requiredFiles.length} docs/manifests, ${publicCrates.length} public crates, ${totalShardPlugins} registry plugins across ${regIndex.shards.length} shards, dry-run sync).`);
+console.log(`[OK] Release readiness & anti-drift verified (v${wsVersion}, ${requiredFiles.length} docs/manifests, ${publicCrates.length} public crates, ${totalShardPlugins} registry plugins across ${regIndex.shards.length} shards, ${scriptTplFiles.length} script presets, dry-run sync & v4.2.0 prep).`);

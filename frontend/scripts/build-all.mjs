@@ -17,6 +17,14 @@ const shortCssVarName = (idx) =>
     : `--${ALPHABET[Math.floor(idx / ALPHABET.length) - 1]}${ALPHABET[idx % ALPHABET.length]}`;
 
 const DYN_PREFIXES = ['theme-', 'is-', 't-btn-', 't-input-', 't-select-', 'btn-rescue-', 'wb-'];
+const PROTECTED_CLASS_PREFIXES = ['theme-', 'is-', 't-btn-', 't-input-', 't-select-', 'btn-rescue-', 'wb-'];
+const PROTECTED_CLASSES = new Set([
+  'lucide', 'window-frame', 'scroll', 'subbar', 'store-import-btn', 's-inp', 'cfg-pill', 'hk-pill',
+  'mono', 'mark', 'brand-logo', 'titlebar', 'hit-pop', 'hit-item', 'nav-item', 'nav-badge',
+  'upd-pill', 'toast', 'conflict-bar-btn', 'mchip', 'src-card', 'det-head', 'adv-details',
+  'adv-sum', 'v2-row', 'mod-card', 'store-toolbar', 'web-bar', 'hero-acts', 'log-toolbar',
+  'creator', 'mcp-form', 'sidebar', 'main', 'shell', 't-hk-box', 't-seg-btn', 't-input-wrap',
+]);
 
 function splitTopCssRules(css) {
   const rules = [];
@@ -42,15 +50,15 @@ function splitTopCssRules(css) {
   return rules;
 }
 
-// Prunes unused CSS selectors and shortens internal-only CSS custom properties in self-contained
-// single-file <style> blocks while keeping all JS-referenced variables (--font-ui, --pct) and dynamic classes intact.
+// Prunes unused CSS selectors, shortens internal-only CSS custom properties, and renames
+// provably static-only internal CSS classes inside self-contained single-file HTML bundles.
 function optimizeSingleFileCss(html) {
   const sOpen = html.search(/<style\b[^>]*>/i);
   const sClose = html.indexOf('</style>', sOpen);
   if (sOpen < 0 || sClose <= sOpen) return html;
   const sBodyStart = html.indexOf('>', sOpen) + 1;
   let css = html.slice(sBodyStart, sClose);
-  const outside = html.slice(0, sBodyStart) + html.slice(sClose);
+  let outside = html.slice(0, sBodyStart) + html.slice(sClose);
 
   const usedTokens = new Set(outside.match(/[a-zA-Z_-][a-zA-Z0-9_-]*/g) || []);
   const isClassUsed = (cls) =>
@@ -72,7 +80,6 @@ function optimizeSingleFileCss(html) {
     if (braceIdx < 0) continue;
     const selPart = trimmed.slice(0, braceIdx);
     const bodyPart = trimmed.slice(braceIdx);
-    // Keep any selector that contains `:not(`, `[`, `#` safely if its classes match
     const sels = selPart.split(',').map((s) => s.trim()).filter((sel) => {
       if (!sel) return false;
       const classes = [...sel.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)].map((m) => m[1]);
@@ -108,7 +115,45 @@ function optimizeSingleFileCss(html) {
     if (cand.length < name.length) mapping.set(name, cand);
   }
   if (mapping.size > 0) css = css.replace(/--[a-zA-Z_][a-zA-Z0-9_-]*/g, (tok) => mapping.get(tok) || tok);
-  return html.slice(0, sBodyStart) + css + html.slice(sClose);
+
+  // Shorten static-only CSS classes (never referenced outside class="..." attributes).
+  // Matches double-quoted literal class="a b" only (ignores dynamic template/ternary expressions).
+  const staticClassRe = /\bclass="([a-zA-Z0-9_ -]+)"/g;
+  const nonClassHtml = outside.replace(staticClassRe, '');
+  const nonClassTokens = new Set(nonClassHtml.match(/[a-zA-Z_-][a-zA-Z0-9_-]*/g) || []);
+  const clsCounts = new Map();
+  for (const m of css.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)) {
+    const cls = m[1];
+    if (cls.length < 4 || PROTECTED_CLASSES.has(cls) || PROTECTED_CLASS_PREFIXES.some((p) => cls.startsWith(p))) continue;
+    if (nonClassTokens.has(cls)) continue;
+    clsCounts.set(cls, (clsCounts.get(cls) || 0) + 1);
+  }
+  for (const m of outside.matchAll(staticClassRe)) {
+    for (const tok of m[1].split(/\s+/)) {
+      if (clsCounts.has(tok)) clsCounts.set(tok, clsCounts.get(tok) + 1);
+    }
+  }
+  const taken = new Set([...usedTokens, ...(css.match(/[a-zA-Z_-][a-zA-Z0-9_-]*/g) || [])]);
+  const clsMap = new Map();
+  const shortClassName = (i) =>
+    i < ALPHABET.length ? ALPHABET[i] : `${ALPHABET[Math.floor(i / ALPHABET.length) - 1]}${(i % ALPHABET.length).toString(36)}`;
+  let cSlot = 0;
+  for (const [cls, count] of [...clsCounts.entries()].sort((a, b) => (b[0].length - 1) * b[1] - (a[0].length - 1) * a[1])) {
+    if (count < 2) continue;
+    let cand = shortClassName(cSlot++);
+    while (taken.has(cand)) cand = shortClassName(cSlot++);
+    if (cand.length < cls.length) { clsMap.set(cls, cand); taken.add(cand); }
+  }
+  if (clsMap.size > 0) {
+    css = css.replace(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)(?![a-zA-Z0-9_-])/g, (full, name) => (clsMap.has(name) ? `.${clsMap.get(name)}` : full));
+    outside = outside.replace(staticClassRe, (_, val) => {
+      const next = val.split(/\s+/).map((tok) => clsMap.get(tok) || tok).join(' ');
+      return `class="${next}"`;
+    });
+  }
+  const sIns = outside.indexOf('</style>');
+  if (sIns < 0) throw new Error('Lost </style> tag during CSS optimization');
+  return outside.slice(0, sIns) + css + outside.slice(sIns);
 }
 
 const viteBin = path.join(root, 'node_modules', 'vite', 'bin', 'vite.js');
@@ -133,7 +178,7 @@ for (const { entry, outFile } of targets) {
   const closeIdx = html.lastIndexOf('</script>');
   if (openIdx >= 0 && closeIdx > openIdx) {
     const openEnd = html.indexOf('>', openIdx) + 1;
-    const js = html.slice(openEnd, closeIdx);
+    const js = html.slice(openEnd, closeIdx).replace(/https:\/\/svelte\.dev\/e\/[a-z0-9_]+/g, 'svelte_err');
     const withoutScript = (html.slice(0, openIdx) + html.slice(closeIdx + '</script>'.length)).replace(/\r\n?/g, '\n');
     if (withoutScript.includes('\r')) throw new Error(`Unexpected CR byte in HTML shell for ${entry}`);
     html = withoutScript.replace('</body>', () => `<script>${js}</script>\n</body>`);

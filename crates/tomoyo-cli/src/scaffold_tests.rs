@@ -91,5 +91,5 @@ fn scaffolds_and_validates_single_file_script_commands() {
 fn bundled_sample_script_templates_pass_script_check() {
     let repo_samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/script-commands");
     let checked = check_script_dir(&repo_samples).expect("templates/script-commands must pass check");
-    assert_eq!(checked.len(), 3);
+    assert_eq!(checked.len(), 8);
 }

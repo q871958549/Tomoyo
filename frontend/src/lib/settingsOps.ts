@@ -3,7 +3,7 @@ import type { Lang } from './i18n';
 import type { StoreItem, StorePageMeta, StoreQueryParams } from '../apps/settings/StoreTab.svelte';
 import type {
   CaptureToolHotkeys, ConfigSnapshotInfo, HotkeyAuditReport, HotkeyHealthReport, LiveProbeResult,
-  McpProbeResult, McpServerEntry, PluginEntry, SecretsStatus, SettingsInitPayload, SnippetEntry,
+  McpProbeResult, McpServerEntry, PluginEntry, ScriptCommandEntry, ScriptPresetEntry, SecretsStatus, SettingsInitPayload, SnippetEntry,
   SyncDiffPreview, TomoyoConfig, UpdateStatus, WorkflowDef,
 } from './types';
 
@@ -98,7 +98,7 @@ export function resolveInitialRoutePlan(route: string, plugins: PluginEntry[], l
     return {
       tab,
       subSearch: tab === 'search' ? (target === 'web' ? 'web' : 'indexing') : undefined,
-      subFlows: tab === 'flows' ? (target === 'snippets' ? 'snippets' : target === 'mcp' ? 'mcp' : 'flows') : undefined,
+      subFlows: tab === 'flows' ? (target === 'snippets' ? 'snippets' : target === 'mcp' ? 'mcp' : target === 'scripts' ? 'scripts' : 'flows') : undefined,
     };
   }
   return null;
@@ -121,6 +121,9 @@ export interface SettingsRuntimeState {
   mcpServers: McpServerEntry[];
   probingMcp: string;
   mcpProbe: McpProbeResult | null;
+  scripts: ScriptCommandEntry[];
+  scriptPresets: ScriptPresetEntry[];
+  scriptsDir: string;
   dryRes: Record<string, unknown> | null;
   secretsStatus: SecretsStatus;
   hotkeyHealth: HotkeyHealthReport;
@@ -159,7 +162,8 @@ export function createSettingsState(init: SettingsInitPayload): SettingsRuntimeS
     syncOpen: false, syncLoading: false, syncPreview: null, syncSnapshots: [], restoringSnap: '',
     systemFonts: init.system_fonts || [], configPath: init.config_path || '',
     plugins: init.plugins, flows: init.flows || [], snippets: init.snippets || [],
-    mcpServers: init.mcp_servers || [], probingMcp: '', mcpProbe: null, dryRes: null,
+    mcpServers: init.mcp_servers || [], probingMcp: '', mcpProbe: null,
+    scripts: init.scripts || [], scriptPresets: init.script_presets || [], scriptsDir: init.scripts_dir || '', dryRes: null,
     secretsStatus: init.secrets_status, hotkeyHealth: init.hotkey_health || {},
     toastMsg: '', toastWarn: false, folderErr: '',
     hotkeyAudit: null, auditingHotkeys: false, probingSpec: '', probeResult: null,
@@ -285,6 +289,11 @@ export function dispatchSettingsHostEvent(data: Record<string, unknown>, st: Set
   } else if (ev === 'mcp_servers_saved') {
     if (data.ok && Array.isArray(data.servers)) st.mcpServers = data.servers as McpServerEntry[];
     toastRes();
+  } else if (ev === 'scripts_updated') {
+    if (Array.isArray(data.scripts)) st.scripts = data.scripts as ScriptCommandEntry[];
+    if (Array.isArray(data.presets)) st.scriptPresets = data.presets as ScriptPresetEntry[];
+    if (typeof data.scripts_dir === 'string') st.scriptsDir = data.scripts_dir;
+    if (data.message) toastRes();
   } else if (ev === 'mcp_probe_result') {
     st.probingMcp = '';
     st.mcpProbe = data as unknown as McpProbeResult;

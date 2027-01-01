@@ -155,3 +155,48 @@ pub(crate) fn handle_open_logs_dir() -> HostAction {
     shell_open(&dir.to_string_lossy());
     HostAction::default()
 }
+
+pub(crate) fn handle_terminate_conflict(pid: u32, process_name: String) -> HostAction {
+    #[cfg(windows)]
+    let res = crate::hotkey_doctor::terminate_conflict_process(pid, &process_name);
+    #[cfg(target_os = "linux")]
+    let res = crate::linux_hotkeys::terminate_conflict_process(pid, &process_name);
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let res: Result<String, String> = Err(format!("Unsupported platform ({pid} {process_name})"));
+    let (ok, msg) = match res {
+        Ok(m) => (true, m),
+        Err(e) => (false, e),
+    };
+    let reply = serde_json::json!({
+        "event": "conflict_process_terminated",
+        "ok": ok, "pid": pid, "process_name": process_name, "message": msg
+    })
+    .to_string();
+    HostAction { reply_json: Some(reply), async_audit_hotkeys: ok, ..Default::default() }
+}
+
+pub(crate) fn handle_reveal_path(path: String) -> HostAction {
+    #[cfg(windows)]
+    crate::hotkey_doctor::reveal_file_in_explorer(&path);
+    #[cfg(target_os = "linux")]
+    if !tomoyo_core::linux_sys::dbus_reveal_file(&path) {
+        let fallback = std::path::Path::new(&path)
+            .parent()
+            .and_then(|p| p.to_str())
+            .unwrap_or(&path);
+        shell_open(fallback);
+    }
+    let _ = path;
+    HostAction::default()
+}
+
+pub(crate) fn handle_scripts_mutation(
+    res: Result<String, String>,
+    notify_hwnd: Option<isize>,
+) -> HostAction {
+    let (reply, ok) = crate::scripts_ops::scripts_updated_reply(&crate::scripts_ops::scripts_dir(), res);
+    if ok && (notify_hwnd.is_some() || cfg!(target_os = "linux")) {
+        notify_parent_reload(notify_hwnd.unwrap_or(0), true);
+    }
+    HostAction { reply_json: Some(reply), ..Default::default() }
+}

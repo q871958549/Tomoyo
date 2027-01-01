@@ -46,6 +46,11 @@ if [ -d "$REPO_ROOT/registry/shards" ]; then
 fi
 install -Dm644 "$REPO_ROOT/packaging/linux/tomoyo.desktop" "$REPO_ROOT/packaging/linux/PKGBUILD" "$STAGE/packaging/linux/"
 install -Dm755 "$REPO_ROOT/scripts/install-local.sh" "$REPO_ROOT/scripts/uninstall-local.sh" "$STAGE/scripts/"
+if [ -d "$REPO_ROOT/templates/script-commands" ]; then
+  mkdir -p "$STAGE/templates/script-commands"
+  install -Dm644 "$REPO_ROOT"/templates/script-commands/*.sh "$REPO_ROOT"/templates/script-commands/*.py "$REPO_ROOT"/templates/script-commands/*.ps1 "$STAGE/templates/script-commands/"
+  chmod 0755 "$STAGE"/templates/script-commands/*.sh "$STAGE"/templates/script-commands/*.py
+fi
 
 PLUGINS=(
   example-hello example-python example-wasm example-webview-json

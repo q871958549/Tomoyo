@@ -116,6 +116,10 @@ if [ -d "$REPO_ROOT/registry/shards" ]; then
   mkdir -p "$STAGE/usr/share/tomoyo/registry/shards"
   install -Dm644 "$REPO_ROOT"/registry/shards/*.json "$STAGE/usr/share/tomoyo/registry/shards/"
 fi
+if [ -d "$REPO_ROOT/templates/script-commands" ]; then
+  mkdir -p "$STAGE/usr/share/tomoyo/templates/script-commands"
+  install -Dm644 "$REPO_ROOT"/templates/script-commands/* "$STAGE/usr/share/tomoyo/templates/script-commands/"
+fi
 
 for p in "${PLUGINS[@]}"; do
   mkdir -p "$STAGE/usr/share/tomoyo/plugins/$p"
