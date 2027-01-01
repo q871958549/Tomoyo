@@ -1,6 +1,11 @@
 //! Linux Wayland/X11 backend adapter (XDG `.desktop` parser, `fd`/`locate` search & `xdg-open`).
 
 pub mod scale;
+pub use scale::{
+    clamp_super_panel_to_monitors, clamp_window_to_monitor_workarea,
+    map_mixed_dpi_point_to_logical, physical_surface_size, resolve_linux_display_scale,
+    select_target_monitor, MonitorWorkarea,
+};
 
 use std::path::Path;
 use tomoyo_ui_shared::{DiscoveredDesktopApp, PlatformBackend};

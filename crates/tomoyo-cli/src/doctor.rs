@@ -1,11 +1,18 @@
 //! Environment, plugin integrity & multi-registry mirror diagnostics (`tomoyo-cli doctor`).
 
+#[path = "doctor_compositor.rs"]
+pub(crate) mod doctor_compositor;
+
 use std::path::Path;
 use std::time::Instant;
 use tomoyo_core::{TomoyoConfig, CURRENT_VERSION};
 use tomoyo_plugin_host::{default_plugin_dirs, PluginHost};
 
-pub(crate) fn cmd_doctor(_args: &[String]) -> i32 {
+pub(crate) fn cmd_doctor(args: &[String]) -> i32 {
+    run_doctor(args)
+}
+
+pub(crate) fn run_doctor(_args: &[String]) -> i32 {
     println!("=== Tomoyo Ecosystem Doctor (v{CURRENT_VERSION}) ===");
     let mut warnings = 0usize;
     let mut failures = 0usize;
@@ -76,12 +83,7 @@ pub(crate) fn cmd_doctor(_args: &[String]) -> i32 {
         }
     }
 
-    #[cfg(target_os = "linux")]
-    {
-        probe_wayland_portal();
-        crate::doctor_assets::probe_linux_compositor_stack();
-    }
-
+    doctor_compositor::probe_desktop_environment(&mut warnings);
     crate::doctor_assets::probe_plaintext_asset_schemas(&mut warnings);
     probe_local_governance(&mut warnings);
 
@@ -148,30 +150,69 @@ fn probe_local_governance(warnings: &mut usize) {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn probe_wayland_portal() {
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
-        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland"));
-    if !wayland {
-        return;
-    }
-    println!("\n--- Wayland GlobalShortcuts Portal ---");
-    let out = std::process::Command::new("gdbus")
-        .args([
-            "call", "--session",
-            "--dest", "org.freedesktop.portal.Desktop",
-            "--object-path", "/org/freedesktop/portal/desktop",
-            "--method", "org.freedesktop.DBus.Properties.Get",
-            "org.freedesktop.portal.GlobalShortcuts", "version",
-        ])
-        .output();
-    match out {
-        Ok(o) if o.status.success() => {
-            let ver = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            println!("  [OK]   org.freedesktop.portal.GlobalShortcuts ready ({ver})");
-        }
-        _ => {
-            println!("  [INFO] GlobalShortcuts portal inactive (Tomoyo falls back to KGlobalAccel / XWayland)");
-        }
+#[cfg(test)]
+mod tests {
+    use super::doctor_compositor::*;
+
+    #[test]
+    fn diagnoses_compositors_portals_ocr_headless_ci_and_mixed_dpi_scale_env() {
+        // 1. Headless CI passes deterministically with zero warnings on session/portals/pipewire.
+        let headless = DesktopHealthInput {
+            tesseract_langs: Some(vec!["eng".into()]),
+            ..Default::default()
+        };
+        let lines = evaluate_desktop_health(&headless);
+        assert!(lines.iter().all(|l| l.level != DiagLevel::Warn));
+        assert!(lines[0].message.contains("Headless / CI"));
+
+        // 2. Niri & COSMIC Wayland classification + missing portal/PipeWire remediation.
+        let niri_inp = DesktopHealthInput {
+            wayland_display: Some("wayland-1".into()),
+            wayland_socket_ok: true,
+            niri_sock: Some("/run/user/1000/niri.sock".into()),
+            gdk_scale: Some("2".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            classify_session_and_compositor(&niri_inp),
+            (SessionKind::Wayland, DetectedCompositor::Niri)
+        );
+        let niri_lines = evaluate_desktop_health(&niri_inp);
+        assert!(niri_lines.iter().any(|l| l.level == DiagLevel::Warn && l.message.contains("Portals incomplete")));
+        assert!(niri_lines.iter().any(|l| l.level == DiagLevel::Warn && l.message.contains("PipeWire")));
+        assert!(niri_lines.iter().any(|l| l.level == DiagLevel::Warn && l.message.contains("neither `tesseract`")));
+        assert!(niri_lines.iter().any(|l| l.level == DiagLevel::Warn && l.message.contains("global scale override active on Wayland")));
+
+        // 3. COSMIC healthy session with portals, PipeWire, and PP-OCRv4 + Tesseract.
+        let cosmic_ok = DesktopHealthInput {
+            wayland_display: Some("wayland-0".into()),
+            wayland_socket_ok: true,
+            cosmic_sock: Some("/run/user/1000/cosmic.sock".into()),
+            portals: PortalProbe {
+                bus_available: true,
+                portal_daemon_owned: true,
+                kglobalaccel_owned: false,
+                screenshot_ver: Some("v2".into()),
+                screencast_ver: Some("v5".into()),
+                global_shortcuts_ver: Some("v1".into()),
+            },
+            pipewire_socket: Some("/run/user/1000/pipewire-0".into()),
+            onnxruntime_path: Some("/usr/lib/libonnxruntime.so".into()),
+            ppocr_models_ready: true,
+            tesseract_langs: Some(vec!["eng".into(), "chi_sim".into()]),
+            ..Default::default()
+        };
+        assert_eq!(
+            classify_session_and_compositor(&cosmic_ok),
+            (SessionKind::Wayland, DetectedCompositor::Cosmic)
+        );
+        let cosmic_lines = evaluate_desktop_health(&cosmic_ok);
+        assert!(cosmic_lines.iter().all(|l| l.level != DiagLevel::Warn));
+        assert!(cosmic_lines[0].message.contains("COSMIC"));
+
+        // 4. Fractional GDK_SCALE & valid X11 mixed-DPI pairing.
+        assert_eq!(evaluate_scale_env(SessionKind::X11, Some("1.5"), None, None).level, DiagLevel::Warn);
+        assert_eq!(evaluate_scale_env(SessionKind::X11, Some("2"), Some("1.5"), None).level, DiagLevel::Warn);
+        assert_eq!(evaluate_scale_env(SessionKind::X11, Some("2"), Some("0.75"), None).level, DiagLevel::Ok);
     }
 }

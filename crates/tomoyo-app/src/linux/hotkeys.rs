@@ -198,6 +198,8 @@ impl HotkeyManager {
                 pin: HotkeySlotStatus { disabled: true, ..Default::default() },
                 ocr: HotkeySlotStatus { disabled: true, ..Default::default() },
                 record: HotkeySlotStatus { disabled: true, ..Default::default() },
+                super_panel: HotkeySlotStatus { disabled: true, ..Default::default() },
+                local_toggle: HotkeySlotStatus { disabled: true, ..Default::default() },
                 plugins: Default::default(),
                 updated_at_unix: std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

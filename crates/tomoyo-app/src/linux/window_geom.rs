@@ -1,4 +1,4 @@
-//! Linux window geometry tracking, 250 ms debounced persistence, divider hit-testing & reset.
+//! Linux window geometry tracking, mixed-DPI workarea clamping, 250 ms debounced persistence & reset.
 
 use crate::linux::shell_state::{with_current_core, AppCore};
 use crate::linux::{
@@ -14,8 +14,53 @@ use std::ffi::{c_int, c_void};
 use std::time::Instant;
 use tomoyo_core::TomoyoConfig;
 
+const WORKAREA_MARGIN_DIP: i32 = 8;
+
 unsafe extern "C" {
     fn tomoyo_linux_ui_display_scale(a: *mut c_void) -> f64;
+}
+
+/// Logical monitor workarea `(x, y, width, height)` and per-output effective scale factor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct MonitorWorkarea {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub scale: f32,
+}
+
+impl MonitorWorkarea {
+    pub(crate) fn new(x: i32, y: i32, width: i32, height: i32, scale: f32) -> Self {
+        let eff = if scale.is_finite() { scale.clamp(1.0, 4.0) } else { 1.0 };
+        Self { x, y, width: width.max(1), height: height.max(1), scale: eff }
+    }
+}
+
+/// Clamps `(x, y, w, h)` in logical DIPs strictly within `work` with `margin_dip` safe padding
+/// so mixed-DPI (`1.0x` + `1.5x`/`2.0x`) launcher and popup placement never clips or drifts off-screen.
+pub(crate) fn clamp_window_to_monitor_workarea(
+    work: MonitorWorkarea,
+    desired_pos: Option<(i32, i32)>,
+    desired_w: i32,
+    desired_h: i32,
+    margin_dip: i32,
+) -> (i32, i32, i32, i32) {
+    let sw = work.width.max(1);
+    let sh = work.height.max(1);
+    let mx = margin_dip.max(0).min((sw - 1).max(0) / 2);
+    let my = margin_dip.max(0).min((sh - 1).max(0) / 2);
+    let w = desired_w.max(1).min((sw - mx * 2).max(1));
+    let h = desired_h.max(1).min((sh - my * 2).max(1));
+    let min_x = work.x.saturating_add(mx);
+    let min_y = work.y.saturating_add(my);
+    let max_x = work.x.saturating_add(sw - mx - w).max(min_x);
+    let max_y = work.y.saturating_add(sh - my - h).max(min_y);
+    let (rx, ry) = match desired_pos {
+        Some((cx, cy)) => (cx, cy),
+        None => (work.x.saturating_add((sw - w) / 2), work.y.saturating_add((sh / 5).max(80))),
+    };
+    (rx.clamp(min_x, max_x), ry.clamp(min_y, max_y), w, h)
 }
 
 impl AppCore {
@@ -54,24 +99,31 @@ impl AppCore {
         changed
     }
 
-    pub(super) fn compute_show_geometry(&mut self) -> (i32, i32, i32, i32) {
+    fn current_monitor_workarea(&mut self) -> MonitorWorkarea {
         self.refresh_dpi_scale();
-        let (mut sx, mut sy, mut sw, mut sh, mut _sc) = (0, 0, 1920, 1080, 1);
+        let (mut sx, mut sy, mut sw, mut sh, mut sc) = (0, 0, 1920, 1080, 1);
         if !self.ui.is_null() {
             unsafe {
-                tomoyo_linux_ui_screen_info(self.ui, &mut sx, &mut sy, &mut sw, &mut sh, &mut _sc);
+                tomoyo_linux_ui_screen_info(self.ui, &mut sx, &mut sy, &mut sw, &mut sh, &mut sc);
             }
         }
-        let w = self.desired_width_dip();
-        let h = self.desired_height_dip();
+        let eff_scale = if self.dpi_scale > 1.05 { self.dpi_scale } else { (sc.max(1) as f32).clamp(1.0, 4.0) };
+        self.dpi_scale = eff_scale;
+        MonitorWorkarea::new(sx, sy, sw, sh, eff_scale)
+    }
+
+    pub(super) fn compute_show_geometry(&mut self) -> (i32, i32, i32, i32) {
+        let work = self.current_monitor_workarea();
+        let desired_w = self.desired_width_dip();
+        let desired_h = self.desired_height_dip();
+        let (x, y, w, h) = clamp_window_to_monitor_workarea(
+            work,
+            self.custom_pos,
+            desired_w,
+            desired_h,
+            WORKAREA_MARGIN_DIP,
+        );
         self.last_applied_height_dip = h;
-        let (x, y) = match self.custom_pos {
-            Some((cx, cy)) => (
-                cx.clamp(sx, (sx + sw - w).max(sx)),
-                cy.clamp(sy, (sy + sh - h).max(sy)),
-            ),
-            None => (sx + (sw - w) / 2, sy + (sh / 5).max(80)),
-        };
         (x, y, w, h)
     }
 
@@ -115,17 +167,11 @@ impl AppCore {
         let row_h = self.typography.row_height_dip().max(1);
         let max_by_h = ((self.desired_height_dip() - HEADER_HEIGHT_DIP - 4 - FOOTER_HEIGHT_DIP).max(0)
             / row_h) as usize;
-        if max_by_h == 0 {
-            1
-        } else {
-            self.max_visible_rows.max(1).min(max_by_h)
-        }
+        if max_by_h == 0 { 1 } else { self.max_visible_rows.max(1).min(max_by_h) }
     }
 
     pub(super) fn is_over_preview_divider(&self, x_dip: f32, y_dip: f32) -> bool {
-        if !self.is_preview_visible() {
-            return false;
-        }
+        if !self.is_preview_visible() { return false; }
         let w_dip = self.desired_width_dip() as f32;
         let h_dip = self.desired_height_dip() as f32;
         let (lx0, lx1) = self.list_bounds_dip(w_dip);
@@ -135,8 +181,7 @@ impl AppCore {
         {
             return false;
         }
-        let dx = x_dip - lx1;
-        (-3.5..=5.0).contains(&dx)
+        (-3.5..=5.0).contains(&(x_dip - lx1))
     }
 
     fn apply_resized_dims(&mut self, w: i32, h: i32) {
@@ -147,8 +192,7 @@ impl AppCore {
         if self.last_applied_height_dip > 0 && nh != self.last_applied_height_dip {
             self.custom_height_dip = Some(nh);
             let avail_h = (nh - min_h - 8).max(0);
-            self.max_visible_rows =
-                (avail_h / self.typography.row_height_dip()).clamp(4, 18) as usize;
+            self.max_visible_rows = (avail_h / self.typography.row_height_dip()).clamp(4, 18) as usize;
         }
         self.last_applied_height_dip = nh;
         let max_off = self.results.len().saturating_sub(self.visible_row_capacity());
@@ -227,18 +271,14 @@ impl AppCore {
             let _ = cfg.save();
         }
         unsafe { tomoyo_kwin_pos_update_target(self.kwin_pos, 0, 0, 0); }
-        let w = self.desired_width_dip();
-        let h = self.desired_height_dip();
-        self.last_applied_height_dip = h;
+        let desired_w = self.desired_width_dip();
+        let desired_h = self.desired_height_dip();
+        self.last_applied_height_dip = desired_h;
         if !self.ui.is_null() && self.is_visible() {
-            self.refresh_dpi_scale();
+            let work = self.current_monitor_workarea();
+            let (x, y, w, h) = clamp_window_to_monitor_workarea(work, None, desired_w, desired_h, WORKAREA_MARGIN_DIP);
+            self.last_applied_height_dip = h;
             if unsafe { tomoyo_linux_ui_is_wayland() } == 0 {
-                let (mut sx, mut sy, mut sw, mut sh, mut _sc) = (0, 0, 1920, 1080, 1);
-                unsafe {
-                    tomoyo_linux_ui_screen_info(self.ui, &mut sx, &mut sy, &mut sw, &mut sh, &mut _sc);
-                }
-                let x = sx + (sw - w) / 2;
-                let y = sy + (sh / 5).max(80);
                 unsafe { tomoyo_linux_ui_show(self.ui, x, y, w, h); }
             } else {
                 unsafe { tomoyo_linux_ui_resize(self.ui, w, h); }
@@ -255,6 +295,7 @@ impl AppCore {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::linux::AppShell;
     use std::sync::{Arc, RwLock};
     use tomoyo_core::{FrecencyStore, PrivateFonts, QueryRouter, TomoyoConfig, UpdateManager};
@@ -301,5 +342,26 @@ mod tests {
             assert_eq!(c.visible_row_capacity(), 9);
             c.cancel_geom_save_timer();
         }
+    }
+
+    #[test]
+    fn clamps_mixed_dpi_monitors_and_prevents_bottom_or_seam_clipping() {
+        let secondary_fractional = MonitorWorkarea::new(1920, 0, 2560, 1400, 1.5);
+        // Saved off-screen X/Y from unplugged 3rd monitor clamps inside secondary 1.5x workarea.
+        let (x, y, w, h) = clamp_window_to_monitor_workarea(
+            secondary_fractional,
+            Some((4900, -120)),
+            920,
+            560,
+            WORKAREA_MARGIN_DIP,
+        );
+        assert_eq!((x, y, w, h), (1920 + 2560 - 8 - 920, 8, 920, 560));
+
+        // 2.0x laptop screen with 1280x660 logical workarea clamps oversized width/height & bottom Y.
+        let laptop_2x = MonitorWorkarea::new(0, 0, 1280, 660, 2.0);
+        let (lx, ly, lw, lh) = clamp_window_to_monitor_workarea(laptop_2x, None, 1340, 600, WORKAREA_MARGIN_DIP);
+        assert_eq!((lw, lh), (1264, 600));
+        assert_eq!(lx, 8);
+        assert!(ly + lh <= 660 - WORKAREA_MARGIN_DIP);
     }
 }

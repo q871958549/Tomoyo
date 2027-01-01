@@ -89,41 +89,6 @@ pub(crate) fn probe_plaintext_asset_schemas(warnings: &mut usize) {
     }
 }
 
-#[cfg(target_os = "linux")]
-pub(crate) fn probe_linux_compositor_stack() {
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
-        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland"));
-    let hypr = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok().filter(|s| !s.is_empty());
-    let sway = std::env::var("SWAYSOCK").ok().filter(|s| !s.is_empty());
-    let desk = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-    let comp = if !wayland {
-        "X11"
-    } else if hypr.is_some() {
-        "Hyprland"
-    } else if sway.is_some() {
-        "Sway"
-    } else if desk.to_ascii_lowercase().contains("kde") {
-        "KDE Plasma Wayland"
-    } else if desk.to_ascii_lowercase().contains("gnome") {
-        "GNOME Wayland"
-    } else {
-        "Wayland (other)"
-    };
-    println!("\n--- Linux Multi-Compositor Readiness ---");
-    println!("  [OK]   Detected desktop/compositor: {comp}");
-    let has_tool = |bin: &str| {
-        std::env::var_os("PATH")
-            .map(|p| std::env::split_paths(&p).any(|d| d.join(bin).is_file()))
-            .unwrap_or(false)
-    };
-    let tools = ["wl-copy", "wl-paste", "hyprctl", "swaymsg", "kdotool"];
-    let ready: Vec<&str> = tools.into_iter().filter(|b| has_tool(b)).collect();
-    println!(
-        "  [INFO] Available compositor helpers: {}",
-        if ready.is_empty() { "builtin GTK/GDK/Portal only".into() } else { ready.join(", ") }
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
