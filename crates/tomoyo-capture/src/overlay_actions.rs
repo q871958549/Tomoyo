@@ -14,7 +14,7 @@ use crate::overlay_text_editor::TIMER_TEXT_CARET;
 use crate::save_dialog::prompt_save_image_path;
 use crate::screen::ScreenRect;
 use crate::win_record::{RecAudio, RecFormat, RecordRequest};
-use tomoyo_core::TomoyoConfig;
+use tomoyo_core::CaptureRuntimePrefs;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
@@ -262,12 +262,9 @@ impl OverlayState {
             ToolbarCmd::RecStart => {
                 if let Some(s) = self.sel.filter(|r| r.is_valid()) {
                     let r = s.clamp_to(self.snap.width, self.snap.height);
-                    let mut cfg = TomoyoConfig::load_or_create();
-                    cfg.capture.record_format = if self.rec_is_gif { "gif" } else { "mp4" }.into();
-                    cfg.capture.record_fps = self.rec_fps;
-                    cfg.capture.record_audio = match self.rec_audio { 1 => "system", 2 => "mic", 3 => "both", _ => "none" }.into();
-                    cfg.capture.record_cursor = self.rec_cursor;
-                    let _ = cfg.save();
+                    let fmt = if self.rec_is_gif { "gif" } else { "mp4" };
+                    let aud = match self.rec_audio { 1 => "system", 2 => "mic", 3 => "both", _ => "none" };
+                    let _ = CaptureRuntimePrefs::save_record_prefs(fmt, self.rec_fps, aud, self.rec_cursor);
                     self.outcome = Some(CaptureOutcome::Record(RecordRequest {
                         screen_x: self.snap.origin_x + r.x,
                         screen_y: self.snap.origin_y + r.y,

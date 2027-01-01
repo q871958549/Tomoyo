@@ -57,7 +57,14 @@ fn compile_linux_cap(out_dir: &Path) {
         "-Werror",
     ];
     if is_release {
-        c_flags.extend(["-ffunction-sections", "-fdata-sections", "-fno-asynchronous-unwind-tables"]);
+        c_flags.extend([
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-fno-asynchronous-unwind-tables",
+            "-fno-unwind-tables",
+        ]);
+        println!("cargo:rustc-link-arg-bin=tomoyo-capture=-Wl,--gc-sections");
+        println!("cargo:rustc-link-arg-bin=tomoyo-capture=-Wl,--as-needed");
     }
     let mut objs = Vec::new();
     for (src, name) in [

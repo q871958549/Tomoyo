@@ -186,8 +186,8 @@ fn run_windows_main() {
     }
 
     if args.iter().any(|a| a == "--pin-clipboard") {
-        let cfg = tomoyo_core::TomoyoConfig::load_or_create();
-        if let Some(p) = read_latest_clipboard_for_pin(&cfg.theme) {
+        let theme = tomoyo_core::CaptureRuntimePrefs::load().theme;
+        if let Some(p) = read_latest_clipboard_for_pin(&theme) {
             let _ = run_pin_window_with_boxes(p.width, p.height, p.bgra, i32::MIN, i32::MIN, p.source_text, p.text_boxes);
         }
         return;
@@ -195,9 +195,9 @@ fn run_windows_main() {
 
     if let Some(pos) = args.iter().position(|a| a == "--pin-text") {
         if let Some(txt) = args.get(pos + 1).map(|s| s.trim()).filter(|s| !s.is_empty()) {
-            let cfg = tomoyo_core::TomoyoConfig::load_or_create();
+            let theme = tomoyo_core::CaptureRuntimePrefs::load().theme;
             let scale = pin_clipboard::active_cursor_dpi_scale();
-            if let Some(p) = render_text_or_color_pin_card(txt, &cfg.theme, scale) {
+            if let Some(p) = render_text_or_color_pin_card(txt, &theme, scale) {
                 let _ = run_pin_window_with_boxes(p.width, p.height, p.bgra, i32::MIN, i32::MIN, p.source_text, p.text_boxes);
             }
         }
@@ -293,8 +293,8 @@ fn run_windows_main() {
     }
 
     if args.iter().any(|a| a == "--pin-clipboard") {
-        let cfg = tomoyo_core::TomoyoConfig::load_or_create();
-        if let Some(p) = read_latest_clipboard_for_pin(&cfg.theme) {
+        let theme = tomoyo_core::CaptureRuntimePrefs::load().theme;
+        if let Some(p) = read_latest_clipboard_for_pin(&theme) {
             linux_pin::run_pin_window_with_boxes(p.width, p.height, p.bgra, i32::MIN, i32::MIN, p.source_text, p.text_boxes);
         }
         return;
@@ -303,9 +303,9 @@ fn run_windows_main() {
     if let Some(pos) = args.iter().position(|a| a == "--pin-text")
         && let Some(txt) = args.get(pos + 1).map(|s| s.trim()).filter(|s| !s.is_empty())
     {
-        let cfg = tomoyo_core::TomoyoConfig::load_or_create();
+        let theme = tomoyo_core::CaptureRuntimePrefs::load().theme;
         let scale = linux_pin::active_monitor_metrics().4;
-        if let Some(p) = render_text_or_color_pin_card(txt, &cfg.theme, scale) {
+        if let Some(p) = render_text_or_color_pin_card(txt, &theme, scale) {
             linux_pin::run_pin_window_with_boxes(p.width, p.height, p.bgra, i32::MIN, i32::MIN, p.source_text, p.text_boxes);
         }
         return;

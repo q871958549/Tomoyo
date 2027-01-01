@@ -11,7 +11,7 @@ use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::time::Instant;
-use tomoyo_core::TomoyoConfig;
+use tomoyo_core::CaptureRuntimePrefs;
 
 #[repr(C)]
 struct TomoyoCapTextBox {
@@ -345,24 +345,23 @@ pub fn run_pin_window_with_boxes(
     width: u32, height: u32, bgra: Vec<u8>, sx: i32, sy: i32,
     source_text: Option<String>, text_boxes: Vec<OcrWordBox>,
 ) {
-    run_pin_window_inner(width, height, bgra, sx, sy, source_text, text_boxes, None);
+    run_pin_window_inner((width, height), bgra, (sx, sy), source_text, text_boxes, None);
 }
 
 pub fn run_restored_pin_window(snap: crate::pin_history::RestoredPin) {
     let boxes = snap.meta.text_boxes.iter().cloned().map(OcrWordBox::from).collect();
     run_pin_window_inner(
-        snap.meta.width, snap.meta.height, snap.bgra,
-        snap.meta.win_x, snap.meta.win_y, snap.meta.source_text.clone(), boxes, Some(snap.meta),
+        (snap.meta.width, snap.meta.height), snap.bgra,
+        (snap.meta.win_x, snap.meta.win_y), snap.meta.source_text.clone(), boxes, Some(snap.meta),
     );
 }
 
 fn run_pin_window_inner(
-    width: u32, height: u32, bgra: Vec<u8>, sx: i32, sy: i32,
+    (width, height): (u32, u32), bgra: Vec<u8>, (sx, sy): (i32, i32),
     source_text: Option<String>, text_boxes: Vec<OcrWordBox>,
     restore: Option<crate::pin_history::ClosedPinMeta>,
 ) {
-    let cfg = TomoyoConfig::load_or_create();
-    let cap = cfg.capture.with_plugin_overrides(cfg.plugin_settings.get(tomoyo_core::PLUGIN_CAPTURE));
+    let cap = CaptureRuntimePrefs::load().capture;
     let (mx, my, mw, mh, _mscale) = active_monitor_metrics();
     let (init_scale, lw, lh, cx, cy, vx, vy, is_long_initial, init_op) = if let Some(ref m) = restore {
         let (rw, rh) = (m.win_w.max(48), m.win_h.max(32));

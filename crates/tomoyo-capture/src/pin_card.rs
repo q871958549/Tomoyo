@@ -6,16 +6,16 @@
 use crate::pin_clipboard::PinPayload;
 use std::sync::OnceLock;
 use tomoyo_core::dwrite::{create_dwrite_font, draw_multiline, draw_text, measure_text, DWriteAlign};
-use tomoyo_core::{resolve_installed_gdi_face, TomoyoConfig};
+use tomoyo_core::{resolve_installed_gdi_face, CaptureRuntimePrefs};
 use windows::Win32::Foundation::RECT;
 
 pub(crate) fn resolve_ui_font_face() -> &'static str {
     static UI_FACE: OnceLock<String> = OnceLock::new();
     UI_FACE
         .get_or_init(|| {
-            let cfg = TomoyoConfig::load_or_create();
-            if !cfg.typography.font_family.trim().is_empty()
-                && let Some(face) = resolve_installed_gdi_face(&cfg.typography.font_family)
+            let font_family = CaptureRuntimePrefs::load().font_family;
+            if !font_family.trim().is_empty()
+                && let Some(face) = resolve_installed_gdi_face(&font_family)
             {
                 return face;
             }

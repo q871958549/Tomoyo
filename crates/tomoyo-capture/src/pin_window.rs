@@ -14,7 +14,7 @@ use crate::screen::ScreenRect;
 use std::sync::mpsc::Receiver;
 use std::time::Instant;
 use tomoyo_core::dwrite::{create_dwrite_font, DWriteFont};
-use tomoyo_core::TomoyoConfig;
+use tomoyo_core::CaptureRuntimePrefs;
 use windows::core::{w, BOOL};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
@@ -251,7 +251,7 @@ fn run_pin_window_inner(
     source_text: Option<String>, text_boxes: Vec<OcrWordBox>,
     restore: Option<crate::pin_history::ClosedPinMeta>,
 ) -> Result<(), String> {
-    let cfg = TomoyoConfig::load_or_create();
+    let prefs = CaptureRuntimePrefs::load();
     unsafe {
         let hinst = GetModuleHandleW(None).map_err(|e| format!("{e}"))?;
         let cls = w!("TomoyoPinWindowClass");
@@ -261,7 +261,7 @@ fn run_pin_window_inner(
         });
         let mut cur = POINT::default();
         let _ = GetCursorPos(&mut cur);
-        let cap = cfg.capture.with_plugin_overrides(cfg.plugin_settings.get(tomoyo_core::PLUGIN_CAPTURE));
+        let cap = prefs.capture;
         let existing = collect_existing_pin_origins();
         let (px, py, init_w, init_h, init_scale, view_x, view_y, is_long_initial, init_op, topmost) = if let Some(ref m) = restore {
             let (rw, rh) = (m.win_w.max(48), m.win_h.max(32));

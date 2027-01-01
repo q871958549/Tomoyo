@@ -3,7 +3,7 @@
 use crate::export::{copy_text_to_clipboard, local_timestamp_compact, save_bgra_as_png};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use tomoyo_core::{data_dir, logs_dir, TomoyoConfig};
+use tomoyo_core::{data_dir, logs_dir, CaptureRuntimePrefs};
 
 fn find_sibling_exe(name: &str) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
@@ -86,16 +86,16 @@ pub fn spawn_translate_hybrid_viewer(text: &str) -> Result<(), String> {
     if trimmed.is_empty() {
         return Ok(());
     }
-    let cfg = TomoyoConfig::load_or_create();
+    let prefs = CaptureRuntimePrefs::load();
     let req_dir = logs_dir();
     let _ = std::fs::create_dir_all(&req_dir);
-    let payload = serde_json::json!({ "text": trimmed, "target_lang": cfg.translate.target_lang });
+    let payload = serde_json::json!({ "text": trimmed, "target_lang": prefs.translate_target_lang });
     let _ = std::fs::write(req_dir.join("last_translate_req.json"), payload.to_string());
     let ui_entry = locate_plugin_ui("official-translate")
         .ok_or("未安装官方翻译插件（请在设置中心→插件市场安装「多源对照翻译」）")?;
     // The request file above remains for compatibility only. Always pass
     // this capture's own payload, including OCR text that looks like JSON.
-    spawn_webview_host("dev.tomoyo.translate", &ui_entry, "Tomoyo 多源翻译", &cfg.theme, Some(&payload.to_string()), ("820", "620"))
+    spawn_webview_host("dev.tomoyo.translate", &ui_entry, "Tomoyo 多源翻译", &prefs.theme, Some(&payload.to_string()), ("820", "620"))
 }
 
 #[cfg(target_os = "linux")]
@@ -112,7 +112,7 @@ fn run_offline_ocr_json(width: u32, height: u32, bgra: &[u8]) -> Result<(PathBuf
     let ocr_exe = find_sibling_exe(ocr_name).ok_or_else(|| format!("未找到 {ocr_name}"))?;
     let mut cmd = Command::new(&ocr_exe);
     cmd.args(["--recognize", &img_path.to_string_lossy(), "--json"]);
-    if let Some(s) = TomoyoConfig::load_or_create().plugin_settings.get("dev.tomoyo.ocr") {
+    if let Some(s) = CaptureRuntimePrefs::load().ocr_settings.as_ref() {
         if let Some(eng) = s.get("engine").and_then(|v| v.as_str()).filter(|v| !v.is_empty()) {
             cmd.args(["--engine", eng]);
         }
@@ -191,20 +191,20 @@ pub fn handoff_ocr_copy_direct(width: u32, height: u32, bgra: &[u8]) -> Result<(
         copy_text_to_clipboard(text);
         return Ok(());
     }
-    let cfg = TomoyoConfig::load_or_create();
-    spawn_ocr_hybrid_viewer(&cfg.theme, &img_path, false)
+    let theme = CaptureRuntimePrefs::load().theme;
+    spawn_ocr_hybrid_viewer(&theme, &img_path, false)
 }
 
 pub fn handoff_to_ocr_or_translate(width: u32, height: u32, bgra: &[u8], translate: bool) -> Result<(), String> {
-    let cfg = TomoyoConfig::load_or_create();
+    let theme = CaptureRuntimePrefs::load().theme;
     if !translate {
         let img_path = save_capture_png(width, height, bgra)?;
-        return spawn_ocr_hybrid_viewer(&cfg.theme, &img_path, true);
+        return spawn_ocr_hybrid_viewer(&theme, &img_path, true);
     }
     let (img_path, parsed) = run_offline_ocr_json(width, height, bgra)?;
     let recognized = parsed.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
     if recognized.is_empty() {
-        spawn_ocr_hybrid_viewer(&cfg.theme, &img_path, false)
+        spawn_ocr_hybrid_viewer(&theme, &img_path, false)
     } else {
         spawn_translate_hybrid_viewer(recognized)
     }

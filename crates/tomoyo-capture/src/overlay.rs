@@ -21,7 +21,7 @@ use crate::snap_motion::{SnapMotion, SnapTickRequest};
 use crate::win_record::RecordRequest;
 use std::ffi::c_void;
 use tomoyo_core::dwrite::{create_dwrite_font, DWriteFont};
-use tomoyo_core::{CaptureToolHotkeys, TomoyoConfig};
+use tomoyo_core::{CaptureRuntimePrefs, CaptureToolHotkeys};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -155,7 +155,7 @@ impl Drop for OverlayState {
 }
 
 pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> {
-    let cfg = TomoyoConfig::load_or_create();
+    let prefs = CaptureRuntimePrefs::load();
     let snap = capture_virtual_desktop()?;
     let sw = enumerate_snap_windows(snap.origin_x, snap.origin_y, snap.width, snap.height);
     let mut pt = POINT::default();
@@ -195,7 +195,7 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
             ..Default::default()
         });
         let (ox, oy, w, h) = (snap.origin_x, snap.origin_y, snap.width, snap.height);
-        let cap = cfg.capture.with_plugin_overrides(cfg.plugin_settings.get(tomoyo_core::PLUGIN_CAPTURE));
+        let cap = prefs.capture;
         let rec_is_gif = cap.record_format.eq_ignore_ascii_case("gif");
         let rec_fps = cap.record_fps;
         let rec_audio = match cap.record_audio.as_str() { "system" => 1, "mic" => 2, "both" => 3, _ => 0 };

@@ -16,7 +16,7 @@ use crate::screen::{capture_virtual_desktop, DesktopSnapshot, ScreenRect};
 use crate::snap_detect::{build_linux_snap_context, SnapContext};
 use crate::snap_motion::SnapMotion;
 use std::ffi::{c_char, c_int, c_void, CString};
-use tomoyo_core::{CaptureToolHotkeys, TomoyoConfig};
+use tomoyo_core::{CaptureRuntimePrefs, CaptureToolHotkeys};
 
 unsafe extern "C" {
     fn tomoyo_cap_win_run(
@@ -174,12 +174,9 @@ impl OverlayState {
     }
 
     fn save_record_prefs(&self) {
-        let mut cfg = TomoyoConfig::load_or_create();
-        cfg.capture.record_format = if self.rec_is_gif { "gif" } else { "mp4" }.into();
-        cfg.capture.record_fps = self.rec_fps;
-        cfg.capture.record_audio = match self.rec_audio { 1 => "system", 2 => "mic", 3 => "both", _ => "none" }.into();
-        cfg.capture.record_cursor = self.rec_cursor;
-        let _ = cfg.save();
+        let fmt = if self.rec_is_gif { "gif" } else { "mp4" };
+        let aud = match self.rec_audio { 1 => "system", 2 => "mic", 3 => "both", _ => "none" };
+        let _ = CaptureRuntimePrefs::save_record_prefs(fmt, self.rec_fps, aud, self.rec_cursor);
     }
 
     fn export_sel(&self) -> Option<(u32, u32, Vec<u8>, ScreenRect)> {
@@ -342,8 +339,7 @@ pub fn run_capture_overlay(mode: CaptureMode) -> Result<CaptureOutcome, String> 
     let snap = capture_virtual_desktop()?;
     let (w, h) = (snap.width, snap.height);
     let (ctx, cursor) = build_linux_snap_context(&snap);
-    let cfg = TomoyoConfig::load_or_create();
-    let cap = cfg.capture.with_plugin_overrides(cfg.plugin_settings.get(tomoyo_core::PLUGIN_CAPTURE));
+    let cap = CaptureRuntimePrefs::load().capture;
     let mut state = new_overlay(mode, snap, ctx, cursor, cap, has_valid_monitor_token());
     let ptr = &mut *state as *mut OverlayState as *mut c_void;
     unsafe { tomoyo_cap_win_run(w, h, 1, 0, 0, ptr, on_draw, on_key_cb, on_mouse_cb); }

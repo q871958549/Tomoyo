@@ -5,6 +5,7 @@ mod autostart;
 mod autostart_win;
 mod capture;
 mod capture_hotkeys;
+mod capture_prefs;
 mod hotkey;
 mod hotkey_context;
 mod local_override;
@@ -19,6 +20,7 @@ pub use autostart::{
 };
 pub use capture::{sanitize_capture_config, CaptureConfig};
 pub use capture_hotkeys::CaptureToolHotkeys;
+pub use capture_prefs::CaptureRuntimePrefs;
 pub use sections::{
     default_ev_favorites, AppsConfig, ClipboardConfig, EverythingConfig, EverythingFavorite,
     SuperPanelConfig, UpdateConfig, WebSearchEngine, WindowConfig,
@@ -157,7 +159,7 @@ pub struct TomoyoConfig {
 fn default_language() -> String { "zh".into() }
 fn default_hotkey() -> String { "Alt+Space".into() }
 pub fn default_hotkey_local_toggle() -> String { "Ctrl+Alt+Space".into() }
-fn default_theme() -> String { "dark".into() }
+pub(super) fn default_theme() -> String { "dark".into() }
 fn default_hibernate_secs() -> u32 { 15 }
 
 impl Default for TomoyoConfig {
