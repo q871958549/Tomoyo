@@ -54,3 +54,42 @@ fn external_rust_and_wasm_scaffolds_use_git_fallback_and_valid_v3_manifests() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn scaffolds_and_validates_single_file_script_commands() {
+    let dir = std::env::temp_dir().join(format!("tomoyo_script_cli_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let sh = scaffold_script_command(&dir, "Public IP", "sh").unwrap();
+    let py = scaffold_script_command(&dir, "JWT Decode", "py").unwrap();
+    let ps1 = scaffold_script_command(&dir, "Sys Info", "ps1").unwrap();
+    assert!(sh.ends_with("public-ip.sh") && py.ends_with("jwt-decode.py") && ps1.ends_with("sys-info.ps1"));
+    assert!(scaffold_script_command(&dir, "Public IP", "sh").is_err(), "duplicate target must error");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_ne!(std::fs::metadata(&sh).unwrap().permissions().mode() & 0o111, 0);
+        assert_ne!(std::fs::metadata(&py).unwrap().permissions().mode() & 0o111, 0);
+    }
+
+    let checked = check_script_dir(&dir).unwrap();
+    assert_eq!(checked.len(), 3);
+
+    // Invalid script (missing @tomoyo.keyword) & duplicate keyword must fail check:
+    std::fs::write(dir.join("broken.sh"), "#!/usr/bin/env bash\n# @tomoyo.title No Keyword\n").unwrap();
+    std::fs::write(dir.join("dup.py"), "# @tomoyo.title Dup\n# @tomoyo.keyword public-ip\n").unwrap();
+    let errs = check_script_dir(&dir).unwrap_err();
+    assert_eq!(errs.len(), 2);
+    assert!(errs.iter().any(|e| e.contains("broken.sh") && e.contains("@tomoyo.keyword")));
+    assert!(errs.iter().any(|e| e.contains("dup.py") && e.contains("duplicate")));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn bundled_sample_script_templates_pass_script_check() {
+    let repo_samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/script-commands");
+    let checked = check_script_dir(&repo_samples).expect("templates/script-commands must pass check");
+    assert_eq!(checked.len(), 3);
+}

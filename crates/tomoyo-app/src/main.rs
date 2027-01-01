@@ -43,8 +43,8 @@ use tomoyo_core::{
 };
 use tomoyo_plugin_host::{default_plugin_dirs, PluginHost};
 use tomoyo_providers::{
-    AppsProvider, CalcProvider, EverythingProvider, ProcessProvider, SnippetsProvider,
-    SystemProvider, WebSearchProvider, WindowsSwitcherProvider,
+    AppsProvider, CalcProvider, EverythingProvider, ProcessProvider, ScriptCommandsProvider,
+    SnippetsProvider, SystemProvider, WebSearchProvider, WindowsSwitcherProvider,
 };
 #[cfg(windows)]
 use window::{AppShell, WM_APP_UPDATE_READY, WM_APP_WAKE_EXISTING};
@@ -138,6 +138,7 @@ fn build_engine() -> EngineBundle {
     let calc = Arc::new(CalcProvider::new());
     let snippets = Arc::new(SnippetsProvider::new(config.clone()));
     let flows = Arc::new(tomoyo_providers::FlowsProvider::new(config.clone()));
+    let scripts = Arc::new(ScriptCommandsProvider::new(config.clone()));
     let web = Arc::new(WebSearchProvider::new(config.clone()));
     let windows = Arc::new(WindowsSwitcherProvider::with_config(config.clone()));
     let processes = Arc::new(ProcessProvider::new(config.clone()));
@@ -152,6 +153,7 @@ fn build_engine() -> EngineBundle {
         calc,
         snippets,
         flows,
+        scripts,
         web,
         everything,
         windows,

@@ -12,6 +12,47 @@ Build lightweight plugins for **Tomoyo Launcher** (`Windows` & `Linux`) on **Pro
 | **Python (or any lang)** | `"stdio_jsonrpc"` | Rapid scripts, API helpers, existing automation | Newline-delimited JSON-RPC 2.0 on `stdin`/`stdout`; logs strictly to `stderr` |
 | **WASM Sandbox** | `"wasm"` | Calculators, JWT/hash/regex tools, pure transforms | `wasmi` fuel-metered sandbox (`max_fuel` + memory cap), zero ambient FS/network access |
 | **WebView (Pure UI or Hybrid)** | `"webview"` or `[ui]` alongside STDIO/WASM | Rich editors, JSON/API tools, migrating pure-frontend uTools plugins | Ephemeral `tomoyo-webview-host` (WebView2 / WebKitGTK 4.1); `window.tomoyo` + optional `window.utools` + **JSON file** `db`/`dbStorage` (2,000 docs/plugin, *not* SQLite) |
+| **Single-File Script Command** | Drop-in `<data_dir>/scripts/*.{sh,py,ps1,bat,cmd}` | 60-second personal automation, CLI wrappers, Raycast/Vicinae-style scripts | **0 MB daemon RAM**, `mtime`-cached `@tomoyo.*` headers, direct `Command::new(interpreter).arg(path).arg(arg)` (100% shell-injection safe) |
+
+---
+
+## 1.5. 60-Second Zero-Compile Script Commands (`.sh` / `.py` / `.ps1`)
+
+Need a custom launcher command without creating a `Cargo.toml` or `tomoyo-plugin.toml` project? Drop a single `.sh`, `.py`, `.ps1`, `.bat`, or `.cmd` file into `<data_dir>/scripts/` (`~/.local/share/tomoyo/scripts/` on Linux, `%LOCALAPPDATA%\Tomoyo\scripts\` on Windows) — or generate one with `tomoyo-cli`:
+
+```bash
+# 1. Generate an executable single-file script command (sh | py | ps1)
+tomoyo-cli script new my-ip --lang sh
+
+# 2. Validate @tomoyo.* metadata headers across <data_dir>/scripts/ (or any folder)
+tomoyo-cli script check
+tomoyo-cli script check --dir templates/script-commands
+```
+
+Every script declares clean `@tomoyo.<key>` comments inside its **first 30 lines** (`#`, `//`, `::`, or `REM`):
+
+```bash
+#!/usr/bin/env bash
+# @tomoyo.title Public IP & Geo
+# @tomoyo.keyword myip
+# @tomoyo.description Inspect active IP and copy on Enter
+# @tomoyo.mode inline
+# @tomoyo.arg host
+set -euo pipefail
+
+target="${TOMOYO_ARG:-${1:-localhost}}"
+printf '%s\t%s\t%s\n' "$target" "Resolved target · Enter to copy" "$target"
+```
+
+- **Header fields**:
+  - `@tomoyo.title` *(required)* — display title in search results.
+  - `@tomoyo.keyword` *(required)* — single-token trigger prefix (e.g. `myip`, `jwt`, `branches`).
+  - `@tomoyo.description` *(optional)* — subtitle shown in global/empty search.
+  - `@tomoyo.mode` *(optional, default `inline`)*:
+    - `inline`: runs on the background slow-query path (bounded **1,800 ms** timeout, max 64 KB stdout) when `<keyword>` is typed; parses plain stdout lines or `title\tsubtitle\tcopy_text` TSV rows into instant copyable `ResultItem` rows.
+    - `exec`: surfaces immediately (`< 0.1 ms`) and spawns detached in the background on `Enter` without blocking the UI.
+  - `@tomoyo.arg` *(optional)* — argument placeholder hint; user input after `<keyword> ` is passed safely via both `TOMOYO_ARG` and `$1` / `sys.argv[1]` (never interpolated into `sh -c` or `cmd /C`).
+- **Ready-to-copy starter scripts**: see [`templates/script-commands/`](../templates/script-commands/) (`git-recent-branches.sh`, `json-jwt-decode.py`, `sys-ip-info.ps1`).
 
 ---
 

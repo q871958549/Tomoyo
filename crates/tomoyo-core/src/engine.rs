@@ -1,7 +1,7 @@
 use crate::engine_rank::{
     append_keyword_plugin_settings_entries, is_settings_intent_token,
 };
-use crate::engine_slow::{empty_fast_batch, provider_allowed_for_filter, split_first_token};
+use crate::engine_slow::{empty_fast_batch, split_first_token};
 use crate::{record_hibernation_cycle, trim_working_set, FrecencyStore, TomoyoConfig};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -18,6 +18,14 @@ pub trait Provider: Send + Sync {
     /// Dynamic prefix check (e.g. config-driven web search keywords).
     fn matches_prefix(&self, token_lower: &str) -> bool {
         self.prefixes().contains(&token_lower)
+    }
+    /// Whether typing `<prefix>` without a trailing space triggers dedicated prefix routing immediately.
+    fn triggers_prefix_immediately(&self, _token_lower: &str) -> bool {
+        false
+    }
+    /// Whether dedicated prefix execution for `token_lower` runs in Phase 2 (`search_slow_and_merge`).
+    fn is_slow_prefix(&self, token_lower: &str) -> bool {
+        self.is_slow_ipc() && self.matches_prefix(token_lower)
     }
     /// Whether this provider participates in unprefixed global searches.
     fn supports_global(&self) -> bool {
@@ -280,14 +288,15 @@ impl QueryRouter {
             for p in &self.providers {
                 let exact_match = p.matches_prefix(&first_lower);
                 let is_file_prefix = p.is_slow_ipc();
-                let allowed_for_filter = if filter == SearchFilter::All {
-                    true
-                } else {
-                    is_file_prefix && (filter.is_file_only() || filter == SearchFilter::Folder)
+                let allowed_for_filter = match filter {
+                    SearchFilter::All => true,
+                    SearchFilter::Plugin => p.id() == "builtin.scripts",
+                    _ => is_file_prefix && (filter.is_file_only() || filter == SearchFilter::Folder),
                 };
                 let trigger_now = allowed_for_filter
                     && exact_match
                     && (has_space_after
+                        || p.triggers_prefix_immediately(&first_lower)
                         || matches!(first_lower.as_str(), "cb" | "w" | "kill" | "ps" | "port"));
                 if trigger_now {
                     matched_prefix_providers.push(p);
@@ -298,7 +307,7 @@ impl QueryRouter {
                 let mut results = Vec::new();
                 let mut has_slow_prefix = false;
                 for p in matched_prefix_providers {
-                    if p.is_slow_ipc() {
+                    if p.is_slow_prefix(&first_lower) {
                         has_slow_prefix = true;
                         continue;
                     }
@@ -337,30 +346,6 @@ impl QueryRouter {
         }
 
         self.run_filtered_fast(ctx, generation, limit)
-    }
-
-    fn run_filtered_fast(
-        &self,
-        ctx: QueryContext,
-        generation: u64,
-        limit: usize,
-    ) -> FastQueryBatch {
-        let mut results = Vec::new();
-        for p in &self.providers {
-            if !p.supports_global() || p.is_slow_ipc() || !provider_allowed_for_filter(p.as_ref(), ctx.filter) {
-                continue;
-            }
-            if self.is_stale(generation) { return empty_fast_batch(ctx); }
-            results.extend(p.query(&ctx));
-        }
-
-        let run_plugin_global = matches!(ctx.filter, SearchFilter::All | SearchFilter::Plugin)
-            && !ctx.trimmed.is_empty() && self.plugin_bridge.is_some();
-        let run_file_ipc = !matches!(ctx.filter, SearchFilter::App | SearchFilter::Plugin)
-            && (!ctx.trimmed.is_empty() || ctx.filter.is_file_only());
-        let run_slow_ipc = run_plugin_global || run_file_ipc;
-        let ranked = self.rank_and_cap_for_query(&ctx.trimmed, results, limit);
-        FastQueryBatch { items: ranked, effective_ctx: ctx, is_dedicated_route: false, run_slow_ipc }
     }
 }
 
