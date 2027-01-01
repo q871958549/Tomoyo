@@ -1,9 +1,8 @@
 //! Tomoyo Open Ecosystem CLI (`tomoyo-cli`):
 //! - `tomoyo-cli new <name> --lang <rust|wasm|python|webview> [--dir <path>] [--sdk-dir <path>]`
+//! - `tomoyo-cli script new <name> [--lang sh|py|ps1] [--dir <dir>]` / `tomoyo-cli script check [--dir <dir>]`
 //! - `tomoyo-cli dev <plugin-dir> [--query "<args>"] [--build] [--exec <id>] [--event <kind>] [--once]`
-//! - `tomoyo-cli verify <plugin-dir>`
-//! - `tomoyo-cli pack <plugin-dir> [--out <bundle.zip>]`
-//! - `tomoyo-cli hash <plugin-dir>`
+//! - `tomoyo-cli verify <plugin-dir>` / `pack <plugin-dir>` / `hash <plugin-dir>`
 //! - `tomoyo-cli import-utools <utools-plugin-dir>`
 //! - `tomoyo-cli registry list|check [--index <path-or-https-url>]`
 //! - `tomoyo-cli install <plugin-id> [--index <path-or-https-url>] [--dest <plugins-dir>]`
@@ -26,7 +25,6 @@ mod utools;
 mod verify;
 
 use hash::{compute_plugin_sha256, copy_plugin_files};
-use scaffold::{scaffold_python, scaffold_rust, scaffold_wasm, scaffold_webview};
 use std::path::{Path, PathBuf};
 use tomoyo_protocol::{PluginManifest, PluginRegistryIndex};
 use utools::cmd_import_utools;
@@ -39,7 +37,8 @@ fn main() {
     }
 
     let code = match args[0].as_str() {
-        "new" => cmd_new(&args[1..]),
+        "new" => scaffold::cmd_new(&args[1..]),
+        "script" => scaffold::cmd_script(&args[1..]),
         "dev" => dev::cmd_dev(&args[1..]),
         "verify" => verify::cmd_verify(&args[1..]),
         "pack" => pack::cmd_pack(&args[1..]),
@@ -71,6 +70,8 @@ fn print_usage() {
          \n\
          USAGE:\n\
          \t tomoyo-cli new <name> [--lang rust|wasm|python|webview] [--dir <path>] [--sdk-dir <crates-dir>]\n\
+         \t tomoyo-cli script new <name> [--lang sh|py|ps1] [--dir <dir>]\n\
+         \t tomoyo-cli script check [--dir <dir>]\n\
          \t tomoyo-cli dev <plugin-dir> [--query \"<args>\"] [--build] [--exec <id>] [--call <method>] [--event <kind>] [--devtools] [--once]\n\
          \t tomoyo-cli verify <plugin-dir>\n\
          \t tomoyo-cli pack <plugin-dir> [--out <bundle.zip>]\n\
@@ -90,54 +91,6 @@ fn print_usage() {
 
 pub(crate) fn flag_val<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     args.windows(2).find(|w| w[0] == flag).map(|w| w[1].as_str())
-}
-
-fn cmd_new(args: &[String]) -> i32 {
-    let Some(name) = args.first().filter(|s| !s.starts_with('-')) else {
-        eprintln!("Usage: tomoyo-cli new <name> [--lang rust|wasm|python|webview] [--dir <path>] [--sdk-dir <path>]");
-        return 1;
-    };
-    let lang = flag_val(args, "--lang").unwrap_or("python");
-    let root = flag_val(args, "--dir")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("plugins"));
-    let sdk_dir = flag_val(args, "--sdk-dir").map(PathBuf::from);
-    let slug = name
-        .to_ascii_lowercase()
-        .replace(|c: char| !c.is_ascii_alphanumeric(), "-");
-    let target_dir = root.join(&slug);
-
-    if target_dir.exists() {
-        eprintln!("Error: target directory already exists: {}", target_dir.display());
-        return 1;
-    }
-    if let Err(e) = std::fs::create_dir_all(&target_dir) {
-        eprintln!("Failed to create directory: {e}");
-        return 1;
-    }
-
-    let result = match lang {
-        "python" => scaffold_python(&target_dir, name, &slug),
-        "rust" => scaffold_rust(&target_dir, name, &slug, sdk_dir.as_deref()),
-        "wasm" => scaffold_wasm(&target_dir, name, &slug, sdk_dir.as_deref()),
-        "webview" => scaffold_webview(&target_dir, name, &slug),
-        other => {
-            eprintln!("Unsupported --lang `{other}`. Choose: rust, wasm, python, webview");
-            return 1;
-        }
-    };
-
-    match result {
-        Ok(()) => {
-            println!("Created {lang} plugin `{name}` at {}", target_dir.display());
-            println!("Next: run `tomoyo-cli verify {}`", target_dir.display());
-            0
-        }
-        Err(e) => {
-            eprintln!("Scaffold failed: {e}");
-            1
-        }
-    }
 }
 
 fn cmd_hash(args: &[String]) -> i32 {

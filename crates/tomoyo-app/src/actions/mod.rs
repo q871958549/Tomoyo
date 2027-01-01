@@ -186,6 +186,26 @@ pub fn execute_action(
             plugin_id,
             action_id,
             payload,
+        } if plugin_id == "builtin.scripts" && action_id == "exec_script" => {
+            let path = payload.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            let arg = payload.get("arg").and_then(|v| v.as_str()).unwrap_or("");
+            match tomoyo_providers::script_commands::spawn_script_async(std::path::Path::new(path), arg) {
+                Ok(()) => ActionOutcome {
+                    hide_window: true,
+                    toast: Some("✓ 已在后台启动脚本命令".into()),
+                    ..Default::default()
+                },
+                Err(e) => ActionOutcome {
+                    hide_window: false,
+                    toast: Some(format!("脚本启动失败: {e}")),
+                    ..Default::default()
+                },
+            }
+        }
+        ActionKind::PluginExecute {
+            plugin_id,
+            action_id,
+            payload,
         } => {
             let req = ExecuteRequest::new(action_id.clone(), item_id.to_string(), payload.clone());
             match plugin_host.execute_action(plugin_id, req) {

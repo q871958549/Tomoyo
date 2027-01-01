@@ -293,3 +293,51 @@ pub(crate) fn webview_html(name: &str) -> String {
 "#
     )
 }
+
+pub(crate) fn script_sh_template(title: &str, slug: &str) -> String {
+    format!(
+        r#"#!/usr/bin/env bash
+# @tomoyo.title {title}
+# @tomoyo.keyword {slug}
+# @tomoyo.description Zero-compile single-file Bash script command
+# @tomoyo.mode inline
+# @tomoyo.arg query
+set -euo pipefail
+
+query="${{TOMOYO_ARG:-${{1:-world}}}}"
+[[ -z "$query" ]] && query="world"
+printf '%s\t%s\t%s\n' "Hello, $query!" "{title} · Press Enter to copy" "$query"
+"#
+    )
+}
+
+pub(crate) fn script_py_template(title: &str, slug: &str) -> String {
+    format!(
+        r#"#!/usr/bin/env python3
+# @tomoyo.title {title}
+# @tomoyo.keyword {slug}
+# @tomoyo.description Zero-compile single-file Python script command
+# @tomoyo.mode inline
+# @tomoyo.arg query
+import os, sys
+
+query = (os.environ.get("TOMOYO_ARG") or (sys.argv[1] if len(sys.argv) > 1 else "")).strip() or "world"
+print(f"Hello, {{query}}!\t{title} · Press Enter to copy\t{{query}}")
+"#
+    )
+}
+
+pub(crate) fn script_ps1_template(title: &str, slug: &str) -> String {
+    format!(
+        r#"# @tomoyo.title {title}
+# @tomoyo.keyword {slug}
+# @tomoyo.description Zero-compile single-file PowerShell script command
+# @tomoyo.mode inline
+# @tomoyo.arg query
+param([string]$Arg = "")
+
+$query = if ($env:TOMOYO_ARG) {{ $env:TOMOYO_ARG }} elseif ($Arg) {{ $Arg }} else {{ "world" }}
+Write-Output ("Hello, $query!`t{title} · Press Enter to copy`t$query")
+"#
+    )
+}
