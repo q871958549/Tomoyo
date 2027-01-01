@@ -12,11 +12,14 @@ mod mcp_semantic;
 mod prompts;
 mod semantic;
 
-use ai_rpc::{open_workbench_response, workbench_entry_item};
+use ai_rpc::{
+    clip_preview, clipboard_diag_item, open_workbench_response, quick_mode_items,
+    workbench_entry_item,
+};
 use client::{invoke_llm, AiConfig};
 use history::{history_path, load_history_from, push_history_to, AiHistoryEntry};
 use mcp_semantic::{build_semantic_items, execute_mcp_action, parse_semantic_dirs, query_mcp};
-use prompts::{extract_first_code_or_line, parse_ai_input, AiMode};
+use prompts::{clean_ocr_diagnostic_input, extract_first_code_or_line, parse_ai_input, AiMode};
 use serde_json::{json, Value};
 use tomoyo_sdk::{
     ActionKind, ActionSpec, ExecuteRequest, ExecuteResponse, IconSpec, PluginCallRequest,
@@ -27,15 +30,6 @@ const PID: &str = "dev.tomoyo.ai";
 
 struct AiPlugin;
 
-fn clip_preview(s: &str, max_chars: usize) -> String {
-    let clean = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut out: String = clean.chars().take(max_chars).collect();
-    if clean.chars().count() > max_chars {
-        out.push('…');
-    }
-    out
-}
-
 fn history_item(entry: &AiHistoryEntry, score: i64, idx: usize) -> ResultItem {
     let mode = AiMode::from_action_or_str(&entry.mode);
     let first_line = extract_first_code_or_line(&entry.reply);
@@ -44,19 +38,13 @@ fn history_item(entry: &AiHistoryEntry, score: i64, idx: usize) -> ResultItem {
             id: "copy".into(),
             label: "复制 AI 回复".into(),
             shortcut: Some("Enter".into()),
-            kind: ActionKind::CopyText {
-                text: entry.reply.clone(),
-                paste_immediately: false,
-            },
+            kind: ActionKind::CopyText { text: entry.reply.clone(), paste_immediately: false },
         },
         ActionSpec {
             id: "paste".into(),
             label: "直接贴回回复".into(),
             shortcut: Some("Shift+Enter".into()),
-            kind: ActionKind::CopyText {
-                text: entry.reply.clone(),
-                paste_immediately: true,
-            },
+            kind: ActionKind::CopyText { text: entry.reply.clone(), paste_immediately: true },
         },
     ];
     if mode == AiMode::Regex && !first_line.is_empty() {
@@ -64,18 +52,14 @@ fn history_item(entry: &AiHistoryEntry, score: i64, idx: usize) -> ResultItem {
             id: "test_regex".into(),
             label: "填入 `re` 正则实验室测试".into(),
             shortcut: Some("Alt+Enter".into()),
-            kind: ActionKind::FillQuery {
-                query: format!("re {first_line}"),
-            },
+            kind: ActionKind::FillQuery { query: format!("re {first_line}") },
         });
     } else if mode == AiMode::Filter && !first_line.is_empty() {
         actions.push(ActionSpec {
             id: "run_filter".into(),
             label: "填入 `f` 文件检索".into(),
             shortcut: Some("Alt+Enter".into()),
-            kind: ActionKind::FillQuery {
-                query: format!("f {first_line}"),
-            },
+            kind: ActionKind::FillQuery { query: format!("f {first_line}") },
         });
     }
 
@@ -102,40 +86,6 @@ fn history_item(entry: &AiHistoryEntry, score: i64, idx: usize) -> ResultItem {
             body: entry.reply.clone(),
         }),
     }
-}
-
-fn quick_mode_items(backend: &str) -> Vec<ResultItem> {
-    let presets = [
-        ("ai:m:sum", "SUM", "ai sum ", "AI 提炼要点 (`ai sum <文本>` 或省略直接读剪贴板)", 9_400),
-        ("ai:m:fix", "FIX", "ai fix ", "AI 诊断报错 (`ai fix <堆栈>` 或省略直接诊断剪贴板)", 9_390),
-        ("ai:m:polish", "EDIT", "ai polish ", "AI 润色改写 (`ai polish <文本>`)", 9_380),
-        ("ai:m:regex", "REGEX", "ai regex ", "自然语言生成正则 (`ai regex 匹配邮箱` → 可联动 `re`)", 9_370),
-        ("ai:m:cmd", "CMD", "ai cmd ", "自然语言生成终端命令 (`ai cmd 查找并清理 7 天前日志`)", 9_360),
-        ("ai:m:filter", "FILTER", "ai filter ", "自然语言生成文件筛选 (`ai filter 本周超过 10MB 的 PDF`)", 9_350),
-        ("ai:m:find", "KB", "kb ", "本地统一知识检索 (`kb <关键词>` / `ai find <问题>`，联合备忘录/短语/剪贴板/项目)", 9_340),
-        ("ai:m:mcp", "MCP", "mcp ", "按需调用外部 STDIO MCP Server 工具 (`mcp :config` / `mcp :refresh`)", 9_330),
-    ];
-    presets
-        .into_iter()
-        .map(|(id, badge, fill, title, score)| ResultItem {
-            id: id.into(),
-            provider_id: PID.into(),
-            title: title.into(),
-            subtitle: format!("当前后端：{backend} · Enter 填入前缀后输入需求"),
-            category: ResultCategory::Plugin,
-            score,
-            icon: IconSpec::Monogram(badge.into()),
-            badge: Some(badge.into()),
-            copy_text: None,
-            actions: vec![ActionSpec {
-                id: "fill".into(),
-                label: "填入指令前缀".into(),
-                shortcut: Some("Enter".into()),
-                kind: ActionKind::FillQuery { query: fill.into() },
-            }],
-            preview: None,
-        })
-        .collect()
 }
 
 impl TomoyoPlugin for AiPlugin {
@@ -170,11 +120,7 @@ impl TomoyoPlugin for AiPlugin {
             let hits = build_semantic_items(q, &semantic_dirs, 10_500, 10);
             if !hits.is_empty() || !q.trim().is_empty() || is_kb {
                 return if hits.is_empty() {
-                    let actions = if q.trim().is_empty() {
-                        workbench_entry_item("", "", "", 0).actions
-                    } else {
-                        vec![]
-                    };
+                    let actions = if q.trim().is_empty() { workbench_entry_item("", "", "", 0).actions } else { vec![] };
                     vec![ResultItem {
                         id: "ai:sem:none".into(), provider_id: PID.into(),
                         title: if q.trim().is_empty() { "本地个人知识统一检索 (`kb <关键词>` · Enter 打开工作台)".into() } else { format!("本地知识库暂无匹配「{q}」的记录") },
@@ -196,13 +142,12 @@ impl TomoyoPlugin for AiPlugin {
         if !parsed.text.is_empty() {
             let src_tag = if parsed.from_clipboard { " · 来自剪贴板" } else { "" };
             let snip = clip_preview(&parsed.text, 48);
+            let wb_query = format!("{}:\n{}", parsed.mode.as_str(), parsed.text);
             out.push(ResultItem {
                 id: "ai:exec".into(),
                 provider_id: PID.into(),
                 title: format!("{}：「{snip}」", parsed.mode.title_zh()),
-                subtitle: format!(
-                    "使用 {backend}{src_tag} · Enter 执行并在预览窗查看回复 · Ctrl+Enter 直贴结果"
-                ),
+                subtitle: format!("使用 {backend}{src_tag} · Enter 执行并复制结果 · Ctrl+Enter 直贴结果"),
                 category: ResultCategory::Plugin,
                 score: 10_600,
                 icon: IconSpec::Monogram(parsed.mode.badge().into()),
@@ -216,11 +161,7 @@ impl TomoyoPlugin for AiPlugin {
                         kind: ActionKind::PluginExecute {
                             plugin_id: PID.into(),
                             action_id: "run_ai".into(),
-                            payload: json!({
-                                "mode": parsed.mode.as_str(),
-                                "text": parsed.text,
-                                "paste": false,
-                            }),
+                            payload: json!({ "mode": parsed.mode.as_str(), "text": parsed.text, "paste": false }),
                         },
                     },
                     ActionSpec {
@@ -230,11 +171,7 @@ impl TomoyoPlugin for AiPlugin {
                         kind: ActionKind::PluginExecute {
                             plugin_id: PID.into(),
                             action_id: "run_ai_paste".into(),
-                            payload: json!({
-                                "mode": parsed.mode.as_str(),
-                                "text": parsed.text,
-                                "paste": true,
-                            }),
+                            payload: json!({ "mode": parsed.mode.as_str(), "text": parsed.text, "paste": true }),
                         },
                     },
                     ActionSpec {
@@ -244,7 +181,7 @@ impl TomoyoPlugin for AiPlugin {
                         kind: ActionKind::PluginExecute {
                             plugin_id: PID.into(),
                             action_id: "open_workbench".into(),
-                            payload: json!({ "initial_query": parsed.text }),
+                            payload: json!({ "initial_query": wb_query }),
                         },
                     },
                 ],
@@ -257,9 +194,7 @@ impl TomoyoPlugin for AiPlugin {
             let low = parsed.text.to_lowercase();
             for (i, h) in history
                 .iter()
-                .filter(|h| {
-                    h.query.to_lowercase().contains(&low) || h.reply.to_lowercase().contains(&low)
-                })
+                .filter(|h| h.query.to_lowercase().contains(&low) || h.reply.to_lowercase().contains(&low))
                 .take(4)
                 .enumerate()
             {
@@ -269,6 +204,9 @@ impl TomoyoPlugin for AiPlugin {
             return out;
         }
 
+        if let Some(diag_item) = clipboard_diag_item(clip_text, &backend) {
+            out.push(diag_item);
+        }
         out.push(workbench_entry_item("", "打开 AI & MCP 交互工作台 (`ai :ui`)", "多轮审校、代码提取复制、MCP 表单执行与 BM25 知识检索", 9_420));
         out.extend(quick_mode_items(&backend));
         for (i, h) in history.iter().take(6).enumerate() {
@@ -287,44 +225,38 @@ impl TomoyoPlugin for AiPlugin {
         }
         let mode = match req.action_id.as_str() {
             "ai_summarize" => AiMode::Summarize,
-            "ai_diagnose" => AiMode::Diagnose,
+            "ai_diagnose" | "diag" | "diagnose_clipboard" => AiMode::Diagnose,
             "ai_polish" => AiMode::Polish,
-            _ => AiMode::from_action_or_str(
-                req.payload.get("mode").and_then(Value::as_str).unwrap_or("ask"),
-            ),
+            _ => AiMode::from_action_or_str(req.payload.get("mode").and_then(Value::as_str).unwrap_or("ask")),
         };
-        let text = req.payload.get("text").and_then(Value::as_str).unwrap_or("");
-        let from_super_panel = req
-            .payload
-            .get("source")
-            .and_then(Value::as_str)
-            .is_some_and(|s| s == "super_panel");
+        let raw_text = req.payload.get("text").and_then(Value::as_str).unwrap_or("");
+        let cleaned = if mode == AiMode::Diagnose {
+            clean_ocr_diagnostic_input(raw_text)
+        } else {
+            raw_text.to_string()
+        };
+        if cleaned.trim().is_empty() {
+            return ExecuteResponse {
+                hide_window: false,
+                refresh_query: false,
+                toast: Some("待处理内容为空，请先复制报错或输入内容".into()),
+                ..Default::default()
+            };
+        }
+        let from_super_panel = req.payload.get("source").and_then(Value::as_str).is_some_and(|s| s == "super_panel");
         let cfg = AiConfig::from_maps(&req.plugin_settings, &req.plugin_secrets);
 
-        match invoke_llm(&cfg, mode, text) {
+        match invoke_llm(&cfg, mode, &cleaned) {
             Ok(reply) => {
-                push_history_to(&history_path(), mode.as_str(), text, &reply.text, &reply.model);
+                push_history_to(&history_path(), mode.as_str(), &cleaned, &reply.text, &reply.model);
                 let toast_snip = clip_preview(&reply.text, 56);
-                let toast = Some(format!(
-                    "[{} · {}ms] {toast_snip} (已复制)",
-                    reply.model, reply.elapsed_ms
-                ));
-                if from_super_panel || req.action_id == "run_ai_paste" {
-                    ExecuteResponse {
-                        hide_window: true,
-                        refresh_query: false,
-                        toast,
-                        copy_text: Some(reply.text),
-                        ..Default::default()
-                    }
-                } else {
-                    ExecuteResponse {
-                        hide_window: false,
-                        refresh_query: true,
-                        toast,
-                        copy_text: Some(reply.text),
-                        ..Default::default()
-                    }
+                let toast = Some(format!("[{} · {}ms] {toast_snip} (已复制)", reply.model, reply.elapsed_ms));
+                ExecuteResponse {
+                    hide_window: from_super_panel || req.action_id == "run_ai_paste",
+                    refresh_query: !(from_super_panel || req.action_id == "run_ai_paste"),
+                    toast,
+                    copy_text: Some(reply.text),
+                    ..Default::default()
                 }
             }
             Err(err) => ExecuteResponse {
@@ -347,21 +279,20 @@ fn main() {
         return;
     }
     if std::env::args().any(|a| a == "--self-test") {
-        let mut ctx = QueryContext::new("ai sum hello world", 1, 10);
-        ctx.keyword = Some("ai".into());
-        ctx.args = "sum hello world".into();
-        let hits = AiPlugin.query(&ctx);
+        let hits = AiPlugin.query(&QueryContext::new("ai sum hello world", 1, 10).with_keyword("ai", "sum hello world"));
         assert!(hits.iter().any(|r| r.id == "ai:exec"));
-        let ui_hits = AiPlugin.query(&QueryContext::new("ai :ui", 2, 10).with_keyword("ai", ":ui"));
+        let diag_hits = AiPlugin.query(&QueryContext::new("ai diag error[E0308]: bad type", 2, 10).with_keyword("ai", "diag error[E0308]: bad type"));
+        assert!(diag_hits.iter().any(|r| r.id == "ai:exec" && r.badge.as_deref() == Some("FIX")));
+        let ui_hits = AiPlugin.query(&QueryContext::new("ai :ui", 3, 10).with_keyword("ai", ":ui"));
         assert!(ui_hits.iter().any(|r| r.id.starts_with("ai:ui:")));
-        let empty = AiPlugin.query(&QueryContext::new("ai", 3, 10).with_keyword("ai", ""));
-        assert!(empty.len() >= 9);
+        let empty = AiPlugin.query(&QueryContext::new("ai", 4, 10).with_keyword("ai", ""));
+        assert!(empty.len() >= 10 && empty.iter().any(|r| r.id == "ai:m:diag"));
         let init = AiPlugin.call(&PluginCallRequest {
             method: "get_init".into(), params: json!({}),
             plugin_settings: Default::default(), plugin_secrets: Default::default(),
         }).unwrap();
         assert!(init["backend"].is_string() && init["servers"].is_array());
-        let kb_hits = AiPlugin.query(&QueryContext::new("kb ", 4, 10).with_keyword("kb", ""));
+        let kb_hits = AiPlugin.query(&QueryContext::new("kb ", 5, 10).with_keyword("kb", ""));
         assert!(!kb_hits.is_empty());
         assert!(!semantic::tokenize("Wayland 窗口").is_empty());
         let exe = std::env::current_exe().unwrap();
@@ -370,7 +301,7 @@ fn main() {
             args: vec!["--mock-mcp-server".into()], env: std::collections::BTreeMap::new(), enabled: true,
         };
         assert_eq!(mcp_client::call_server_tool(&srv, "echo_upper", json!({ "text": "ok" })).unwrap(), "OK");
-        println!("[OK] tomoyo-plugin-ai v{} self-test passed (LLM + Hybrid RPC/UI + BM25/CJK Semantic + STDIO MCP handshake)", env!("CARGO_PKG_VERSION"));
+        println!("[OK] tomoyo-plugin-ai v{} self-test passed (LLM + Diag + Hybrid RPC/UI + BM25/CJK Semantic + STDIO MCP)", env!("CARGO_PKG_VERSION"));
         return;
     }
     tomoyo_sdk::run(AiPlugin);

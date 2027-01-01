@@ -8,14 +8,11 @@
   import { applyThemeClass, installErrorTelemetry, postHost } from '../../lib/ipc';
   import Button from '../../lib/ui/Button.svelte';
   import WorkbenchFooter from '../clipboard/WorkbenchFooter.svelte';
-  import {
-    buildOcrShortcuts, isTextEntryTarget, resolveWorkbenchLang, wbPick, type WorkbenchLang,
-  } from '../clipboard/workbenchUx';
+  import { buildOcrShortcuts, isTextEntryTarget, resolveWorkbenchLang, wbPick, type WorkbenchLang } from '../clipboard/workbenchUx';
   import OcrImageStage from './OcrImageStage.svelte';
-  import {
-    computeOcrBoxSelection, formatOcrDims, formatOcrTsv, mergeOcrSingleLine,
-    stripOcrBlankLines, type OcrBoot, type OcrBox,
-  } from './ocrHelpers';
+  import OcrSmartActions from './OcrSmartActions.svelte';
+  import { computeOcrBoxSelection, formatOcrDims, formatOcrTsv, mergeOcrSingleLine, stripOcrBlankLines, type OcrBoot, type OcrBox } from './ocrHelpers';
+  import { detectOcrContentKind, toCsvTable, toFencedCodeBlock, toLatexBlock, toMarkdownTable, type OcrSmartAction } from './ocrStructured';
 
   let { lang: propLang }: { lang?: WorkbenchLang } = $props();
   const initialBoot = (window.__TOMOYO_OCR_DATA__ ?? {}) as OcrBoot;
@@ -41,6 +38,7 @@
   let lineCount = $derived(text ? text.split(/\r?\n/).filter((l) => l.trim().length > 0).length : 0);
   let imgName = $derived((boot.image_path || '').split(/[\\/]/).pop() || wbPick(lang, '原图对照', 'Source image'));
   let hasText = $derived(Boolean(text.trim()));
+  let contentKind = $derived(detectOcrContentKind(text, boxes, boot.tsv_text));
   let hasOverlay = $derived(Boolean(moreToolsOpen || activeBoxIdx !== null || actualZoom));
   let effectiveToast = $derived(
     toast || (hasText
@@ -71,11 +69,8 @@
             ? wbPick(lang, `✓ ${res.lang_tag || 'OCR'} 识别完成（${res.elapsed_ms || 0} ms）`, `✓ Recognized via ${res.lang_tag || 'OCR'} (${res.elapsed_ms || 0} ms)`)
             : wbPick(lang, '未在截图中检测到可读文字', 'No readable text detected in capture'));
         }
-      } catch (err) {
-        toast = `${wbPick(lang, '识别失败：', 'OCR failed: ')}${String(err)}`;
-      } finally {
-        engineBusy = false;
-      }
+      } catch (err) { toast = `${wbPick(lang, '识别失败：', 'OCR failed: ')}${String(err)}`; }
+      finally { engineBusy = false; }
       return;
     }
     try {
@@ -86,9 +81,7 @@
           ? wbPick(lang, '识别结果就绪，可直接编辑或复制', 'Recognized text ready to edit or copy')
           : wbPick(lang, '截取屏幕识别文字后，将在此对照审校', 'Capture screen text with OCR to review here'));
       }
-    } catch (err) {
-      toast = `${wbPick(lang, '加载识别结果失败：', 'Load failed: ')}${String(err)}`;
-    }
+    } catch (err) { toast = `${wbPick(lang, '加载识别结果失败：', 'Load failed: ')}${String(err)}`; }
   }
 
   async function installPpocr() {
@@ -102,11 +95,8 @@
         const res = await window.tomoyo.callPlugin<OcrBoot>('re_recognize', { image_path: boot.image_path, engine: 'ppocr' });
         if (res && typeof res === 'object') applyBootResult(res, wbPick(lang, '✓ 已安装高精度引擎并重新识别', '✓ Installed PP-OCRv4 and re-recognized'));
       } else toast = wbPick(lang, '✓ 已安装高精度离线引擎', '✓ Installed PP-OCRv4 offline engine');
-    } catch (err) {
-      toast = `${wbPick(lang, '安装模型失败：', 'Install failed: ')}${String(err)}`;
-    } finally {
-      engineBusy = false;
-    }
+    } catch (err) { toast = `${wbPick(lang, '安装模型失败：', 'Install failed: ')}${String(err)}`; }
+    finally { engineBusy = false; }
   }
 
   async function reRecognizeWith(eng: 'ppocr' | 'winrt') {
@@ -116,11 +106,8 @@
     try {
       const res = await window.tomoyo.callPlugin<OcrBoot>('re_recognize', { image_path: boot.image_path, engine: eng });
       if (res && typeof res === 'object') applyBootResult(res, wbPick(lang, `✓ 已切换 ${res.lang_tag || eng} 重识`, `✓ Re-recognized with ${res.lang_tag || eng}`));
-    } catch (err) {
-      toast = `${wbPick(lang, '重新识别失败：', 'Re-recognize failed: ')}${String(err)}`;
-    } finally {
-      engineBusy = false;
-    }
+    } catch (err) { toast = `${wbPick(lang, '重新识别失败：', 'Re-recognize failed: ')}${String(err)}`; }
+    finally { engineBusy = false; }
   }
 
   let noteBusy = $state(false);
@@ -179,9 +166,42 @@
     if (id === actionSeq) toast = message;
   }
 
-  function polishWithAi() {
+  function activeTarget(): { src: string; useSpatial: boolean } {
     const sel = taEl ? text.substring(taEl.selectionStart, taEl.selectionEnd).trim() : '';
-    const target = (sel || text.trim()).slice(0, 5500);
+    return sel ? { src: sel, useSpatial: false } : { src: text, useSpatial: true };
+  }
+
+  function runStructured(act: OcrSmartAction) {
+    const { src, useSpatial } = activeTarget();
+    const spBoxes = useSpatial ? boxes : undefined, spTsv = useSpatial ? boot.tsv_text : undefined;
+    if (act === 'md-table') {
+      const md = toMarkdownTable(src, spBoxes, spTsv);
+      if (!md) { toast = wbPick(lang, '当前没有可转换的表格内容', 'No table content to convert'); return; }
+      void commitResult(md, wbPick(lang, ' Markdown 表格', 'Markdown table'));
+    } else if (act === 'csv-table') {
+      const csv = toCsvTable(src, spBoxes, spTsv);
+      if (!csv) { toast = wbPick(lang, '当前没有可导出的 CSV 数据', 'No CSV data to export'); return; }
+      void commitResult(csv, ' CSV');
+    } else if (act === 'latex') {
+      const out = toLatexBlock(src);
+      if (!out) { toast = wbPick(lang, '当前没有可转换的公式文本', 'No formula text to convert'); return; }
+      void commitResult(out, wbPick(lang, ' LaTeX 公式', 'LaTeX block'));
+    } else if (act === 'code-block') {
+      const out = toFencedCodeBlock(src);
+      if (!out) { toast = wbPick(lang, '当前没有可转换的代码片段', 'No code snippet to format'); return; }
+      void commitResult(out, wbPick(lang, '代码块', 'code block'));
+    } else {
+      const raw = src.trim().slice(0, 5200);
+      if (!raw) { toast = wbPick(lang, '当前没有可诊断的报错文本', 'No error text to diagnose'); return; }
+      void copyResult(toFencedCodeBlock(raw), wbPick(lang, '报错信息', 'error snippet'), lang === 'en');
+      postHost({ cmd: 'open_plugin_ui', plugin_id: 'dev.tomoyo.ai', query: `fix:\n${raw}` });
+      toast = wbPick(lang, `✓ 已复制报错并发送 ${raw.length} 字到 AI 诊断`, `✓ Copied & sent ${raw.length} chars to AI Diagnosis`);
+      moreToolsOpen = false;
+    }
+  }
+
+  function polishWithAi() {
+    const target = activeTarget().src.trim().slice(0, 5500);
     if (!target) { toast = wbPick(lang, '当前没有可精校的文字', 'No text available for AI polish'); return; }
     postHost({ cmd: 'open_plugin_ui', plugin_id: 'dev.tomoyo.ai', query: `polish:\n${target}` });
     toast = wbPick(lang, `已发送 ${target.length} 字到 AI 精校`, `Sent ${target.length} chars to AI`);
@@ -199,10 +219,14 @@
     }
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.shiftKey && e.key.toLowerCase() === 'c' && hasText) { e.preventDefault(); copyAll(); }
-      else if (mod && !e.shiftKey && e.key.toLowerCase() === 'c' && !isTextEntryTarget(e.target) && !window.getSelection()?.toString() && hasText) {
+      const k = e.key.toLowerCase();
+      if (mod && e.shiftKey && k === 'c' && hasText) { e.preventDefault(); copyAll(); }
+      else if (mod && e.shiftKey && k === 'm' && hasText) { e.preventDefault(); runStructured('md-table'); }
+      else if (mod && e.shiftKey && k === 'l' && hasText) { e.preventDefault(); runStructured('latex'); }
+      else if (mod && e.shiftKey && k === 'a' && hasText) { e.preventDefault(); runStructured('ai-diag'); }
+      else if (mod && !e.shiftKey && k === 'c' && !isTextEntryTarget(e.target) && !window.getSelection()?.toString() && hasText) {
         e.preventDefault(); copyAll();
-      } else if (mod && e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); togglePin(); }
+      } else if (mod && e.shiftKey && k === 't') { e.preventDefault(); togglePin(); }
       else if (e.key === 'Escape' && !e.defaultPrevented) {
         if (moreToolsOpen) moreToolsOpen = false;
         else if (activeBoxIdx !== null) { activeBoxIdx = null; hoveredBoxIdx = null; }
@@ -289,6 +313,7 @@
         <span>{wbPick(lang, '识别文本（可直接修改、划选、复制）', 'Recognized text (editable)')}</span>
         <span class="t-pill">{showingRaw ? wbPick(lang, '原始输出', 'Raw') : wbPick(lang, '智能清洗', 'Cleaned')}</span>
       </div>
+      <OcrSmartActions {lang} kind={contentKind} {hasText} onAction={runStructured} />
       {#if boot.lang_note}<div class="warn-bar">⚠ {boot.lang_note}</div>{/if}
       <textarea
         bind:this={taEl} bind:value={text} spellcheck="false"

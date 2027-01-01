@@ -53,11 +53,11 @@ describe('Stage 4A & 4B: 1-Click Workflow Scenario Templates + Multi-Device Sync
     document.body.className = '';
   });
 
-  it('all 5 workflow templates match Rust FlowStepKind 1:1 and resolve ID/keyword collisions', () => {
+  it('all 6 workflow templates match Rust FlowStepKind 1:1 and resolve ID/keyword collisions', () => {
     const rustKinds = parseRustFlowStepKinds(flowsRs);
     expect(new Set(VALID_FLOW_STEP_KINDS)).toEqual(rustKinds);
     expect(new Set(STEP_META.map((m) => m.value))).toEqual(rustKinds);
-    expect(FLOW_SCENARIO_TEMPLATES).toHaveLength(5);
+    expect(FLOW_SCENARIO_TEMPLATES).toHaveLength(6);
 
     for (const lang of ['zh', 'en'] as const) {
       let list: WorkflowDef[] = [];
@@ -79,12 +79,12 @@ describe('Stage 4A & 4B: 1-Click Workflow Scenario Templates + Multi-Device Sync
         }
         list = appendFlowFromTemplate(tpl.id, list, lang);
       }
-      expect(list).toHaveLength(5);
+      expect(list).toHaveLength(6);
 
       // Re-adding an already added template generates a unique non-colliding ID and keyword
       const dupList = appendFlowFromTemplate('tpl_clip_md_link', list, lang);
-      expect(dupList).toHaveLength(6);
-      const added = dupList[5]!;
+      expect(dupList).toHaveLength(7);
+      const added = dupList[6]!;
       expect(added.id).toBe('tpl_clip_md_link_2');
       expect(added.keyword).toBe('mdlink2');
       expect(added.steps.some((s) => s.kind === 'template' && s.value?.includes('[Link]'))).toBe(true);
