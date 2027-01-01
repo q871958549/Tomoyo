@@ -367,6 +367,7 @@ impl AppCore {
             &cfg_clone.super_panel.excluded_apps,
         );
         self.hotkeys.register_all(&cfg_clone, &self.plugin_host);
+        self.input_assist.sync(&cfg_clone);
         self.sync_auto_yield_hotkeys();
         self.rebuild_tray_menu();
         if self.is_visible() { self.resize_to_fit(); self.dispatch_query(); }

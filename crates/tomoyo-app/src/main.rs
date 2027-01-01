@@ -11,6 +11,7 @@ mod context_card;
 mod crash_guard;
 #[cfg(windows)]
 mod drag;
+mod input_assist;
 #[cfg(windows)]
 mod icon_extract;
 #[cfg(windows)]
@@ -200,6 +201,14 @@ fn main() {
     }
     init_uptime_clock();
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--input-assist") {
+        let ppid = args
+            .windows(2)
+            .find(|w| w[0] == "--parent-pid")
+            .and_then(|w| w[1].parse::<u32>().ok())
+            .unwrap_or(0);
+        std::process::exit(input_assist::run_worker(ppid));
+    }
     let is_self_test = args.iter().any(|a| a == "--self-test");
     let is_silent = args.iter().any(|a| a == "--silent");
     let is_updated = args.iter().any(|a| a == "--updated");

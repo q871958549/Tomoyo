@@ -83,6 +83,12 @@
             <div class="t-desc">{s.valid ? (s.description || s.file_name) : s.error}</div>
           </div>
           <div class="flow-ops">
+            <button
+              class="hk-pill {s.super_panel ? 'is-bound' : ''}"
+              data-pin-script-sp={s.file_name}
+              disabled={!s.valid}
+              onclick={() => postHost({ cmd: 'toggle_script_super_panel', file_name: s.file_name, pin: !s.super_panel })}
+            >⚡ {t('超级面板', 'SP')}</button>
             <button class="hk-pill" onclick={() => postHost({ cmd: 'open_path', path: s.path })}>{t('编辑', 'Edit')}</button>
             <Switch
               checked={s.enabled}

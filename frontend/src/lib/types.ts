@@ -46,6 +46,12 @@ export interface CaptureToolHotkeys {
   text: string; scroll: string; pin: string; ocr: string; ocr_copy: string; translate: string; record: string;
 }
 
+export interface InputAssistConfig {
+  snippet_auto_expand: boolean;
+  trigger_prefix: string;
+  linux_mouse_super_panel: boolean;
+}
+
 export interface SuperPanelConfig {
   enabled: boolean;
   hotkey?: string;
@@ -123,6 +129,7 @@ export interface TomoyoConfig {
     tool_hotkeys: CaptureToolHotkeys;
   };
   super_panel?: SuperPanelConfig;
+  input_assist?: InputAssistConfig;
   update: {
     auto_check: boolean;
     auto_install?: boolean;
@@ -269,6 +276,7 @@ export interface ScriptCommandEntry {
   mode: string;
   badge: string;
   arg_hint?: string | null;
+  super_panel?: boolean;
   enabled: boolean;
   valid: boolean;
   error: string;

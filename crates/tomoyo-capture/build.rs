@@ -10,6 +10,8 @@ fn main() {
 
 fn compile_linux_cap(out_dir: &Path) {
     println!("cargo:rerun-if-changed=src/linux_cap.c");
+    println!("cargo:rerun-if-changed=src/linux_cap_internal.h");
+    println!("cargo:rerun-if-changed=src/linux_cap_ctl.c");
     println!("cargo:rerun-if-changed=src/linux_cap_draw.c");
     println!("cargo:rerun-if-changed=src/linux_pin_ui.c");
     println!("cargo:rerun-if-changed=src/linux_portal.c");
@@ -69,6 +71,7 @@ fn compile_linux_cap(out_dir: &Path) {
     let mut objs = Vec::new();
     for (src, name) in [
         ("src/linux_cap.c", "linux_cap.o"),
+        ("src/linux_cap_ctl.c", "linux_cap_ctl.o"),
         ("src/linux_cap_draw.c", "linux_cap_draw.o"),
         ("src/linux_pin_ui.c", "linux_pin_ui.o"),
         ("src/linux_portal.c", "linux_portal.o"),

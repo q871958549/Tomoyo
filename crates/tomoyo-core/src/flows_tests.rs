@@ -153,3 +153,69 @@ fn only_stock_capture_templates_are_relabelled_on_upgrade() {
     old.steps[1].value = "custom".into();
     assert_eq!(sanitize_workflows(vec![old.clone()]), vec![old]);
 }
+
+#[test]
+fn run_script_step_executes_and_supports_fallback_and_background_check() {
+    let flow = WorkflowDef {
+        id: "scr_flow".into(),
+        name: "Script Flow".into(),
+        keyword: "sflow".into(),
+        hotkey: String::new(),
+        description: String::new(),
+        enabled: true,
+        pin_to_super_panel: false,
+        steps: vec![
+            FlowStep { kind: FlowStepKind::Trim, value: String::new() },
+            FlowStep { kind: FlowStepKind::RunScript, value: "sha".into() },
+            FlowStep { kind: FlowStepKind::Fallback, value: "fallback:{{input}}".into() },
+            FlowStep { kind: FlowStepKind::CopyText, value: String::new() },
+        ],
+    };
+    assert!(flow.needs_background_worker());
+    let ok = run_flow_pipeline_with_handlers(
+        &flow,
+        "  hello  ",
+        "",
+        |_, t| Ok(t.into()),
+        |spec, txt, _| Ok(format!("{spec}:{txt}")),
+    )
+    .unwrap();
+    assert_eq!(ok.copy_text.as_deref(), Some("sha:hello"));
+
+    let fb = run_flow_pipeline_with_handlers(
+        &flow,
+        "  hello  ",
+        "",
+        |_, t| Ok(t.into()),
+        |_, _, _| Err("missing script".into()),
+    )
+    .unwrap();
+    assert_eq!(fb.copy_text.as_deref(), Some("fallback:  hello  "));
+
+    assert_eq!(
+        crate::script_exec::extract_script_output("SHA-256\t64 chars\tdeadbeef\n"),
+        "deadbeef"
+    );
+    assert_eq!(
+        crate::script_exec::extract_script_output("plain line\nsecond\n"),
+        "plain line\nsecond"
+    );
+}
+
+#[test]
+fn script_meta_super_panel_header_roundtrips_and_lists() {
+    let tmp = std::env::temp_dir().join(format!("tomoyo_sp_meta_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let p = tmp.join("demo.py");
+    std::fs::write(&p, "#!/usr/bin/env python3\n# @tomoyo.title Demo\n# @tomoyo.keyword demo\nprint('ok')\n").unwrap();
+    let m0 = crate::parse_script_file_checked(&p, crate::ScriptExt::Py).unwrap();
+    assert!(!m0.super_panel);
+    crate::set_script_super_panel_flag(&p, crate::ScriptExt::Py, true).unwrap();
+    let listed = crate::list_super_panel_scripts_in(&tmp);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].keyword, "demo");
+    crate::set_script_super_panel_flag(&p, crate::ScriptExt::Py, false).unwrap();
+    assert!(crate::list_super_panel_scripts_in(&tmp).is_empty());
+    let _ = std::fs::remove_dir_all(&tmp);
+}

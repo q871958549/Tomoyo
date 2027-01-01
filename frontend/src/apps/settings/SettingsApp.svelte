@@ -58,6 +58,10 @@
   const runHotkeyAudit = () => { st.auditingHotkeys = true; postHost({ cmd: 'audit_hotkeys' }); };
   const probeHotkeyOwner = (spec: string) => { st.probingSpec = spec; st.probeResult = null; postHost({ cmd: 'probe_hotkey_owner', spec }); };
   const onToggleOverride = (v: boolean) => { st.cfg.override_conflict_hotkeys = v; scheduleSave(0); queueHkRefresh(true); };
+  function onUpdateInputAssist(patch: Partial<NonNullable<TomoyoConfig['input_assist']>>) {
+    st.cfg.input_assist = { snippet_auto_expand: false, trigger_prefix: ';', linux_mouse_super_panel: false, ...(st.cfg.input_assist || {}), ...patch };
+    scheduleSave(0);
+  }
   function onUpdateFilters(hidden: string[], custom: CustomFilterTab[], layout?: string) {
     st.cfg.hidden_builtin_filters = hidden; st.cfg.custom_filters = custom;
     if (layout) st.cfg.filter_bar_layout = layout;
@@ -269,13 +273,13 @@
             {#if subSearch === 'indexing'}<SearchClipTab cfg={st.cfg} {lang} folderErr={st.folderErr} {onUpdateFilters} onSave={scheduleSave} />
             {:else}<WebSearchTab cfg={st.cfg} {lang} onSave={scheduleSave} />{/if}
           {:else if activeTab === 'hotkeys'}
-            <HotkeysTab {st} {lang} platform={init.platform} runningApps={init.running_apps} onRunAudit={runHotkeyAudit} onProbe={probeHotkeyOwner} onApplyFreeKey={applyFreeKey} {onToggleOverride} {onUpdateAvoidance} {onUpdateSuperPanel} {onUpdatePluginConfig} {onSaveFlows} {onUpdateCaptureTools} onJumpFlows={() => { subFlows = 'flows'; switchTab('flows'); }} />
+            <HotkeysTab {st} {lang} platform={init.platform} runningApps={init.running_apps} onRunAudit={runHotkeyAudit} onProbe={probeHotkeyOwner} onApplyFreeKey={applyFreeKey} {onToggleOverride} {onUpdateAvoidance} {onUpdateSuperPanel} {onUpdateInputAssist} {onUpdatePluginConfig} {onSaveFlows} {onUpdateCaptureTools} onJumpFlows={() => { subFlows = 'flows'; switchTab('flows'); }} />
           {:else if activeTab === 'flows'}
             {@render subSeg(subFlows, [{ value: 'flows', label: lang === 'en' ? 'Action Flows' : '工作流管道' }, { value: 'snippets', label: lang === 'en' ? 'Snippets (snip)' : '短语模板库' }, { value: 'scripts', label: lang === 'en' ? 'Scripts' : '脚本命令' }, { value: 'mcp', label: lang === 'en' ? 'MCP Tools' : 'MCP 服务' }], (v) => (subFlows = v))}
             {#if subFlows === 'scripts'}
               <ScriptsSubTab {st} {lang} platform={init.platform} />
             {:else}
-              <FlowsTab {st} {lang} sub={subFlows} flowsPath={init.flows_path || ''} snippetsPath={init.snippets_path || ''} mcpPath={init.mcp_path || ''} {onSaveFlows} {onSaveSnippets} {onSaveMcp} {onProbeMcp} />
+              <FlowsTab {st} {lang} sub={subFlows} flowsPath={init.flows_path || ''} snippetsPath={init.snippets_path || ''} mcpPath={init.mcp_path || ''} {onSaveFlows} {onSaveSnippets} {onSaveMcp} {onProbeMcp} {onUpdateInputAssist} />
             {/if}
           {:else if activeTab === 'plugins'}
             {#if !(subPlugins === 'installed' && expandedPlugin)}

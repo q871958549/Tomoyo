@@ -15,7 +15,7 @@
   let {
     st, lang, platform = '', runningApps,
     onRunAudit, onProbe, onApplyFreeKey, onToggleOverride, onUpdateAvoidance,
-    onUpdateSuperPanel, onUpdatePluginConfig, onSaveFlows, onUpdateCaptureTools, onJumpFlows,
+    onUpdateSuperPanel, onUpdateInputAssist = () => {}, onUpdatePluginConfig, onSaveFlows, onUpdateCaptureTools, onJumpFlows,
   }: {
     st: SettingsRuntimeState; lang: Lang; platform?: string; runningApps: string[];
     onRunAudit: () => void; onProbe: (spec: string) => void;
@@ -23,11 +23,13 @@
     onToggleOverride: (v: boolean) => void;
     onUpdateAvoidance: (fullscreen: boolean, excluded: string[], localToggle?: string, taskbarRestore?: boolean) => void;
     onUpdateSuperPanel: (patch: Partial<NonNullable<TomoyoConfig['super_panel']>>) => void;
+    onUpdateInputAssist?: (patch: { snippet_auto_expand?: boolean; trigger_prefix?: string; linux_mouse_super_panel?: boolean }) => void;
     onUpdatePluginConfig: (hotkeys: Record<string, string>, settings: Record<string, Record<string, string | number | boolean>>, displayModes?: Record<string, string>) => void;
     onSaveFlows: (next: WorkflowDef[]) => void;
     onUpdateCaptureTools: (next: CaptureToolHotkeys, resetPluginBag?: boolean) => void;
     onJumpFlows: () => void;
   } = $props();
+  let ia = $derived(st.cfg.input_assist ?? { snippet_auto_expand: false, trigger_prefix: ';', linux_mouse_super_panel: false });
 
   let isLinux = $derived(platform ? platform === 'linux' : (typeof navigator !== 'undefined' && /linux/i.test(navigator.platform || navigator.userAgent)));
   let isEn = $derived(lang === 'en');
@@ -157,6 +159,27 @@
 <div class="t-card sec-card" style="margin-top:14px" data-unified-hotkeys data-setting="hk_plugins">
   <div class="sec-title"><Icon name="Keyboard" size={14} /><span>{t('全局快捷键总览 · 超级面板、插件与工作流集中管理', 'All Global Shortcuts · Super Panel, Plugins & Workflows')}</span></div>
   {@render hkRow('hk_super', t('超级面板全局唤起', 'Super Panel Summon'), [[sp.enabled ? t('已启用', 'Enabled') : t('已关闭', 'Off'), sp.enabled]], t('光标旁呼出快捷动作并自动翻译选中文本。', 'Cursor quick actions & instant selection translate.'), sp.hotkey ?? 'Alt+Q', SP_PRESETS, st.hotkeyHealth.super_panel, undefined, undefined, sp.enabled, (v) => onUpdateSuperPanel({ enabled: v }), (v) => onUpdateSuperPanel({ hotkey: v }))}
+  {#if isLinux && sp.enabled}
+    <div class="slot-row" data-linux-mouse-sp>
+      <div class="slot-head">
+        <div>
+          <div class="t-label">{t('Linux 鼠标长按呼出超级面板（按需 X11/XWayland 钩子）', 'Linux Mouse Hold Trigger (Opt-in X11/XWayland)')}</div>
+          <div class="t-desc">{t('默认关闭零钩子；开启后长按右键或中键唤起（纯 Wayland 无 XWayland 时自动忽略）。', 'Off by default. Long-press right/middle button on X11/XWayland.')}</div>
+        </div>
+        <Switch checked={ia.linux_mouse_super_panel} ariaLabel="Linux mouse super panel trigger" onchange={(v) => onUpdateInputAssist({ linux_mouse_super_panel: v })} />
+      </div>
+      {#if ia.linux_mouse_super_panel}
+        <div class="head-acts" style="margin-top:6px;flex-wrap:wrap">
+          {#each [['right_hold', '右键长按', 'Right Hold'], ['middle_hold', '中键长按', 'Middle Hold']] as [val, zh, en]}
+            <button class="hk-pill {sp.trigger_mode === val ? 'is-bound' : ''}" onclick={() => onUpdateSuperPanel({ trigger_mode: val })}>{isEn ? en : zh}</button>
+          {/each}
+          {#each [250, 320, 450] as ms}
+            <button class="hk-pill {sp.hold_ms === ms ? 'is-bound' : ''}" onclick={() => onUpdateSuperPanel({ hold_ms: ms })}>{ms}ms</button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
   {@render hkRow('hk_host_toggle', t('远控时本机/远端热键切换', 'Remote / Local Host Toggle'), [], t('全屏远程桌面内一键临时切回或释放本机快捷键。', 'Flip local shortcuts back on inside fullscreen remote desktop.'), st.cfg.hotkey_local_toggle ?? 'Ctrl+Alt+Space', HOST_PRESETS, st.hotkeyHealth.local_toggle, undefined, undefined, undefined, undefined, (v) => onUpdateAvoidance(st.cfg.suspend_hotkeys_in_fullscreen !== false, st.cfg.hotkey_excluded_apps || [], v, undefined))}
 
   <div class="v3-section" style="margin-top:6px">{t(`已安装插件全局快捷键（${pluginRows.length} 项）`, `Plugin Global Shortcuts (${pluginRows.length})`)}</div>

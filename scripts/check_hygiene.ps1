@@ -4,7 +4,7 @@
 param(
     [int]$MaxLines = 450,
     [int]$WarnLines = 380,
-    [int]$MaxSoftWarnings = 10,
+    [int]$MaxSoftWarnings = 0,
     [switch]$CheckBinaries
 )
 

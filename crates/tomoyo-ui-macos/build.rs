@@ -7,14 +7,17 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=src/macos_bridge.m");
     println!("cargo:rerun-if-changed=src/macos_render.m");
+    println!("cargo:rerun-if-changed=src/macos_pin.m");
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR missing"));
     let obj = out_dir.join("macos_bridge.o");
     let obj_render = out_dir.join("macos_render.o");
+    let obj_pin = out_dir.join("macos_pin.o");
     let archive = out_dir.join("libtomoyo_ui_macos_objc.a");
 
     for (src, dst) in [
         ("src/macos_bridge.m", &obj),
         ("src/macos_render.m", &obj_render),
+        ("src/macos_pin.m", &obj_pin),
     ] {
         let cc = Command::new("clang")
             .args(["-O2", "-fPIC", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-c", src, "-o"])
@@ -30,6 +33,7 @@ fn main() {
         .arg(&archive)
         .arg(&obj)
         .arg(&obj_render)
+        .arg(&obj_pin)
         .status()
         .expect("failed to invoke ar for macOS bridge");
     assert!(ar.success(), "ar failed archiving libtomoyo_ui_macos_objc.a");

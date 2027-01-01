@@ -1,7 +1,7 @@
 //! Unit tests for `ScriptCommandsProvider`: header parsing, injection-safe `.sh`/`.py`
 //! execution, bounded timeout enforcement, TSV `inline` output parsing, and `mtime` caching.
 
-use super::exec::find_program;
+use tomoyo_core::find_script_program as find_program;
 use super::*;
 use std::sync::atomic::AtomicUsize;
 use std::time::Instant;
@@ -52,6 +52,7 @@ fn parses_inline_tsv_and_plain_lines_into_copyable_results() {
         description: String::new(),
         mode: ScriptMode::Inline,
         arg_hint: None,
+        super_panel: false,
     };
     let out = "Row One\tSub One\tsecret_copy_1\nPlain Line\n\nTwo Col\tOnly Sub\n";
     let items = parse_inline_stdout(&meta, out, Lang::En, 10);

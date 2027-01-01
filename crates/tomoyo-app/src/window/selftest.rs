@@ -248,6 +248,7 @@ impl AppShell {
         if self.tray.is_some() {
             self.sync_clipboard_listener();
             self.sync_super_panel_hook();
+            self.input_assist.sync(&cfg_for_hk);
             if (force_provider_reload || hotkeys_changed) && !self.hotkeys_paused {
                 super::hotkey_avoid::sync_hotkey_avoidance(
                     cfg_for_hk.suspend_hotkeys_in_fullscreen,

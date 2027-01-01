@@ -60,6 +60,8 @@ impl ScriptExt {
     }
 }
 
+pub const MAX_SUPER_PANEL_SCRIPTS: usize = 4;
+
 #[derive(Debug, Clone)]
 pub struct ScriptMeta {
     pub path: PathBuf,
@@ -69,6 +71,7 @@ pub struct ScriptMeta {
     pub description: String,
     pub mode: ScriptMode,
     pub arg_hint: Option<String>,
+    pub super_panel: bool,
 }
 
 /// Returns true for hidden, backup, editor-temp, or explicitly disabled script filenames.
@@ -89,6 +92,7 @@ pub fn parse_script_headers(
     let (mut title, mut keyword, mut arg_hint) = (None, None, None);
     let mut description = String::new();
     let mut mode = ScriptMode::Inline;
+    let mut super_panel = false;
     for raw in lines.iter().take(MAX_SCRIPT_HEADER_LINES) {
         let Some(tag_rest) = strip_comment_tag(raw) else {
             continue;
@@ -121,6 +125,17 @@ pub fn parse_script_headers(
                 };
             }
             "arg" if !v.is_empty() => arg_hint = Some(v.to_string()),
+            "super_panel" if !v.is_empty() => {
+                super_panel = match v.to_ascii_lowercase().as_str() {
+                    "true" | "1" | "yes" => true,
+                    "false" | "0" | "no" => false,
+                    other => {
+                        return Err(format!(
+                            "invalid `@tomoyo.super_panel {other}` (use true|false)"
+                        ));
+                    }
+                };
+            }
             _ => {}
         }
     }
@@ -132,6 +147,7 @@ pub fn parse_script_headers(
         description,
         mode,
         arg_hint,
+        super_panel,
     })
 }
 
@@ -149,6 +165,89 @@ pub fn parse_script_file_checked(path: &Path, ext: ScriptExt) -> Result<ScriptMe
     }
     let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
     parse_script_headers(&refs, path, ext)
+}
+
+/// Atomically updates or inserts `@tomoyo.super_panel true|false` in the script header.
+pub fn set_script_super_panel_flag(path: &Path, ext: ScriptExt, pin: bool) -> Result<(), String> {
+    let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let eol = if raw.contains("\r\n") { "\r\n" } else { "\n" };
+    let has_trailing = raw.ends_with('\n');
+    let mut lines: Vec<String> = raw.lines().map(ToString::to_string).collect();
+    let prefix = match ext {
+        ScriptExt::Bat | ScriptExt::Cmd => "::",
+        ScriptExt::Sh | ScriptExt::Py | ScriptExt::Ps1 => "#",
+    };
+    let val = if pin { "true" } else { "false" };
+    let new_line = format!("{prefix} @tomoyo.super_panel {val}");
+    let limit = lines.len().min(MAX_SCRIPT_HEADER_LINES);
+    let mut found_idx = None;
+    let mut kw_idx = None;
+    for (i, ln) in lines.iter().take(limit).enumerate() {
+        if let Some(rest) = strip_comment_tag(ln) {
+            let k = rest.split_once(char::is_whitespace).map_or(rest.trim_end_matches(':'), |(k, _)| k.trim_end_matches(':'));
+            if k == "super_panel" {
+                found_idx = Some(i);
+                break;
+            }
+            if k == "keyword" {
+                kw_idx = Some(i);
+            }
+        }
+    }
+    if let Some(idx) = found_idx {
+        lines[idx] = new_line;
+    } else if let Some(idx) = kw_idx {
+        lines.insert(idx + 1, new_line);
+    } else {
+        lines.insert(0, new_line);
+    }
+    let mut out = lines.join(eol);
+    if has_trailing {
+        out.push_str(eol);
+    }
+    let tmp = path.with_extension("tomoyo_sp_tmp");
+    let orig_meta = std::fs::metadata(path).ok();
+    std::fs::write(&tmp, out).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    if let Some(m) = orig_meta {
+        let _ = std::fs::set_permissions(&tmp, m.permissions());
+    }
+    let _ = orig_meta;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
+/// Lists valid active scripts marked `@tomoyo.super_panel true` in `dir`, capped at 4.
+pub fn list_super_panel_scripts_in(dir: &Path) -> Vec<ScriptMeta> {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(PathBuf, ScriptExt)> = rd
+        .flatten()
+        .filter_map(|ent| {
+            let name = ent.file_name();
+            if is_ignored_script_filename(name.to_str()?) {
+                return None;
+            }
+            let path = ent.path();
+            let ext = ScriptExt::from_path(&path)?;
+            path.is_file().then_some((path, ext))
+        })
+        .collect();
+    files.sort_by(|a, b| a.0.file_name().cmp(&b.0.file_name()));
+    files.truncate(MAX_SCRIPT_FILES);
+    files
+        .into_iter()
+        .filter_map(|(path, ext)| parse_script_file_checked(&path, ext).ok())
+        .filter(|m| m.super_panel)
+        .take(MAX_SUPER_PANEL_SCRIPTS)
+        .collect()
+}
+
+pub fn list_super_panel_scripts() -> Vec<ScriptMeta> {
+    list_super_panel_scripts_in(&crate::data_dir().join("scripts"))
 }
 
 fn strip_comment_tag(line: &str) -> Option<&str> {

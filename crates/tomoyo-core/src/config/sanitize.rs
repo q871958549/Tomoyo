@@ -300,6 +300,7 @@ pub fn sanitize_config(cfg: &mut TomoyoConfig) -> Vec<String> {
     super::sanitize_filters_and_plugins(cfg);
     super::sanitize_typography(&mut cfg.typography);
     sanitize_super_panel(&mut cfg.super_panel);
+    cfg.input_assist.sanitize();
 
     notes
 }

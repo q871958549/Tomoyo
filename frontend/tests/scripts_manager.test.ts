@@ -43,7 +43,7 @@ describe('Script Commands Visual Manager', () => {
       scripts: [
         {
           file_name: 'demo.py', path: '/tmp/demo.py', title: 'Demo Tool', keyword: 'demo',
-          description: 'Quick helper', mode: 'inline', badge: 'PY', enabled: true, valid: true, error: '',
+          description: 'Quick helper', mode: 'inline', badge: 'PY', enabled: true, valid: true, super_panel: false, error: '',
         },
       ],
       config: { language: 'zh', theme: 'light', hotkey: 'Alt+Space', window: {}, apps: { extra_dirs: [] }, everything: {}, clipboard: {}, translate: {}, capture: { tool_hotkeys: {} }, update: {}, web_searches: [] },
@@ -62,6 +62,11 @@ describe('Script Commands Visual Manager', () => {
     document.querySelector<HTMLButtonElement>('[data-install-preset="docker-ps"]')?.click();
     flushSync();
     expect(posted.some((m) => m.cmd === 'install_script_preset' && m.preset_id === 'docker-ps')).toBe(true);
+
+    // Pin to Super Panel
+    document.querySelector<HTMLButtonElement>('[data-pin-script-sp="demo.py"]')?.click();
+    flushSync();
+    expect(posted.some((m) => m.cmd === 'toggle_script_super_panel' && m.file_name === 'demo.py' && m.pin === true)).toBe(true);
 
     // Toggle switch off
     document.querySelector<HTMLButtonElement>('[data-script-row="demo.py"] button[role="switch"]')?.click();

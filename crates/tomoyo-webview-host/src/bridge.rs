@@ -33,6 +33,7 @@ pub enum HostMessage {
     InstallScriptPreset { preset_id: String },
     ToggleScriptCommand { file_name: String, enabled: bool },
     DeleteScriptCommand { file_name: String },
+    ToggleScriptSuperPanel { file_name: String, pin: bool },
     CreateScriptCommand { name: String, lang: String },
     RefreshScriptCommands,
     PickFolder,
@@ -211,6 +212,10 @@ pub fn handle_host_message(raw: &str, db: &mut PluginDb, notify_hwnd: Option<isi
         ),
         HostMessage::DeleteScriptCommand { file_name } => handle_scripts_mutation(
             crate::scripts_ops::delete_script_command_at(&crate::scripts_ops::scripts_dir(), &file_name),
+            notify_hwnd,
+        ),
+        HostMessage::ToggleScriptSuperPanel { file_name, pin } => handle_scripts_mutation(
+            crate::scripts_ops::toggle_script_super_panel(&file_name, pin),
             notify_hwnd,
         ),
         HostMessage::CreateScriptCommand { name, lang } => handle_scripts_mutation(

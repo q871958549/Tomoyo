@@ -3,11 +3,13 @@
 
 pub mod app_runner;
 pub mod bridge;
+pub mod capture;
 pub mod panel;
 pub mod permissions;
 pub mod render;
 pub use app_runner::*;
 pub use bridge::*;
+pub use capture::*;
 pub use panel::*;
 pub use permissions::*;
 pub use render::*;

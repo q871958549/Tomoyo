@@ -7,8 +7,8 @@ use crate::linux::shell_query::{spawn_query_worker, QueryJob};
 use crate::linux::{
     ensure_tray_icon_png, tomoyo_linux_tray_setup, tomoyo_linux_ui_create,
     tomoyo_linux_ui_get_entry_text, tomoyo_linux_ui_hide, tomoyo_linux_ui_is_visible,
-    tomoyo_linux_ui_queue_draw, tomoyo_linux_ui_resize, tomoyo_linux_ui_set_entry_bounds,
-    tomoyo_linux_ui_set_entry_text, tomoyo_linux_ui_show, tomoyo_wl_clip_start,
+    tomoyo_linux_ui_resize, tomoyo_linux_ui_set_entry_bounds, tomoyo_linux_ui_set_entry_text,
+    tomoyo_linux_ui_show,
 };
 use crate::linux::shell_events;
 use crate::linux::sidebar_ctrl::SidebarState;
@@ -20,7 +20,7 @@ use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, RwLock};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tomoyo_core::{
     Lang, QueryRouter, ResolvedPreview, TomoyoConfig, TypographyConfig, UpdateManager,
 };
@@ -107,6 +107,7 @@ pub struct AppCore {
     pub(super) tray_plugin_actions: Vec<ActivePluginTrayAction>,
     pub(super) hotkey_ctx: tomoyo_core::HotkeyContextState,
     pub(super) last_pointer_zone: i32,
+    pub(super) input_assist: crate::input_assist::InputAssistSupervisor,
 }
 
 impl AppCore {
@@ -190,6 +191,7 @@ impl AppCore {
             tray_plugin_actions: Vec::new(),
             hotkey_ctx: tomoyo_core::HotkeyContextState::new(),
             last_pointer_zone: 0,
+            input_assist: crate::input_assist::InputAssistSupervisor::default(),
         }));
 
         CURRENT_CORE.with(|c| *c.borrow_mut() = Some(Rc::downgrade(&core)));
@@ -273,17 +275,10 @@ impl AppCore {
                 with_current_core(|st| st.handle_ipc_line(&line));
             });
             core.borrow_mut().sync_clipboard_watcher();
+            core.borrow_mut().input_assist.sync(&cfg);
         }
 
         Ok(core)
-    }
-
-    pub(super) fn sync_clipboard_watcher(&mut self) {
-        if unsafe { crate::linux::tomoyo_wl_clip_active() != 0 } {
-            self.wl_clip_active = true;
-            return;
-        }
-        self.wl_clip_active = unsafe { tomoyo_wl_clip_start(shell_events::on_wl_clip_cb) != 0 };
     }
 
     pub(super) fn is_visible(&self) -> bool {
@@ -366,14 +361,5 @@ impl AppCore {
             unsafe { tomoyo_linux_ui_set_entry_text(self.ui, cs.as_ptr()); }
         }
         self.dispatch_query();
-    }
-
-    pub(super) fn invalidate(&self) {
-        if !self.ui.is_null() { unsafe { tomoyo_linux_ui_queue_draw(self.ui); } }
-    }
-
-    pub(super) fn show_toast(&mut self, msg: &str) {
-        self.toast = Some((msg.to_string(), Instant::now() + Duration::from_secs(3)));
-        self.invalidate();
     }
 }

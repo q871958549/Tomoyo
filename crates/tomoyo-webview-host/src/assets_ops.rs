@@ -206,6 +206,12 @@ pub fn dry_run_flow_reply(flow: &WorkflowDef, sample_clip: &str) -> String {
                 text = format!("[LLM({p}) <- \"{}\"]", text.chars().take(48).collect::<String>());
                 text.clone()
             }
+            FlowStepKind::RunScript => {
+                let s = expand_preview_vars(&step.value, &text, clip);
+                effects.push(format!("运行脚本: {s}"));
+                text = format!("[SCRIPT({s}) <- \"{}\"]", text.chars().take(48).collect::<String>());
+                text.clone()
+            }
             FlowStepKind::IfContains => {
                 let matched = tomoyo_core::text_matches_keywords(&text, &step.value);
                 skip_next = !matched;

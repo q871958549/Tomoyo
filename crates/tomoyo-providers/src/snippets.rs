@@ -4,29 +4,16 @@
 //! dynamic placeholders (`{{date}}`, `{{datetime}}`, `{{unix}}`, `{{uuid}}`, `{{clipboard}}`),
 //! and pastes immediately or opens `snippets.toml` for fast editing.
 
-use chrono::Local;
-use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
-use tomoyo_core::{score_match, IndexedText, Lang, Provider, TomoyoConfig};
+use tomoyo_core::{
+    expand_snippet_template, load_or_init_snippets_at, score_match, snippets_file_path,
+    IndexedText, Lang, TomoyoConfig, Provider,
+};
+pub use tomoyo_core::SnippetEntry;
 use tomoyo_protocol::{
     ActionKind, ActionSpec, IconSpec, PreviewSpec, QueryContext, ResultCategory, ResultItem,
 };
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SnippetEntry {
-    pub keyword: String,
-    pub title: String,
-    #[serde(default)]
-    pub tags: Vec<String>,
-    pub template: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct SnippetsFile {
-    #[serde(default)]
-    snippets: Vec<SnippetEntry>,
-}
 
 struct IndexedSnippet {
     entry: SnippetEntry,
@@ -41,8 +28,8 @@ pub struct SnippetsProvider {
 
 impl SnippetsProvider {
     pub fn new(config: Arc<RwLock<TomoyoConfig>>) -> Self {
-        let path = tomoyo_core::sync_root_dir().join("snippets.toml");
-        let entries = load_or_init_snippets(&path);
+        let path = snippets_file_path();
+        let entries = load_indexed_snippets(&path);
         Self {
             config,
             entries: RwLock::new(entries),
@@ -151,8 +138,8 @@ impl Provider for SnippetsProvider {
     }
 
     fn reload(&self) {
-        let active_path = tomoyo_core::sync_root_dir().join("snippets.toml");
-        let fresh = load_or_init_snippets(&active_path);
+        let active_path = snippets_file_path();
+        let fresh = load_indexed_snippets(&active_path);
         if let Ok(mut guard) = self.entries.write() {
             *guard = fresh;
         }
@@ -160,38 +147,12 @@ impl Provider for SnippetsProvider {
 }
 
 pub fn expand_template(tpl: &str, clipboard_text: &str) -> String {
-    let now = Local::now();
-    let date = now.format("%Y-%m-%d").to_string();
-    let datetime = now.format("%Y-%m-%d %H:%M:%S").to_string();
-    let unix = now.timestamp().to_string();
-    let mut out = tpl
-        .replace("{{date}}", &date)
-        .replace("{{datetime}}", &datetime)
-        .replace("{{unix}}", &unix)
-        .replace("{{clipboard}}", clipboard_text);
-    if out.contains("{{uuid}}") {
-        let id = uuid::Uuid::new_v4().to_string();
-        out = out.replace("{{uuid}}", &id);
-    }
-    out
+    expand_snippet_template(tpl, clipboard_text)
 }
 
-fn load_or_init_snippets(path: &Path) -> Vec<IndexedSnippet> {
-    if !path.is_file() {
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let defaults = default_snippets_toml();
-        let _ = std::fs::write(path, &defaults);
-    }
-    let raw = std::fs::read_to_string(path).unwrap_or_else(|_| default_snippets_toml());
-    let parsed: SnippetsFile = toml::from_str(&raw).unwrap_or(SnippetsFile {
-        snippets: Vec::new(),
-    });
-    parsed
-        .snippets
+fn load_indexed_snippets(path: &std::path::Path) -> Vec<IndexedSnippet> {
+    load_or_init_snippets_at(path)
         .into_iter()
-        .take(500)
         .map(|entry| {
             let corpus = format!("{} {} {}", entry.keyword, entry.title, entry.tags.join(" "));
             IndexedSnippet {
@@ -200,43 +161,6 @@ fn load_or_init_snippets(path: &Path) -> Vec<IndexedSnippet> {
             }
         })
         .collect()
-}
-
-fn default_snippets_toml() -> String {
-    r#"# Tomoyo Code Snippets & Quick Templates (`snip <keyword>` or global fuzzy search)
-# Placeholders: {{date}}, {{datetime}}, {{unix}}, {{uuid}}, {{clipboard}}
-
-[[snippets]]
-keyword = "iso"
-title = "当前日期时间 (ISO)"
-tags = ["date", "time", "shijian"]
-template = "{{datetime}}"
-
-[[snippets]]
-keyword = "today"
-title = "今日日期 YYYY-MM-DD"
-tags = ["riqi", "date"]
-template = "{{date}}"
-
-[[snippets]]
-keyword = "uuid"
-title = "随机生成 UUID v4"
-tags = ["id", "guid"]
-template = "{{uuid}}"
-
-[[snippets]]
-keyword = "stamp"
-title = "当前 Unix 秒级时间戳"
-tags = ["timestamp", "epoch"]
-template = "{{unix}}"
-
-[[snippets]]
-keyword = "quote"
-title = "Markdown 引用当前剪贴板内容"
-tags = ["md", "markdown", "clipboard"]
-template = "> {{clipboard}}"
-"#
-    .to_string()
 }
 
 #[cfg(test)]

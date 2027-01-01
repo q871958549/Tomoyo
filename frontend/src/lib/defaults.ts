@@ -36,6 +36,7 @@ export function makeDefaultConfig(): TomoyoConfig {
     translate: { hotkey: 'Alt+T', target_lang: 'auto', engines: ['google', 'mymemory'], openai_base_url: 'https://api.openai.com/v1', openai_model: 'gpt-4o-mini', ollama_url: 'http://127.0.0.1:11434', ollama_model: 'qwen2.5:7b' },
     capture: { hotkey: 'Alt+S', pin_hotkey: 'F3', ocr_hotkey: '', record_hotkey: '', save_dir: '', pin_opacity: 100, copy_hex_lowercase: false, record_format: 'mp4', record_fps: 30, record_audio: 'none', record_cursor: true, tool_hotkeys: defaultCaptureToolHotkeys() },
     super_panel: { enabled: true, hotkey: 'Alt+Q', trigger_mode: 'right_hold', hold_ms: 320, auto_translate_selection: true, excluded_apps: [] },
+    input_assist: { snippet_auto_expand: false, trigger_prefix: ';', linux_mouse_super_panel: false },
     update: { auto_check: true, auto_install: false, check_interval_hours: 24, repo: OFFICIAL_REPO, last_checked_unix: 0 },
     plugin_hotkeys: {}, plugin_settings: {}, plugin_display_modes: {}, web_searches: [],
   };
@@ -72,6 +73,7 @@ export function hydrateSettingsInit(): SettingsInitPayload {
       translate: { ...def.translate, ...obj(rc.translate) },
       capture: { ...def.capture, ...obj(rc.capture), tool_hotkeys: { ...def.capture.tool_hotkeys, ...obj(rc.capture?.tool_hotkeys) } },
       super_panel: { ...def.super_panel!, ...obj(rc.super_panel), excluded_apps: arr(rc.super_panel?.excluded_apps) },
+      input_assist: { ...def.input_assist!, ...obj(rc.input_assist) },
       update: { ...def.update, ...obj(rc.update) },
       hidden_builtin_filters: arr(rc.hidden_builtin_filters),
       custom_filters: arr(rc.custom_filters),

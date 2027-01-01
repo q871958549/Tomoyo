@@ -8,6 +8,7 @@ mod capture_hotkeys;
 mod capture_prefs;
 mod hotkey;
 mod hotkey_context;
+mod input_assist;
 mod local_override;
 mod modules;
 mod paths;
@@ -39,6 +40,7 @@ pub use hotkey::{
 pub use hotkey_context::{
     classify_excluded_window, HotkeyContext, HotkeyContextState, LocalOverrideKind,
 };
+pub use input_assist::{sanitize_trigger_prefix, InputAssistConfig};
 pub use local_override::LocalConfigOverride;
 pub use modules::{
     migrate_legacy_plugin_config, sanitize_filters_and_plugins, PLUGIN_CAPTURE, PLUGIN_CLIPBOARD,
@@ -145,6 +147,9 @@ pub struct TomoyoConfig {
     /// Native cursor Super Panel (middle/right mouse hold) & inline selection translation settings.
     #[serde(default)]
     pub super_panel: SuperPanelConfig,
+    /// Opt-in external input enhancements (global snippet auto-expand, Linux mouse hold trigger).
+    #[serde(default)]
+    pub input_assist: InputAssistConfig,
     /// Auto-update check settings (GitHub Releases).
     #[serde(default)]
     pub update: UpdateConfig,
@@ -193,6 +198,7 @@ impl Default for TomoyoConfig {
             translate: TranslateConfig::default(),
             capture: CaptureConfig::default(),
             super_panel: SuperPanelConfig::default(),
+            input_assist: InputAssistConfig::default(),
             update: UpdateConfig::default(),
             plugin_registries: default_plugin_registries(),
             web_searches: default_web_searches(),

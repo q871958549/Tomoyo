@@ -239,6 +239,7 @@ impl AppShell {
             taskbar_created_msg,
             suppress_clipboard_capture: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             super_panel: Default::default(),
+            input_assist: crate::input_assist::InputAssistSupervisor::default(),
             shutting_down: false,
         });
 
@@ -249,6 +250,9 @@ impl AppShell {
         app.sync_super_panel_hook();
         if app.tray.is_some() {
             app.sync_auto_yield_hotkeys();
+            if let Ok(cfg) = app.config.read() {
+                app.input_assist.sync(&cfg);
+            }
         }
         if has_clip_subs && let Some(txt) = read_clipboard_text() {
             let now = std::time::SystemTime::now()

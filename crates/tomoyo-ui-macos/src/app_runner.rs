@@ -1,12 +1,15 @@
 //! High-level macOS launcher session & WebView lifecycle coordinator (`Tomoyo.app`).
 
 use crate::{
-    probe_macos_permissions, MacOsBackend, MacPermissionEntry, MacRenderFrame, MacThemePalette,
+    probe_macos_permissions, MacCaptureAdapter, MacCaptureMode, MacCaptureOutcome, MacOsBackend,
+    MacPermissionEntry, MacPinState, MacPinWindow, MacRenderFrame, MacThemePalette,
     MacWebViewHost,
 };
 use std::ffi::c_void;
-use tomoyo_core::TomoyoConfig;
-use tomoyo_protocol::ResultItem;
+use std::path::Path;
+use tomoyo_core::{TomoyoConfig, PLUGIN_CAPTURE};
+use tomoyo_protocol::{ActionKind, ResultItem};
+use tomoyo_ui_shared::PlatformBackend;
 
 pub struct MacLauncherApp {
     pub config: TomoyoConfig,
@@ -59,6 +62,72 @@ impl MacLauncherApp {
     ) -> Result<MacWebViewHost, String> {
         MacWebViewHost::open_html(title, 960, 670, html, on_msg, ctx)
     }
+
+    /// Executes common shell/capture actions with TCC permission guidance.
+    pub fn execute_action(&self, kind: &ActionKind) -> Result<Option<String>, String> {
+        match kind {
+            ActionKind::CopyText { text, .. } => {
+                self.backend.copy_text(text)?;
+                Ok(Some("Copied text".into()))
+            }
+            ActionKind::OpenUrl { url } => {
+                self.backend.open_target(url)?;
+                Ok(None)
+            }
+            ActionKind::LaunchPath { path, .. } => {
+                self.backend.open_target(path)?;
+                Ok(None)
+            }
+            ActionKind::RevealInExplorer { path } => {
+                self.backend.reveal_in_finder(path)?;
+                Ok(None)
+            }
+            ActionKind::OpenTerminalAt { dir } => {
+                #[cfg(target_os = "macos")]
+                {
+                    let target = dir.trim();
+                    if target.is_empty() || !Path::new(target).is_dir() {
+                        return Err("terminal directory does not exist".into());
+                    }
+                    std::process::Command::new("open")
+                        .args(["-a", "Terminal", target])
+                        .spawn()
+                        .map(|_| None)
+                        .map_err(|e| format!("open Terminal failed: {e}"))
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let _ = dir;
+                    Err("OpenTerminalAt requires macOS".into())
+                }
+            }
+            ActionKind::PluginExecute { plugin_id, action_id, payload: _ }
+                if plugin_id == PLUGIN_CAPTURE && action_id == "run_region" =>
+            {
+                match MacCaptureAdapter::capture(&MacCaptureMode::RegionToClipboard)? {
+                    MacCaptureOutcome::Captured { .. } => Ok(Some("Captured to clipboard".into())),
+                    MacCaptureOutcome::Cancelled => Ok(None),
+                    MacCaptureOutcome::PermissionRequired(rem) => {
+                        Ok(Some(format!("Permission required: {}", rem.title_en)))
+                    }
+                }
+            }
+            ActionKind::PluginExecute { plugin_id, action_id, payload }
+                if plugin_id == PLUGIN_CAPTURE && action_id == "pin_image" =>
+            {
+                let path = payload
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing image path".to_string())?;
+                let _win = MacPinWindow::open_image(
+                    Path::new(path),
+                    MacPinState::new(360, 240, 120, 120, 1.0),
+                )?;
+                Ok(Some("Pinned image".into()))
+            }
+            _ => Err("action not handled by macOS shell adapter".into()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -98,6 +167,16 @@ mod tests {
         assert_eq!(entries.len(), 3);
 
         #[cfg(not(target_os = "macos"))]
-        assert!(app.open_settings_html("Settings", "<html/>", noop_msg, std::ptr::null_mut()).is_err());
+        {
+            assert!(app.open_settings_html("Settings", "<html/>", noop_msg, std::ptr::null_mut()).is_err());
+            let cap_act = ActionKind::PluginExecute {
+                plugin_id: PLUGIN_CAPTURE.into(),
+                action_id: "run_region".into(),
+                payload: Default::default(),
+            };
+            let msg = app.execute_action(&cap_act).unwrap().unwrap();
+            assert!(msg.contains("Screen Recording"));
+            assert!(app.execute_action(&ActionKind::OpenTerminalAt { dir: "/tmp".into() }).is_err());
+        }
     }
 }

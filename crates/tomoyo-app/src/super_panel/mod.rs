@@ -37,6 +37,13 @@ pub enum SuperActionKind {
     FillLauncher(String),
     AttachFiles(Vec<String>),
     RunFlow { flow_id: String, input: String },
+    RunScript {
+        keyword: String,
+        title: String,
+        mode: tomoyo_core::ScriptMode,
+        path: std::path::PathBuf,
+        input: String,
+    },
     CoreAction(ActionKind),
 }
 
@@ -257,9 +264,11 @@ pub fn build_actions_for_context(
     if matches!(ctx, SuperContext::Text { .. } | SuperContext::Empty) {
         let input = match ctx { SuperContext::Text { raw, .. } => raw.as_str(), _ => "" };
         let pinned = pinned_super_panel_flows();
-        if !pinned.is_empty() {
+        let pinned_scripts = tomoyo_core::list_super_panel_scripts();
+        if !pinned.is_empty() || !pinned_scripts.is_empty() {
             const MAX_WITH_FLOWS: usize = 8;
-            while actions.len() + pinned.len() > MAX_WITH_FLOWS && actions.len() > 1 {
+            let extra = pinned.len() + pinned_scripts.len();
+            while actions.len() + extra > MAX_WITH_FLOWS && actions.len() > 1 {
                 if let Some(rm) = actions.iter().rposition(|a| !matches!(a.id.as_str(), "sp:search_tomoyo" | "sp:launcher")) {
                     actions.remove(rm);
                 } else {
@@ -270,12 +279,27 @@ pub fn build_actions_for_context(
                 .iter()
                 .position(|a| matches!(a.id.as_str(), "sp:search_tomoyo" | "sp:launcher"))
                 .unwrap_or(actions.len());
-            let mut flows_to_add = Vec::new();
+            let mut to_add = Vec::new();
             for f in pinned {
-                if actions.len() + flows_to_add.len() >= MAX_WITH_FLOWS { break; }
-                flows_to_add.push(act(&format!("sp:flow:{}", f.id), "⚡", &f.name, SuperActionKind::RunFlow { flow_id: f.id, input: input.into() }));
+                if actions.len() + to_add.len() >= MAX_WITH_FLOWS { break; }
+                to_add.push(act(&format!("sp:flow:{}", f.id), "⚡", &f.name, SuperActionKind::RunFlow { flow_id: f.id, input: input.into() }));
             }
-            actions.splice(insert_at..insert_at, flows_to_add);
+            for sc in pinned_scripts {
+                if actions.len() + to_add.len() >= MAX_WITH_FLOWS { break; }
+                to_add.push(act(
+                    &format!("sp:script:{}", sc.keyword),
+                    "⌘",
+                    &sc.title,
+                    SuperActionKind::RunScript {
+                        keyword: sc.keyword,
+                        title: sc.title,
+                        mode: sc.mode,
+                        path: sc.path,
+                        input: input.into(),
+                    },
+                ));
+            }
+            actions.splice(insert_at..insert_at, to_add);
         }
     }
     actions

@@ -24,6 +24,7 @@ pub struct ScriptCommandRow {
     pub mode: String,
     pub badge: String,
     pub arg_hint: Option<String>,
+    pub super_panel: bool,
     pub enabled: bool,
     pub valid: bool,
     pub error: String,
@@ -132,6 +133,7 @@ pub fn list_script_commands_at(dir: &Path) -> Vec<ScriptCommandRow> {
                     mode: meta.mode.as_str().to_string(),
                     badge: meta.ext.badge().to_string(),
                     arg_hint: meta.arg_hint,
+                    super_panel: meta.super_panel,
                     enabled,
                     valid: true,
                     error: String::new(),
@@ -145,6 +147,7 @@ pub fn list_script_commands_at(dir: &Path) -> Vec<ScriptCommandRow> {
                     mode: "inline".into(),
                     badge: ext.badge().to_string(),
                     arg_hint: None,
+                    super_panel: false,
                     enabled,
                     valid: false,
                     error: err,
@@ -288,6 +291,26 @@ pub fn create_script_command_at(dir: &Path, name: &str, lang: &str) -> Result<St
     std::fs::write(&target, body).map_err(|e| format!("写入脚本失败: {e}"))?;
     set_exec_if_unix(&target, ext);
     Ok(format!("已创建 {slug}.{ext}（触发词：{kw}）"))
+}
+
+pub fn toggle_script_super_panel(file_name: &str, pin: bool) -> Result<String, String> {
+    toggle_script_super_panel_at(&scripts_dir(), file_name, pin)
+}
+
+pub fn toggle_script_super_panel_at(dir: &Path, file_name: &str, pin: bool) -> Result<String, String> {
+    let (disk, active_name) = validate_script_basename(file_name)?;
+    let target = dir.join(&disk);
+    if !target.is_file() {
+        return Err(format!("脚本文件不存在: {disk}"));
+    }
+    let ext = ScriptExt::from_path(Path::new(&active_name))
+        .ok_or_else(|| "不支持的脚本扩展名".to_string())?;
+    tomoyo_core::set_script_super_panel_flag(&target, ext, pin)?;
+    Ok(if pin {
+        format!("已将 {active_name} 固定到超级面板")
+    } else {
+        format!("已从超级面板取消固定 {active_name}")
+    })
 }
 
 pub fn scripts_updated_reply(dir: &Path, res: Result<String, String>) -> (String, bool) {

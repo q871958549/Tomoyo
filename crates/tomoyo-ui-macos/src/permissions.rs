@@ -101,6 +101,67 @@ pub fn probe_macos_permissions(prompt_accessibility: bool) -> MacPermissionRepor
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MacPermissionRemediation {
+    pub kind: MacPermissionKind,
+    pub settings_url: &'static str,
+    pub title_zh: &'static str,
+    pub title_en: &'static str,
+    pub steps_zh: &'static [&'static str],
+    pub steps_en: &'static [&'static str],
+    pub tcc_reset_hint: &'static str,
+}
+
+pub fn build_remediation_plan(report: &MacPermissionReport) -> Vec<MacPermissionRemediation> {
+    report
+        .entries
+        .iter()
+        .filter(|e| !e.granted)
+        .map(|e| {
+            let (steps_zh, steps_en, reset): (&[&str], &[&str], &str) = match e.kind {
+                MacPermissionKind::Accessibility => (
+                    &["打开系统设置 → 隐私与安全性 → 辅助功能", "勾选 Tomoyo.app 后重新唤起"],
+                    &["Open System Settings → Privacy & Security → Accessibility", "Enable Tomoyo.app and retry"],
+                    "tccutil reset Accessibility dev.tomoyo.launcher",
+                ),
+                MacPermissionKind::ScreenRecording => (
+                    &["打开系统设置 → 隐私与安全性 → 屏幕录制", "勾选 Tomoyo.app 并重启应用以生效"],
+                    &["Open System Settings → Privacy & Security → Screen Recording", "Enable Tomoyo.app and relaunch"],
+                    "tccutil reset ScreenCapture dev.tomoyo.launcher",
+                ),
+                MacPermissionKind::InputMonitoring => (
+                    &["打开系统设置 → 隐私与安全性 → 输入监控", "勾选 Tomoyo.app 以启用热键冲突恢复"],
+                    &["Open System Settings → Privacy & Security → Input Monitoring", "Enable Tomoyo.app for hotkey recovery"],
+                    "tccutil reset ListenEvent dev.tomoyo.launcher",
+                ),
+            };
+            MacPermissionRemediation {
+                kind: e.kind,
+                settings_url: e.settings_url,
+                title_zh: e.title_zh,
+                title_en: e.title_en,
+                steps_zh,
+                steps_en,
+                tcc_reset_hint: reset,
+            }
+        })
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+pub fn open_permission_settings(kind: MacPermissionKind) -> Result<(), String> {
+    std::process::Command::new("open")
+        .arg(settings_deep_link(kind))
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("open settings deep link failed: {e}"))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn open_permission_settings(kind: MacPermissionKind) -> Result<(), String> {
+    Err(format!("open_permission_settings({}) requires macOS", settings_deep_link(kind)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,10 +174,13 @@ mod tests {
 
         let rep = probe_macos_permissions(false);
         assert_eq!(rep.entries.len(), 3);
+        let plan = build_remediation_plan(&rep);
         #[cfg(not(target_os = "macos"))]
         {
             assert!(!rep.all_granted());
             assert_eq!(rep.missing_kinds().len(), 3);
+            assert_eq!(plan.len(), 3);
+            assert!(plan.iter().all(|p| p.tcc_reset_hint.starts_with("tccutil reset ")));
         }
         assert!(rep.entries.iter().all(|e| !e.title_zh.is_empty() && !e.reason_en.is_empty()));
     }

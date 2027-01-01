@@ -30,6 +30,8 @@ fn compile_linux_shell(out_dir: &Path) {
     println!("cargo:rerun-if-changed=src/linux/linux_clip_bridge.c");
     println!("cargo:rerun-if-changed=src/linux/portal_hotkeys.c");
     println!("cargo:rerun-if-changed=src/linux/kwin_pos.c");
+    println!("cargo:rerun-if-changed=src/linux/kwin_internal.h");
+    println!("cargo:rerun-if-changed=src/linux/kwin_fg.c");
     println!("cargo:rerun-if-changed=src/linux/wl_clip_internal.h");
     println!("cargo:rerun-if-changed=src/linux/wl_clip.c");
     println!("cargo:rerun-if-changed=src/linux/wl_clip_ops.c");
@@ -82,6 +84,7 @@ fn compile_linux_shell(out_dir: &Path) {
         ("src/linux/linux_clip_bridge.c", "linux_app_clip_bridge.o"),
         ("src/linux/portal_hotkeys.c", "linux_app_portal_hk.o"),
         ("src/linux/kwin_pos.c", "linux_app_kwinpos.o"),
+        ("src/linux/kwin_fg.c", "linux_app_kwinfg.o"),
         ("src/linux/wl_clip.c", "linux_app_wlclip.o"),
         ("src/linux/wl_clip_ops.c", "linux_app_wlclip_ops.o"),
         ("src/linux/wl_activate.c", "linux_app_wlactivate.o"),

@@ -3,109 +3,12 @@
 use super::{default_scripts_dir, ScriptExt, ScriptMeta, ScriptMode};
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
-use tomoyo_core::Lang;
+use tomoyo_core::{build_script_command, Lang};
 use tomoyo_protocol::{ActionKind, ActionSpec, ResultItem};
 
 const MAX_STDOUT_BYTES: u64 = 64 * 1024;
-
-#[cfg(windows)]
-fn is_usable_executable(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|meta| {
-        meta.is_file()
-            && meta.len() > 0
-            && !path
-                .to_string_lossy()
-                .to_ascii_lowercase()
-                .contains(r"\microsoft\windowsapps\")
-    })
-}
-
-#[cfg(not(windows))]
-fn is_usable_executable(path: &Path) -> bool {
-    path.is_file()
-}
-
-pub(crate) fn find_program(candidates: &[&str]) -> Option<String> {
-    let path_var = std::env::var_os("PATH").unwrap_or_default();
-    for &cand in candidates {
-        let cp = Path::new(cand);
-        if cp.is_absolute() && is_usable_executable(cp) {
-            return Some(cand.to_string());
-        }
-        for dir in std::env::split_paths(&path_var) {
-            let direct = dir.join(cand);
-            if is_usable_executable(&direct) {
-                return Some(direct.to_string_lossy().into_owned());
-            }
-            #[cfg(windows)]
-            {
-                let with_exe = dir.join(format!("{cand}.exe"));
-                if is_usable_executable(&with_exe) {
-                    return Some(with_exe.to_string_lossy().into_owned());
-                }
-            }
-        }
-    }
-    None
-}
-
-fn build_script_command(path: &Path, ext: ScriptExt, user_arg: &str, clip: &str) -> Command {
-    let mut cmd = match ext {
-        ScriptExt::Sh => {
-            #[cfg(windows)]
-            let bin = find_program(&[r"C:\Program Files\Git\bin\bash.exe", "bash"])
-                .unwrap_or_else(|| "bash".into());
-            #[cfg(not(windows))]
-            let bin = find_program(&["bash", "sh"]).unwrap_or_else(|| "bash".into());
-            let mut c = Command::new(bin);
-            c.arg(path).arg(user_arg);
-            c
-        }
-        ScriptExt::Py => {
-            #[cfg(windows)]
-            let bin = find_program(&["python", "python3", "py"]).unwrap_or_else(|| "python".into());
-            #[cfg(not(windows))]
-            let bin = find_program(&["python3", "python"]).unwrap_or_else(|| "python3".into());
-            let mut c = Command::new(bin);
-            c.env("PYTHONIOENCODING", "utf-8").env("PYTHONUTF8", "1");
-            c.arg("-u").arg(path).arg(user_arg);
-            c
-        }
-        ScriptExt::Ps1 => {
-            let bin = find_program(&["pwsh", "powershell"]).unwrap_or_else(|| "pwsh".into());
-            let mut c = Command::new(bin);
-            c.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
-                .arg(path)
-                .arg(user_arg);
-            c
-        }
-        ScriptExt::Bat | ScriptExt::Cmd => {
-            let mut c = Command::new(path);
-            c.arg(user_arg);
-            c
-        }
-    };
-    if let Some(parent) = path.parent().filter(|p| p.is_dir()) {
-        cmd.current_dir(parent);
-    }
-    let bounded_clip: String = clip.chars().take(8_192).collect();
-    cmd.env("TOMOYO_ARG", user_arg)
-        .env("TOMOYO_CLIPBOARD", bounded_clip)
-        .stdin(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    cmd
-}
 
 /// Spawns an `exec`-mode script asynchronously after validating it resides in `<data_dir>/scripts/`.
 pub fn spawn_script_async(raw_path: &Path, user_arg: &str) -> Result<(), String> {

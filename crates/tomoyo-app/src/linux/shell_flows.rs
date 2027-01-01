@@ -126,10 +126,11 @@ impl AppCore {
         };
         let revision = crate::actions::flow_copy::revision();
         let clip = read_clipboard_text().unwrap_or_default();
-        if flow.has_llm_step() {
+        if flow.needs_background_worker() {
             let tr = self.config.read().map(|c| c.translate.clone()).unwrap_or_default();
             let inp = input.to_string();
-            self.show_toast(&format!("正在执行「{}」（本地/AI 处理中）…", flow.name));
+            let label = if flow.has_llm_step() { "本地/AI 处理中" } else { "脚本执行中" };
+            self.show_toast(&format!("正在执行「{}」（{label}）…", flow.name));
             let _ = std::thread::Builder::new().name("tomoyo-flow-llm".into()).spawn(move || {
                 let res = run_flow_pipeline_with_llm(&flow, &inp, &clip, |p, t| run_flow_llm_transform(&tr, p, t));
                 schedule_on_ui(move || with_current_core(|st| match res {

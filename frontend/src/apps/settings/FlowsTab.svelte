@@ -14,13 +14,14 @@
   let {
     st = undefined, flows = [], snippets = [], mcpServers = [], dryRes = null, mcpProbe = null, probingMcp = '',
     lang, sub = 'flows', flowsPath, snippetsPath = '', mcpPath = '',
-    onSaveFlows, onSaveSnippets = () => {}, onSaveMcp = () => {}, onProbeMcp = () => {},
+    onSaveFlows, onSaveSnippets = () => {}, onSaveMcp = () => {}, onProbeMcp = () => {}, onUpdateInputAssist = () => {},
   }: {
     st?: SettingsRuntimeState; flows?: WorkflowDef[]; snippets?: SnippetEntry[]; mcpServers?: McpServerEntry[];
     dryRes?: DryRunState | null; mcpProbe?: McpProbeResult | null; probingMcp?: string;
     lang: Lang; sub?: string; flowsPath: string; snippetsPath?: string; mcpPath?: string;
     onSaveFlows: (next: WorkflowDef[]) => void; onSaveSnippets?: (next: SnippetEntry[]) => void;
     onSaveMcp?: (next: McpServerEntry[]) => void; onProbeMcp?: (srv: McpServerEntry) => void;
+    onUpdateInputAssist?: (patch: { snippet_auto_expand?: boolean; trigger_prefix?: string; linux_mouse_super_panel?: boolean }) => void;
   } = $props();
 
   let fls = $derived(st ? st.flows : flows);
@@ -29,6 +30,7 @@
   let mProbe = $derived(st ? st.mcpProbe : mcpProbe);
   let pMcp = $derived(st ? st.probingMcp : probingMcp);
   let dr = $derived((st ? st.dryRes : dryRes) as DryRunState | null);
+  let ia = $derived(st?.cfg.input_assist ?? { snippet_auto_expand: false, trigger_prefix: ';', linux_mouse_super_panel: false });
 
   let isEn = $derived(lang === 'en');
   const t = (zh: string, en: string) => (isEn ? en : zh);
@@ -149,6 +151,20 @@
   {@render tomlDev(mcpPath, 'mcp.toml', 'mcp', 'reveal_path')}
 {:else if sub === 'snippets'}
   <div class="tab-head"><h2>{t('快捷短语与模板 (snip)', 'Snippets (snip)')}</h2><p class="tab-lead">{t('输入触发词快速展开常用文本、日期或剪贴板内容。', 'Expand frequent text, dates, or clipboard content.')}</p></div>
+  <div class="t-card" style="margin-bottom:12px" data-input-assist-snippets>
+    <div class="slot-head">
+      <div><div class="t-label">{t('全局输入触发自动展开（按需）', 'Global Auto-Expand (Opt-in)')}</div><div class="t-desc">{t('默认关闭零钩子；开启后在任意输入框键入前缀加触发词自动展开。', 'Off by default (zero hooks). Expands prefix + keyword in any input box.')}</div></div>
+      <Switch checked={ia.snippet_auto_expand} ariaLabel="Global snippet auto expand" onchange={(v) => onUpdateInputAssist({ snippet_auto_expand: v })} />
+    </div>
+    {#if ia.snippet_auto_expand}
+      <div class="head-acts" style="margin-top:8px">
+        <span class="t-desc">{t('触发前缀：', 'Prefix:')}</span>
+        {#each [';', ':', '/', '`'] as pfx}
+          <button class="hk-pill {ia.trigger_prefix === pfx ? 'is-bound' : ''}" data-ia-prefix={pfx} onclick={() => onUpdateInputAssist({ trigger_prefix: pfx })}>{pfx}</button>
+        {/each}
+      </div>
+    {/if}
+  </div>
   <div class="t-card flow-list">
     {#if !snips.length}<div class="empty-msg">{t('暂无短语，可在下方录入。', 'No snippets yet.')}</div>
     {:else}{#each snips as s}

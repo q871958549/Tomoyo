@@ -5,7 +5,7 @@ import type { WorkflowDef, WorkflowStep } from './types';
 export const VALID_FLOW_STEP_KINDS = [
   'read_clipboard', 'capture_region', 'capture_ocr', 'capture_translate',
   'trim', 'single_line', 'trim_lines', 'uppercase', 'lowercase', 'url_encode',
-  'template', 'llm_transform', 'copy_text', 'paste_text', 'open_url', 'open_path',
+  'template', 'llm_transform', 'run_script', 'copy_text', 'paste_text', 'open_url', 'open_path',
   'launch_translate', 'save_note', 'fill_query', 'window_layout',
   'if_contains', 'fallback', 'toast',
 ] as const;
@@ -24,6 +24,7 @@ lowercase|转为小写|Lowercase|
 url_encode|URL 编码|URL Encode|
 template|模板拼装|Template|例如 [{{date}}] {{text}}
 llm_transform|本地/AI 文本处理|Local / AI Transform|系统提示词
+run_script|运行本地脚本|Run Local Script|脚本触发词或文件名（如 sha / jwt）
 copy_text|复制到剪贴板|Copy to Clipboard|
 paste_text|直贴回原窗口|Paste to Window|
 launch_translate|多源翻译|Launch Translate|
@@ -129,6 +130,21 @@ export const FLOW_SCENARIO_TEMPLATES: FlowScenarioTemplate[] = [
       { kind: 'trim_lines', value: '' },
       { kind: 'fill_query', value: 'ai diag {{text}}' },
       { kind: 'toast', value: isEn ? 'Captured error — press Ctrl+Shift+A in OCR or run ai diag' : '已启动报错截图识字，可在 OCR 面板一键 AI 诊断 (Ctrl+Shift+A)' },
+    ],
+  },
+  {
+    id: 'tpl_sel_script_sha',
+    keyword: 'shaclip',
+    zhName: '剪贴板文本调用本地脚本算哈希',
+    enName: 'Hash Clipboard via Local Script',
+    zhDesc: '读取剪贴板 → 调用本地 sha 脚本计算摘要 → 写回剪贴板',
+    enDesc: 'Read clipboard → run local sha script → copy digest back',
+    steps: (isEn) => [
+      { kind: 'read_clipboard', value: '' },
+      { kind: 'trim', value: '' },
+      { kind: 'run_script', value: 'sha' },
+      { kind: 'copy_text', value: '' },
+      { kind: 'toast', value: isEn ? 'Hashed via local script & copied' : '已通过本地脚本计算摘要并复制' },
     ],
   },
 ];

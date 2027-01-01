@@ -8,6 +8,7 @@ const examples: Record<string, [string, string, string, string]> = {
   tpl_clip_md_link: ['https://example.org', '[Link](https://example.org)', 'https://example.org', '[Link](https://example.org)'],
   tpl_clip_clean: ['  第一行\n\n第二行  ', '第一行\n第二行', '  One\n\nTwo  ', 'One\nTwo'],
   tpl_uuid_ts: ['当前时间', 'UUID · 日期时间 (时间戳)', 'Current time', 'UUID · date and time (timestamp)'],
+  tpl_sel_script_sha: ['hello', '本地脚本输出的 SHA-256 摘要', 'hello', 'SHA-256 digest from local script'],
 };
 
 export function flowExample(id: string, en: boolean) {
@@ -21,6 +22,7 @@ export function flowEffects(steps: WorkflowStep[], en: boolean) {
   const add = (zh: string, eng: string) => hints.push(en ? eng : zh);
   if (kinds.has('capture_translate') || kinds.has('launch_translate')) add('翻译可能联网', 'Translation may go online');
   if (kinds.has('llm_transform')) add('使用模型，可能联网', 'Model may go online');
+  if (kinds.has('run_script')) add('执行本地脚本', 'Runs local script');
   if (kinds.has('copy_text') || kinds.has('paste_text')) add('写入剪贴板', 'Writes clipboard');
   if (kinds.has('paste_text')) add('粘贴回原窗口', 'Pastes into previous window');
   if (kinds.has('save_note')) add('写入便签', 'Saves a note');

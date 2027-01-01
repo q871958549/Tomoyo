@@ -28,6 +28,7 @@ mod query_worker;
 mod selftest;
 mod sidebar_menu;
 mod super_panel_ctrl;
+mod super_panel_exec;
 mod translate_ctrl;
 mod updater_ctrl;
 mod wndproc;
@@ -170,6 +171,7 @@ pub struct AppShell {
     pub(super) taskbar_created_msg: u32,
     pub(super) suppress_clipboard_capture: Arc<AtomicBool>,
     pub(super) super_panel: super_panel_ctrl::SuperPanelBridge,
+    pub(super) input_assist: crate::input_assist::InputAssistSupervisor,
     pub(super) shutting_down: bool,
 }
 
@@ -344,6 +346,7 @@ impl AppShell {
 impl Drop for AppShell {
     fn drop(&mut self) {
         hotkey_avoid::uninstall_foreground_watch();
+        self.input_assist.shutdown();
         self.shutdown_super_panel();
         self.plugin_host.shutdown_all();
         self.preview_loader.cancel_all();

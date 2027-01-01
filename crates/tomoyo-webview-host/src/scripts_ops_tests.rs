@@ -33,6 +33,13 @@ fn preset_install_toggle_create_delete_and_traversal_guard() {
     let bad = list.iter().find(|r| r.file_name == "bad.py").unwrap();
     assert!(!bad.valid && !bad.error.is_empty());
 
+    // Toggle super_panel pin
+    toggle_script_super_panel_at(&dir, "json-jwt-decode.py", true).unwrap();
+    let list = list_script_commands_at(&dir);
+    assert!(list.iter().find(|r| r.file_name == "json-jwt-decode.py").unwrap().super_panel);
+    toggle_script_super_panel_at(&dir, "json-jwt-decode.py", false).unwrap();
+    assert!(!list_script_commands_at(&dir).iter().find(|r| r.file_name == "json-jwt-decode.py").unwrap().super_panel);
+
     // Create & delete
     create_script_command_at(&dir, "Quick Demo", "py").unwrap();
     assert!(dir.join("quick-demo.py").is_file());
