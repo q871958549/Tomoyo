@@ -242,7 +242,8 @@ fn run_pin_window_inner(
         tomoyo_cap_win_set_custom_drag(1);
         tomoyo_cap_pin_register_sigusr1();
         tomoyo_cap_pin_set_title(c"Tomoyo Pin".as_ptr());
-        crate::linux_pin_wm::apply_pin_compositor_rules();
+        let rect = (cx >= -16_000 && cy >= -16_000).then_some((cx, cy, lw, lh));
+        crate::linux_pin_wm::apply_pin_compositor_rules(rect);
         tomoyo_cap_win_run(lw, lh, 0, cx, cy, ptr, on_pin_draw, on_pin_key, on_pin_mouse);
         tomoyo_cap_win_set_custom_drag(0);
     }

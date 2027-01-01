@@ -77,6 +77,10 @@ node scripts/sync-package-manifests.mjs --check
 node scripts/sync-package-manifests.mjs --version 4.2.0 --sha256sums SHA256SUMS.txt
 ```
 
+### 云端全自动发版（GitHub Actions `workflow_run`）
+
+推送修改了 `Cargo.toml` `[workspace.package].version` 的提交至 `main` 且 **`CI` 全绿**后，[`.github/workflows/release.yml`](../.github/workflows/release.yml) 的 `prepare-gate` 会自动检测到远端尚无 `v<version>` 标签，随后在云端零人工干预完成：四架构构建 → 创建附注标签 `v<version>` → 提取 `docs/RELEASE_NOTES_NEXT.md` 对应章节 → SLSA 溯源证明与 Release 发布 → 自动回写同步后的 `packaging/` 与 `flake.nix` SHA-256 清单至 `main`（`[skip ci]`）。未升版本号的日常提交将在 `~10s` 内自动跳过。
+
 提交至官方上游仓库：
 - **Winget (`microsoft/winget-pkgs`)**：`wingetcreate update TomoyoContributors.Tomoyo --version 4.2.0 --urls "https://github.com/q871958549/Tomoyo/releases/download/v4.2.0/Tomoyo-v4.2.0-windows-x64-setup.exe" --submit`
 - **Scoop (`ScoopInstaller/Extras`)**：将同步后的 `packaging/scoop/tomoyo.json` 提交 PR。

@@ -164,17 +164,17 @@ pub(crate) fn make_preview_line(s: &str) -> String {
 
 pub(crate) fn export_pinned_clips_mirror(db: Option<&Mutex<Connection>>) {
     #[derive(Serialize)]
-    struct MirrorItem { text: String, tag: String, note: String, source_app: String, captured_at_unix: i64 }
+    struct MirrorItem { text: String, tag: String, note: String, source_app: String, captured_at_unix: i64, pinned: bool }
     let Some(db_lock) = db else { return };
     let Ok(conn) = db_lock.lock() else { return };
     let Ok(mut stmt) = conn.prepare(
-        "SELECT text, tag, note, source_app, captured_at FROM clipboard_history \
-         WHERE pinned != 0 AND kind = 'text' ORDER BY captured_at DESC LIMIT 64",
+        "SELECT text, tag, note, source_app, captured_at, pinned FROM clipboard_history \
+         WHERE (pinned != 0 OR tag != '') AND kind = 'text' ORDER BY pinned DESC, captured_at DESC LIMIT 64",
     ) else { return };
     let rows: Vec<MirrorItem> = stmt.query_map([], |r| Ok(MirrorItem {
         text: r.get::<_, String>(0)?, tag: r.get::<_, String>(1)?,
         note: r.get::<_, String>(2)?, source_app: r.get::<_, String>(3)?,
-        captured_at_unix: r.get::<_, i64>(4)?,
+        captured_at_unix: r.get::<_, i64>(4)?, pinned: r.get::<_, i64>(5)? != 0,
     })).map(|it| it.flatten().collect()).unwrap_or_default();
     let dst = crate::config::tomoyo_data_dir().join("pinned_clips.json");
     if let Some(p) = dst.parent() { let _ = std::fs::create_dir_all(p); }

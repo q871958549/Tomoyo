@@ -201,6 +201,13 @@ pub fn dry_run_flow_reply(flow: &WorkflowDef, sample_clip: &str) -> String {
                 text = expand_preview_vars(&step.value, &text, clip);
                 text.clone()
             }
+            FlowStepKind::RegexReplace => {
+                let spec = expand_preview_vars(&step.value, &text, clip);
+                match tomoyo_core::apply_mini_regex_rule(&spec, &text) {
+                    Ok(out) => { text = out; text.clone() }
+                    Err(e) => format!("[REGEX ERR: {e}]"),
+                }
+            }
             FlowStepKind::LlmTransform => {
                 let p = expand_preview_vars(&step.value, &text, clip);
                 text = format!("[LLM({p}) <- \"{}\"]", text.chars().take(48).collect::<String>());

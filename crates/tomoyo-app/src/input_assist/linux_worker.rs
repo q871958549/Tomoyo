@@ -1,15 +1,17 @@
-//! Opt-in Linux X11/XWayland input-assist worker:
+//! Opt-in Linux X11/XWayland + Wayland-native input-assist worker:
 //! - Mouse button-hold Super Panel trigger (`right_hold` / `middle_hold` / `middle_click`)
-//! - Global snippet suffix expansion via `XQueryKeymap` + `XTestFakeKeyEvent`
-//!
-//! Exits cleanly if `DISPLAY` is unavailable (pure Wayland without XWayland).
+//! - Global snippet suffix expansion via `wl-copy`/`wtype`/`ydotool`, falling back to `XTest`
+//! - Honors fullscreen & `hotkey_excluded_apps` avoidance via daemon IPC (`query_avoid`)
+
+#[path = "linux_inject.rs"]
+mod linux_inject;
 
 use super::is_parent_alive;
+use linux_inject::{
+    probe_inject_backend, query_daemon_avoid, read_clip_quick, send_ipc_line,
+    try_wayland_native_expand, write_clip_quick, WaylandInjectBackend,
+};
 use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
-use std::io::Write;
-use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use tomoyo_core::{
     expand_snippet_template, load_or_init_snippets_at, snippets_file_path, SnippetSuffixMatcher,
@@ -58,48 +60,6 @@ unsafe extern "C" {
     fn XFlush(display: *mut XDisplay) -> c_int;
 }
 
-fn ipc_socket_path() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|p| p.is_dir())
-        .unwrap_or_else(std::env::temp_dir)
-        .join("tomoyo-ipc.sock")
-}
-
-fn send_ipc_line(line: &str) {
-    if let Ok(mut stream) = UnixStream::connect(ipc_socket_path()) {
-        let _ = stream.write_all(line.as_bytes());
-        let _ = stream.write_all(b"\n");
-    }
-}
-
-fn read_clip_quick() -> String {
-    Command::new("xclip")
-        .args(["-o", "-selection", "clipboard"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default()
-}
-
-fn write_clip_quick(text: &str) -> bool {
-    if let Ok(mut ch) = Command::new("xclip")
-        .args(["-i", "-selection", "clipboard"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        if let Some(mut stdin) = ch.stdin.take() {
-            let _ = stdin.write_all(text.as_bytes());
-        }
-        return ch.wait().is_ok_and(|s| s.success());
-    }
-    false
-}
-
 unsafe fn tap_key(dpy: *mut XDisplay, ks: c_ulong) {
     unsafe {
         let kc = XKeysymToKeycode(dpy, ks);
@@ -110,24 +70,31 @@ unsafe fn tap_key(dpy: *mut XDisplay, ks: c_ulong) {
     }
 }
 
-unsafe fn expand_via_xtest(dpy: *mut XDisplay, erase_chars: usize, expanded: &str) {
+unsafe fn expand_snippet_text(
+    dpy: *mut XDisplay,
+    backend: WaylandInjectBackend,
+    erase_chars: usize,
+    expanded: &str,
+) {
     let prev = read_clip_quick();
     if !write_clip_quick(expanded) {
         return;
     }
-    unsafe {
-        for _ in 0..erase_chars {
-            tap_key(dpy, XK_BACKSPACE);
+    if !try_wayland_native_expand(backend, erase_chars) {
+        unsafe {
+            for _ in 0..erase_chars {
+                tap_key(dpy, XK_BACKSPACE);
+            }
+            let ctrl = XKeysymToKeycode(dpy, XK_CONTROL_L);
+            let v = XKeysymToKeycode(dpy, XK_V);
+            if ctrl != 0 && v != 0 {
+                let _ = XTestFakeKeyEvent(dpy, ctrl as c_uint, 1, 0);
+                let _ = XTestFakeKeyEvent(dpy, v as c_uint, 1, 0);
+                let _ = XTestFakeKeyEvent(dpy, v as c_uint, 0, 0);
+                let _ = XTestFakeKeyEvent(dpy, ctrl as c_uint, 0, 0);
+            }
+            let _ = XFlush(dpy);
         }
-        let ctrl = XKeysymToKeycode(dpy, XK_CONTROL_L);
-        let v = XKeysymToKeycode(dpy, XK_V);
-        if ctrl != 0 && v != 0 {
-            let _ = XTestFakeKeyEvent(dpy, ctrl as c_uint, 1, 0);
-            let _ = XTestFakeKeyEvent(dpy, v as c_uint, 1, 0);
-            let _ = XTestFakeKeyEvent(dpy, v as c_uint, 0, 0);
-            let _ = XTestFakeKeyEvent(dpy, ctrl as c_uint, 0, 0);
-        }
-        let _ = XFlush(dpy);
     }
     std::thread::sleep(Duration::from_millis(120));
     if prev != expanded {
@@ -141,6 +108,7 @@ pub(super) fn run(parent_pid: u32, cfg: &TomoyoConfig) -> i32 {
         return 0;
     }
     let root = unsafe { XDefaultRootWindow(dpy) };
+    let backend = probe_inject_backend();
     let watch_mouse = cfg.input_assist.linux_mouse_super_panel && cfg.super_panel.enabled;
     let watch_snip = cfg.input_assist.snippet_auto_expand;
     let hold_dur = Duration::from_millis(cfg.super_panel.hold_ms.clamp(180, 800) as u64);
@@ -179,7 +147,7 @@ pub(super) fn run(parent_pid: u32, cfg: &TomoyoConfig) -> i32 {
                 match armed {
                     None => {
                         if instant_click {
-                            send_ipc_line("super_panel");
+                            if !query_daemon_avoid(true) { send_ipc_line("super_panel"); }
                             armed = Some((Instant::now(), rx, ry, true));
                         } else {
                             armed = Some((Instant::now(), rx, ry, false));
@@ -189,7 +157,7 @@ pub(super) fn run(parent_pid: u32, cfg: &TomoyoConfig) -> i32 {
                         if (rx - ax).abs() > 8 || (ry - ay).abs() > 8 {
                             armed = Some((t0, ax, ay, true));
                         } else if t0.elapsed() >= hold_dur {
-                            send_ipc_line("super_panel");
+                            if !query_daemon_avoid(true) { send_ipc_line("super_panel"); }
                             armed = Some((t0, ax, ay, true));
                         }
                     }
@@ -207,30 +175,23 @@ pub(super) fn run(parent_pid: u32, cfg: &TomoyoConfig) -> i32 {
             let shifted = (mask & (SHIFT_MASK | LOCK_MASK)) != 0;
             for byte_idx in 0..32 {
                 let newly_down = cur_keys[byte_idx] & !prev_keys[byte_idx];
-                if newly_down == 0 {
-                    continue;
-                }
+                if newly_down == 0 { continue; }
                 for bit in 0..8 {
-                    if (newly_down & (1 << bit)) == 0 {
-                        continue;
-                    }
-                    if mod_blocked {
-                        m.reset();
-                        continue;
-                    }
+                    if (newly_down & (1 << bit)) == 0 { continue; }
+                    if mod_blocked { m.reset(); continue; }
                     let kc = (byte_idx * 8 + bit) as u8;
                     let ks = unsafe { XKeycodeToKeysym(dpy, kc, i32::from(shifted)) };
                     if ks == XK_BACKSPACE {
                         m.pop_backspace();
                     } else if matches!(ks, XK_RETURN | XK_ESCAPE | XK_LEFT | XK_UP | XK_RIGHT | XK_DOWN) {
                         m.reset();
-                    } else if (0x20..=0x7E).contains(&ks) {
-                        let ch = (ks as u8) as char;
-                        if let Some(hit) = m.push_char(ch) {
-                            let clip = read_clip_quick();
-                            let rendered = expand_snippet_template(&hit.template, &clip);
-                            unsafe { expand_via_xtest(dpy, hit.erase_chars, &rendered); }
-                        }
+                    } else if (0x20..=0x7E).contains(&ks)
+                        && let Some(hit) = m.push_char((ks as u8) as char)
+                    {
+                        if query_daemon_avoid(false) { m.reset(); continue; }
+                        let clip = read_clip_quick();
+                        let rendered = expand_snippet_template(&hit.template, &clip);
+                        unsafe { expand_snippet_text(dpy, backend, hit.erase_chars, &rendered); }
                     }
                 }
             }

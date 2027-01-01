@@ -128,13 +128,25 @@ where
                 if !a1.load(Ordering::Acquire) {
                     break;
                 }
-                if let Ok(mut s) = stream {
+                if let Ok(mut s) = stream
+                    && let Ok(read_s) = s.try_clone()
+                {
                     let mut buf = String::new();
-                    let mut reader = BufReader::new(&mut s);
+                    let mut reader = BufReader::new(read_s);
                     while reader.read_line(&mut buf).unwrap_or(0) > 0 {
                         let line = buf.trim().to_string();
                         buf.clear();
                         if !line.is_empty() {
+                            if line == "query_avoid" || line == "query_avoid:sp" {
+                                let for_sp = line == "query_avoid:sp";
+                                let (tx, rx) = std::sync::mpsc::sync_channel::<bool>(1);
+                                schedule_on_ui(move || {
+                                    let _ = tx.send(crate::linux::hotkey_avoid::should_avoid_hotkey(for_sp));
+                                });
+                                let avoid = rx.recv_timeout(std::time::Duration::from_millis(60)).unwrap_or(false);
+                                let _ = s.write_all(if avoid { b"1\n" } else { b"0\n" });
+                                continue;
+                            }
                             let c_inner = Arc::clone(&c1);
                             schedule_on_ui(move || c_inner(line));
                         }

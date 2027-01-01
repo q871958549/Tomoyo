@@ -77,6 +77,9 @@ impl ClipboardStore {
     pub fn open(db_path: Option<PathBuf>, max_persisted: usize) -> Self {
         let mut initial = VecDeque::with_capacity(32);
         let db = db_path.and_then(|path| open_clipboard_db(&path, &mut initial).map(Mutex::new));
+        if db.is_some() && !crate::config::tomoyo_data_dir().join("pinned_clips.json").exists() {
+            crate::db_stats::export_pinned_clips_mirror(db.as_ref());
+        }
         Self {
             history: RwLock::new(initial),
             db,

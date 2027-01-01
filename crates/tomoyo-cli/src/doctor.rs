@@ -2,6 +2,8 @@
 
 #[path = "doctor_compositor.rs"]
 pub(crate) mod doctor_compositor;
+#[path = "doctor_wayland_matrix.rs"]
+pub(crate) mod doctor_wayland_matrix;
 
 use std::path::Path;
 use std::time::Instant;

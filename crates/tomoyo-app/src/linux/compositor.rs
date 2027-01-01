@@ -160,37 +160,7 @@ fn portal_desktop_installed_or_running() -> bool {
             .unwrap_or(false)
 }
 
-fn sanitize_title_token(title: &str) -> String {
-    title.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ' || *c == '-' || *c == '_').collect()
-}
-
-pub fn build_hyprland_present_batch(title: &str, desired_pos: Option<(i32, i32)>, pin_sticky: bool) -> String {
-    let sel = format!("title:^{}$", sanitize_title_token(title));
-    let mut parts = vec![format!("dispatch setfloating {sel}"), format!("dispatch focuswindow {sel}")];
-    if let Some((x, y)) = desired_pos {
-        parts.push(format!("dispatch movewindowpixel exact {x} {y},{sel}"));
-    } else if !pin_sticky {
-        parts.push(format!("dispatch centerwindow {sel}"));
-    }
-    if pin_sticky {
-        parts.push(format!("dispatch pin {sel}"));
-    }
-    parts.join("; ")
-}
-
-pub fn build_sway_present_cmd(title: &str, desired_pos: Option<(i32, i32)>, pin_sticky: bool) -> String {
-    let safe = sanitize_title_token(title);
-    let mut actions = vec!["floating enable".to_string(), "focus".to_string()];
-    if let Some((x, y)) = desired_pos {
-        actions.push(format!("move position {x} px {y} px"));
-    } else if !pin_sticky {
-        actions.push("move position center".to_string());
-    }
-    if pin_sticky {
-        actions.push("sticky enable".to_string());
-    }
-    format!("[title=\"^{safe}$\"] {}", actions.join(", "))
-}
+pub use tomoyo_core::{build_hyprland_present_batch, build_sway_present_cmd};
 
 pub(super) fn log_compositor_capabilities() {
     let comp = detect_compositor();

@@ -12,4 +12,4 @@
 
 ## Delivery
 - For authorized routine delivery on the maintained main branch, verify the remote, tests and diff, commit only task files and push to `origin/main`. Follow any explicit review-only or no-push instruction. Never force-push.
-- Version tags and GitHub releases require separate explicit confirmation. Routine code delivery never implies permission to publish a release.
+- Version tags and GitHub releases require separate explicit confirmation. When a version bump is approved and committed to `main`, `.github/workflows/release.yml` automatically creates the remote `v<version>` tag, publishes the GitHub Release, and syncs SHA-256 manifests back to `main` after `CI` passes.

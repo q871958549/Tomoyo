@@ -19,7 +19,7 @@ pub const MAX_EXCLUDED_APPS: usize = 32;
 
 const RESERVED_KEYWORDS: &[&str] = &[
     "f", "ev", "cb", "tr", "fy", "cap", "shot", "jt", "pin", "jtocr", "jtfy", "w", "kill", "ps",
-    "snip", "=", "b64", "b64d",
+    "snip", "hub", "mem", "=", "b64", "b64d",
 ];
 
 /// Validates a GitHub repository slug (`owner/repo`).

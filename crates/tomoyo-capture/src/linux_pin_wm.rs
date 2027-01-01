@@ -1,30 +1,29 @@
-//! Multi-compositor floating & sticky rules for Linux Pin-to-Desktop windows (Hyprland / Sway).
+//! Multi-compositor floating, sticky & geometry rules for Linux Pin-to-Desktop windows.
 
 use std::process::Command;
+use tomoyo_core::{build_hyprland_pin_batch, build_sway_pin_cmd};
 
-pub fn build_pin_wm_command(hypr_sig: Option<&str>, sway_sock: Option<&str>) -> Option<(&'static str, Vec<String>)> {
+pub fn build_pin_wm_command(
+    hypr_sig: Option<&str>,
+    sway_sock: Option<&str>,
+    rect: Option<(i32, i32, i32, i32)>,
+) -> Option<(&'static str, Vec<String>)> {
     if hypr_sig.is_some_and(|s| !s.trim().is_empty()) {
         return Some((
             "hyprctl",
-            vec![
-                "--batch".into(),
-                "dispatch setfloating title:^Tomoyo Pin$; dispatch pin title:^Tomoyo Pin$".into(),
-            ],
+            vec!["--batch".into(), build_hyprland_pin_batch("Tomoyo Pin", rect)],
         ));
     }
     if sway_sock.is_some_and(|s| !s.trim().is_empty()) {
-        return Some((
-            "swaymsg",
-            vec!["[title=\"^Tomoyo Pin$\"] floating enable, sticky enable, border none".into()],
-        ));
+        return Some(("swaymsg", vec![build_sway_pin_cmd("Tomoyo Pin", rect)]));
     }
     None
 }
 
-pub fn apply_pin_compositor_rules() {
+pub fn apply_pin_compositor_rules(rect: Option<(i32, i32, i32, i32)>) {
     let hypr = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok();
     let sway = std::env::var("SWAYSOCK").ok();
-    let Some((bin, args)) = build_pin_wm_command(hypr.as_deref(), sway.as_deref()) else {
+    let Some((bin, args)) = build_pin_wm_command(hypr.as_deref(), sway.as_deref(), rect) else {
         return;
     };
     let _ = std::thread::Builder::new().name("tomoyo-pin-wm".into()).spawn(move || {
@@ -62,14 +61,14 @@ mod tests {
 
     #[test]
     fn builds_hyprland_and_sway_pin_rules() {
-        let (hbin, hargs) = build_pin_wm_command(Some("sig"), None).unwrap();
+        let (hbin, hargs) = build_pin_wm_command(Some("sig"), None, Some((40, 50, 300, 200))).unwrap();
         assert_eq!(hbin, "hyprctl");
-        assert!(hargs[1].contains("setfloating") && hargs[1].contains("pin"));
+        assert!(hargs[1].contains("setfloating") && hargs[1].contains("pin") && hargs[1].contains("movewindowpixel exact 40 50"));
 
-        let (sbin, sargs) = build_pin_wm_command(None, Some("/tmp/sway.sock")).unwrap();
+        let (sbin, sargs) = build_pin_wm_command(None, Some("/tmp/sway.sock"), Some((40, 50, 300, 200))).unwrap();
         assert_eq!(sbin, "swaymsg");
-        assert!(sargs[0].contains("floating enable") && sargs[0].contains("sticky enable"));
+        assert!(sargs[0].contains("floating enable") && sargs[0].contains("sticky enable") && sargs[0].contains("resize set 300 px 200 px"));
 
-        assert!(build_pin_wm_command(None, None).is_none());
+        assert!(build_pin_wm_command(None, None, None).is_none());
     }
 }

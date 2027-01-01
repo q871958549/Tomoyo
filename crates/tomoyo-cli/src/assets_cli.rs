@@ -209,6 +209,13 @@ pub(crate) fn dry_run_flow_trace(flow: &WorkflowDef, input: &str, clipboard: &st
             FlowStepKind::Lowercase => text = text.to_lowercase(),
             FlowStepKind::UrlEncode => text = text.bytes().map(|b| if b.is_ascii_alphanumeric() { format!("{}", b as char) } else if b == b' ' { "+".into() } else { format!("%{b:02X}") }).collect(),
             FlowStepKind::Template => text = vars(&step.value, &text),
+            FlowStepKind::RegexReplace => {
+                let spec = vars(&step.value, &text);
+                match tomoyo_core::apply_mini_regex_rule(&spec, &text) {
+                    Ok(out) => text = out,
+                    Err(e) => text = format!("[REGEX ERR: {e}]"),
+                }
+            }
             FlowStepKind::LlmTransform => { let p = vars(&step.value, &text); text = format!("[DRY-RUN LLM({p}) <- \"{}\"]", text.chars().take(48).collect::<String>()); }
             FlowStepKind::RunScript => { let s = vars(&step.value, &text); text = format!("[DRY-RUN SCRIPT({s}) <- \"{}\"]", text.chars().take(48).collect::<String>()); }
             FlowStepKind::IfContains => { skip_next = !tomoyo_core::text_matches_keywords(&text, &step.value); }

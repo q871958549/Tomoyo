@@ -127,6 +127,14 @@ where
             FlowStepKind::Lowercase => text = text.to_lowercase(),
             FlowStepKind::UrlEncode => text = percent_encode_uri(&text),
             FlowStepKind::Template => text = expand_flow_vars(&step.value, &text, input, clipboard),
+            FlowStepKind::RegexReplace => {
+                let spec = expand_flow_vars(&step.value, &text, input, clipboard);
+                match crate::apply_mini_regex_rule(&spec, &text) {
+                    Ok(out) => { text = out; last_step_err = None; }
+                    Err(e) if has_fallback => { last_step_err = Some(e); }
+                    Err(e) => return Err(e),
+                }
+            }
             FlowStepKind::LlmTransform => {
                 let prompt = expand_flow_vars(&step.value, &text, input, clipboard);
                 match llm_fn(&prompt, &text) {

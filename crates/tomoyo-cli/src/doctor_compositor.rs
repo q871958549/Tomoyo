@@ -328,7 +328,7 @@ pub(crate) fn probe_desktop_environment(warnings: &mut usize) {
             .filter(|p| std::fs::metadata(p).is_ok())
             .or_else(|| Some(Path::new(rt_dir.as_deref()?).join("pipewire-0")).filter(|p| std::fs::metadata(p).is_ok()))
             .map(|p| p.display().to_string());
-        let helper_bins = ["wl-copy", "wl-paste", "hyprctl", "swaymsg", "niri", "kdotool"].into_iter().filter(|b| find_in_path(b)).map(ToString::to_string).collect();
+        let helper_bins: Vec<String> = ["wl-copy", "wl-paste", "hyprctl", "swaymsg", "niri", "kdotool", "wtype", "ydotool", "xclip"].into_iter().filter(|b| find_in_path(b)).map(ToString::to_string).collect();
         let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok().filter(|s| !s.trim().is_empty()).or_else(|| std::env::var("XDG_SESSION_DESKTOP").ok());
         let inp = DesktopHealthInput {
             wayland_display: wl_disp, wayland_socket_ok,
@@ -350,5 +350,14 @@ pub(crate) fn probe_desktop_environment(warnings: &mut usize) {
             println!("  {} {}", line.level.tag(), line.message);
             if let Some(fix) = line.remediation { println!("         -> Fix: {fix}"); }
         }
+        let ydotool_sock = std::env::var_os("YDOTOOL_SOCKET").is_some_and(|p| std::fs::metadata(p).is_ok())
+            || rt_dir.as_deref().is_some_and(|rt| std::fs::metadata(Path::new(rt).join(".ydotool_socket")).is_ok())
+            || std::fs::metadata("/tmp/.ydotool_socket").is_ok();
+        let matrix = super::doctor_wayland_matrix::evaluate_wayland_matrix(
+            inp.wayland_display.is_some(), inp.xdg_current_desktop.as_deref(),
+            inp.hypr_sig.as_deref().is_some_and(|s| !s.trim().is_empty()), inp.sway_sock.as_deref().is_some_and(|s| !s.trim().is_empty()),
+            &inp.helper_bins, ydotool_sock,
+        );
+        for (ok, msg) in matrix { println!("  {} {msg}", if ok { "[OK]  " } else { "[INFO]" }); }
     }
 }

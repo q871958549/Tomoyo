@@ -219,3 +219,20 @@ fn script_meta_super_panel_header_roundtrips_and_lists() {
     assert!(crate::list_super_panel_scripts_in(&tmp).is_empty());
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn regex_replace_step_extracts_replaces_and_falls_back() {
+    let flow = WorkflowDef {
+        id: "rx_flow".into(), name: "Regex".into(), keyword: "rx".into(), hotkey: String::new(),
+        description: String::new(), enabled: true, pin_to_super_panel: false,
+        steps: vec![
+            FlowStep { kind: FlowStepKind::RegexReplace, value: r"/[A-Z]+-\d+/$0/ge".into() },
+            FlowStep { kind: FlowStepKind::Fallback, value: "NONE".into() },
+            FlowStep { kind: FlowStepKind::CopyText, value: String::new() },
+        ],
+    };
+    let hit = run_flow_pipeline(&flow, "check PROJ-42 and QA-7", "");
+    assert_eq!(hit.copy_text.as_deref(), Some("PROJ-42\nQA-7"));
+    let miss = run_flow_pipeline(&flow, "nothing here", "");
+    assert_eq!(miss.copy_text.as_deref(), Some("NONE"));
+}

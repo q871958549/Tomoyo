@@ -5,7 +5,7 @@ import type { WorkflowDef, WorkflowStep } from './types';
 export const VALID_FLOW_STEP_KINDS = [
   'read_clipboard', 'capture_region', 'capture_ocr', 'capture_translate',
   'trim', 'single_line', 'trim_lines', 'uppercase', 'lowercase', 'url_encode',
-  'template', 'llm_transform', 'run_script', 'copy_text', 'paste_text', 'open_url', 'open_path',
+  'template', 'regex_replace', 'llm_transform', 'run_script', 'copy_text', 'paste_text', 'open_url', 'open_path',
   'launch_translate', 'save_note', 'fill_query', 'window_layout',
   'if_contains', 'fallback', 'toast',
 ] as const;
@@ -23,6 +23,7 @@ uppercase|转为大写|Uppercase|
 lowercase|转为小写|Lowercase|
 url_encode|URL 编码|URL Encode|
 template|模板拼装|Template|例如 [{{date}}] {{text}}
+regex_replace|正则提取/替换|Regex Replace|/[A-Z]+-\d+/$0/ge 或 a => b
 llm_transform|本地/AI 文本处理|Local / AI Transform|系统提示词
 run_script|运行本地脚本|Run Local Script|脚本触发词或文件名（如 sha / jwt）
 copy_text|复制到剪贴板|Copy to Clipboard|
@@ -145,6 +146,20 @@ export const FLOW_SCENARIO_TEMPLATES: FlowScenarioTemplate[] = [
       { kind: 'run_script', value: 'sha' },
       { kind: 'copy_text', value: '' },
       { kind: 'toast', value: isEn ? 'Hashed via local script & copied' : '已通过本地脚本计算摘要并复制' },
+    ],
+  },
+  {
+    id: 'tpl_clip_extract_id',
+    keyword: 'regid',
+    zhName: '正则提取单号/链接',
+    enName: 'Extract IDs / URLs',
+    zhDesc: '提取剪贴板中的单号或链接并复制',
+    enDesc: 'Extract IDs or URLs from clipboard',
+    steps: (isEn) => [
+      { kind: 'read_clipboard', value: '' },
+      { kind: 'regex_replace', value: '/(?:https?:\\/\\/\\S+|[A-Z]{2,}-\\d+)/$0/ge' },
+      { kind: 'copy_text', value: '' },
+      { kind: 'toast', value: isEn ? 'Extracted & copied' : '已提取并复制' },
     ],
   },
 ];

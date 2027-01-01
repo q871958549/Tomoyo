@@ -9,6 +9,7 @@ const examples: Record<string, [string, string, string, string]> = {
   tpl_clip_clean: ['  第一行\n\n第二行  ', '第一行\n第二行', '  One\n\nTwo  ', 'One\nTwo'],
   tpl_uuid_ts: ['当前时间', 'UUID · 日期时间 (时间戳)', 'Current time', 'UUID · date and time (timestamp)'],
   tpl_sel_script_sha: ['hello', '本地脚本输出的 SHA-256 摘要', 'hello', 'SHA-256 digest from local script'],
+  tpl_clip_extract_id: ['fix PROJ-12 https://a.dev', 'PROJ-12\nhttps://a.dev', 'fix PROJ-12 https://a.dev', 'PROJ-12\nhttps://a.dev'],
 };
 
 export function flowExample(id: string, en: boolean) {

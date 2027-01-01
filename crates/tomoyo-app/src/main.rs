@@ -140,6 +140,7 @@ fn build_engine() -> EngineBundle {
     let snippets = Arc::new(SnippetsProvider::new(config.clone()));
     let flows = Arc::new(tomoyo_providers::FlowsProvider::new(config.clone()));
     let scripts = Arc::new(ScriptCommandsProvider::new(config.clone()));
+    let hub = Arc::new(tomoyo_providers::KnowledgeHubProvider::new(config.clone()));
     let web = Arc::new(WebSearchProvider::new(config.clone()));
     let windows = Arc::new(WindowsSwitcherProvider::with_config(config.clone()));
     let processes = Arc::new(ProcessProvider::new(config.clone()));
@@ -155,6 +156,7 @@ fn build_engine() -> EngineBundle {
         snippets,
         flows,
         scripts,
+        hub,
         web,
         everything,
         windows,

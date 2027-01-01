@@ -8,7 +8,9 @@
 - **结构化 OCR 导出与报错 AI 诊断闭环**：`OcrApp` 新增表格转 GFM Markdown / CSV、公式转 LaTeX、报错堆栈代码块识别及一键联动 `dev.tomoyo.ai`（`ai diag`），并内置第 6 个工作流场景模板 `tpl_shot_err_diag`。
 - **混合缩放多屏硬化与无头 Wayland CI 门禁**：加固异构 DPI 多屏贴图逻辑坐标钳制，补齐 Niri / COSMIC 合成器识别与 `tomoyo-cli doctor` 体检项，新增隔离 Weston 无头 Wayland 冒烟 CI 门禁。
 - **多渠道安装包与一键发版脚本**：补齐零 root `.deb`（`amd64`/`arm64`）、Nix Flake、AUR `tomoyo-launcher-bin`、Winget/Scoop 清单统一校验脚本（`sync-package-manifests.mjs`）及可选 SignPath 签名钩子；新增 `scripts/prepare-release.mjs`（支持 `--dry-run` 预演切版 `v4.2.0`），并将 `templates/script-commands/` 全量打包进 Tarball、`.deb` 与 Windows 发行包。
-- **预防性微内核瘦身与 debt 棘轮收紧**：移除 `tracing-subscriber` `env-filter`（消除 `regex-automata` / `nu-ansi-term`），为 AI/OCR 叶插件启用 `opt-level = "z"`；`frontend/` 启用短 Svelte CSS hash、静态专用类压缩并清理未用图标，大幅扩展 `settings.html` 余量；再拆分 10 处 `>380` 行 Rust 热点文件，将全仓软水位棘轮由 **`20` 收紧至 `≤ 10`**。
+- **预防性微内核瘦身与 debt 棘轮收紧**：移除 `tracing-subscriber` `env-filter`（消除 `regex-automata` / `nu-ansi-term`），为 AI/OCR 叶插件启用 `opt-level = "z"`；`frontend/` 启用短 Svelte CSS hash、静态专用类压缩并清理未用图标；将全仓 `>380` 行软水位棘轮收紧至 **`0`**（全仓 `0` 个热点文件）。
+- **脚本融流、按需输入增强与 Wayland 深化**：新增 `FlowStepKind::RunScript`、`@tomoyo.super_panel` 超级面板钉选（`⚡`）、可按需启停的独立 `--input-assist` 子进程（默认 `0` 钩子/`0 MB`；支持 `;;kw` 短语自动展开、Wayland `wl-copy`/`wtype`/`ydotool` 原生输入与全屏/远控避让）；完善 KWin / Hyprland / Sway 贴图置顶与几何规则，并在 `tomoyo-cli doctor` 增加 Wayland 就绪矩阵。
+- **统一本地知识中枢与零依赖正则流**：内置 `hub` / `mem` 毫秒级联查（聚合本地备忘、置顶/带标签剪贴板、片段与工作流，`0 KB` SQLite 膨胀，全局 `>=3` 字高置信召回 Top-3）；新增零依赖有界 ReDoS 安全正则引擎 `mini_regex` 与 `FlowStepKind::RegexReplace`（内置第 8 个模板 `tpl_clip_extract_id`）；并启用 GitHub Actions 云端版本号驱动全自动发版与 SHA-256 清单回写。
 
 ## 主窗预览、贴图、性能与工作台一致性
 
@@ -16,13 +18,12 @@
 - **贴图与截图交互**：新增柔和环境阴影与 `Ctrl+Shift+Z` 恢复已关闭贴图（含 `WM_CLOSE`），多张贴图自动跟随鼠标并按 `(+28, +28)` 错位平铺；截图遮罩按 `Esc` 改为逐层退回，贴图保存补齐反馈提示，长截图钩子补齐修饰键守卫并隐藏边框。
 - **性能与远控韧性**：Everything IPC 修复双倍超时并切换 `SMTO_ABORTIFHUNG`、全局短词收敛至 `220ms` 预算与分级冷却；剪贴板启用 `PRAGMA user_version` 门控迁移、推迟启动 GC 与无过滤内存直返；远控 `rdpclip.exe` 读取移出 UI 线程并延长非阻塞退避。
 - **翻译备用引擎与工作台**：MyMemory 改为按 `420` 字节分块、拦截配额/警告伪译文、引入 `7.5s` 总预算并支持有道词典回退；五大工作台统一快捷键提示，`ClipboardApp` 支持 `Ctrl+Enter` 贴回原窗（含图片/文件），`TranslatorApp` 支持失焦全局粘贴与侧栏上下键回车载入，`NotesApp` 编辑态隐藏 `Del` 提示并支持空搜索单次 `Esc` 关闭。
-- **工程门禁**：全仓 `> 380` 行软水位棘轮由 `35` 收紧至 **`≤ 20`**（现为 `16/20`），再经本版拆债收紧至 **`≤ 10`（`6/10`）**，补齐 `onboarding_dismissed` 启动同步与双端静态检查。
 
 ## English Summary (v4.2.0)
 
-- **Visual Script Manager & 8 Curated Presets**: Manage zero-daemon single-file `.sh`/`.py`/`.ps1` scripts under **Settings -> Flows -> Scripts** with one-click preset enablement (Git branches, Docker/Podman containers, PipeWire/PulseAudio sinks, JWT decoder, LAN IP, SHA/MD5 hash, Windows IP/ports), enable/disable toggle, creation, and deletion.
-- **Structured OCR Export & AI Diagnosis**: Convert recognized tables to GFM Markdown/CSV, math to LaTeX, and stack traces to fenced code blocks, with one-click `ai diag` diagnosis and the `tpl_shot_err_diag` workflow template.
-- **Mixed-DPI Hardening, Multi-Channel Packaging & Slimming**: Hardened mixed-DPI multi-monitor clamping and Niri/COSMIC `tomoyo-cli doctor` checks, added zero-root `.deb` (`amd64`/`arm64`), Nix Flake, AUR `-bin`, SignPath hook, and unified manifest sync. Slimmed `tomoyo` to **5.55 MB**, `tomoyo-webview-host` to **3.57 MB**, `settings.html` to **288.7 KB**, AI/OCR plugins to **0.71/0.73 MB**, and tightened the `>380`-line hotspot ratchet to **6/10**.
+- **Visual Script Manager, Script Flows & Super Panel**: Manage zero-daemon `.sh`/`.py`/`.ps1` scripts under **Settings -> Flows -> Scripts** with 8 curated presets, `FlowStepKind::RunScript`, and `@tomoyo.super_panel` (`⚡`) Super Panel pinning.
+- **Opt-In Input Assist & Deepened Wayland Support**: Isolated `--input-assist` subprocess (`0` hooks / `0 MB` when disabled) with snippet auto-expansion, Wayland `wl-copy`/`wtype`/`ydotool` injection, fullscreen/remote avoidance, KWin/Hyprland/Sway Pin rules, and `tomoyo-cli doctor` Wayland readiness matrix.
+- **Local Knowledge Hub, Zero-Dep Regex Flows & Cloud Auto-Release**: Added SQLite-free `hub`/`mem` cross-search (Notes + Pinned/Tagged Clips + Snippets + Flows), bounded pure-Rust `FlowStepKind::RegexReplace` (`tpl_clip_extract_id`), `0` `>380`-line hotspots, and zero-touch GitHub Actions version-bump auto-release with automatic SHA-256 manifest writeback.
 
 ---
 
