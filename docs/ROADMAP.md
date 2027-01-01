@@ -4,7 +4,7 @@
 
 | 已发布 | 本版重点 | 仍需验证 |
 |---|---|---|
-| [v4.1.1](https://github.com/q871958549/Tomoyo/releases/tag/v4.1.1) | [贴图缩放、迷你缩略图、文字划选、Linux 兼容修复](RELEASE_NOTES_NEXT.md) | 不同引擎的字符定位、混合缩放多屏和远程桌面交互 |
+| [v4.2.0](https://github.com/q871958549/Tomoyo/releases/tag/v4.2.0) | [脚本可视化管家、结构化识字与 AI 诊断、.deb/Nix 分发、混合缩放硬化与内核减重](RELEASE_NOTES_NEXT.md) | 外部包源正式上架 PR、macOS 实机交互与多屏远程桌面 |
 
 下文阶段号用于归类研发方向。阶段内的实现、自动化检查和正式发布分开记录。发布范围以对应版本的发布说明为准。
 

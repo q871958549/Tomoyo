@@ -1,6 +1,6 @@
 pkgbase = tomoyo-launcher-bin
 	pkgdesc = Tomoyo Launcher — ultra-low-memory native Rust desktop launcher, clipboard manager, screenshot, OCR & translator (prebuilt binary)
-	pkgver = 4.1.1
+	pkgver = 4.2.0
 	pkgrel = 1
 	url = https://github.com/q871958549/Tomoyo
 	arch = x86_64
@@ -38,9 +38,9 @@ pkgbase = tomoyo-launcher-bin
 	conflicts = tomoyo-launcher
 	options = !strip
 	options = !debug
-	source_x86_64 = Tomoyo-v4.1.1-linux-x86_64.tar.gz::https://github.com/q871958549/Tomoyo/releases/download/v4.1.1/Tomoyo-v4.1.1-linux-x86_64.tar.gz
+	source_x86_64 = Tomoyo-v4.2.0-linux-x86_64.tar.gz::https://github.com/q871958549/Tomoyo/releases/download/v4.2.0/Tomoyo-v4.2.0-linux-x86_64.tar.gz
 	sha256sums_x86_64 = 468dc58112fbd434fd26644551a69aaa6c7171927142076ee1abe16897c00e1f
-	source_aarch64 = Tomoyo-v4.1.1-linux-arm64.tar.gz::https://github.com/q871958549/Tomoyo/releases/download/v4.1.1/Tomoyo-v4.1.1-linux-arm64.tar.gz
+	source_aarch64 = Tomoyo-v4.2.0-linux-arm64.tar.gz::https://github.com/q871958549/Tomoyo/releases/download/v4.2.0/Tomoyo-v4.2.0-linux-arm64.tar.gz
 	sha256sums_aarch64 = f81769ba4a3ce7460681870ae620861256dd3e9df2e357a088b0d2a40b5c65a1
 
 pkgname = tomoyo-launcher-bin

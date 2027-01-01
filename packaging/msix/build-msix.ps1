@@ -1,8 +1,8 @@
 # Builds a staged Windows MSIX package from target\release using Windows SDK MakeAppx.exe
 param(
-    [string]$Version = "4.1.1",
+    [string]$Version = "4.2.0",
     [string]$StageDir = "dist\msix-stage",
-    [string]$OutPath = "dist\Tomoyo-v4.1.1-x64.msix"
+    [string]$OutPath = "dist\Tomoyo-v4.2.0-x64.msix"
 )
 
 $ErrorActionPreference = "Stop"

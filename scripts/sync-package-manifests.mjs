@@ -15,6 +15,7 @@ import path from 'node:path';
 
 const args = process.argv.slice(2);
 const checkOnly = args.includes('--check');
+const bumpVersionOnly = args.includes('--bump-version-only');
 function argVal(flag, fallback = '') {
   const i = args.indexOf(flag);
   return i >= 0 && i + 1 < args.length ? args[i + 1] : fallback;
@@ -42,8 +43,8 @@ if (!version || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
 }
 
 const shaFile = argVal('--sha256sums');
-if (!checkOnly && !shaFile) {
-  fail('Missing --sha256sums <file> (required when writing manifests; pass --check for dry-run audit)');
+if (!checkOnly && !bumpVersionOnly && !shaFile) {
+  fail('Missing --sha256sums <file> (required when writing manifests; pass --check for dry-run audit or --bump-version-only to align version before release checksums exist)');
 }
 
 const hex64 = /^[0-9a-f]{64}$/i;

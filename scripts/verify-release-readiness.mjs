@@ -232,6 +232,8 @@ if (scriptTplFiles.length < 8) {
   fail(`Expected at least 8 curated scripts in ${scriptTemplatesDir}, found ${scriptTplFiles.length}`);
 }
 execFileSync(process.execPath, ['scripts/sync-package-manifests.mjs', '--check'], { stdio: 'pipe' });
-execFileSync(process.execPath, ['scripts/prepare-release.mjs', '--version', '4.2.0', '--dry-run'], { stdio: 'pipe' });
+const [wsMaj = '4', wsMin = '2'] = wsVersion.split('.');
+const nextMinorVer = `${wsMaj}.${Number(wsMin) + 1}.0`;
+execFileSync(process.execPath, ['scripts/prepare-release.mjs', '--version', nextMinorVer, '--dry-run'], { stdio: 'pipe' });
 
-console.log(`[OK] Release readiness & anti-drift verified (v${wsVersion}, ${requiredFiles.length} docs/manifests, ${publicCrates.length} public crates, ${totalShardPlugins} registry plugins across ${regIndex.shards.length} shards, ${scriptTplFiles.length} script presets, dry-run sync & v4.2.0 prep).`);
+console.log(`[OK] Release readiness & anti-drift verified (v${wsVersion}, ${requiredFiles.length} docs/manifests, ${publicCrates.length} public crates, ${totalShardPlugins} registry plugins across ${regIndex.shards.length} shards, ${scriptTplFiles.length} script presets, dry-run sync & v${nextMinorVer} prep).`);

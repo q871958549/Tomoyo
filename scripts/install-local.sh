@@ -60,40 +60,8 @@ if [ -f "$REPO_ROOT/VERSION" ]; then
 elif [ -f "$REPO_ROOT/Cargo.toml" ]; then
   VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$REPO_ROOT/Cargo.toml" | head -n1)"
 fi
-VERSION="${VERSION:-4.1.1}"
+VERSION="${VERSION:-4.2.0}"
 echo "=== Installing Tomoyo v$VERSION ($PROFILE profile) -> $BIN_DIR & $DATA_DIR ==="
-
-# Stop any running Tomoyo instances safely before overwriting binaries
-if [ "$NO_STOP" -eq 0 ]; then
-if command -v systemctl >/dev/null 2>&1; then
-  for u in app-tomoyo@launcher.service tomoyo-launcher.service tomoyo-tray.service; do
-    systemctl --user stop "$u" >/dev/null 2>&1 || true
-    systemctl --user reset-failed "$u" >/dev/null 2>&1 || true
-  done
-  AUTOSTART_CGROUP="/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/app.slice/app-tomoyo@autostart.service/cgroup.procs"
-  if [ -r "$AUTOSTART_CGROUP" ]; then
-    foreign_procs=""
-    while IFS= read -r pid; do
-      [ -n "$pid" ] || continue
-      comm="$(cat "/proc/$pid/comm" 2>/dev/null || true)"
-      case "$comm" in
-        ""|tomoyo|tomoyo-*) ;;
-        *) foreign_procs="${foreign_procs}${comm}($pid) " ;;
-      esac
-    done < "$AUTOSTART_CGROUP"
-    if [ -z "$foreign_procs" ]; then
-      systemctl --user stop app-tomoyo@autostart.service >/dev/null 2>&1 || true
-    else
-      echo "[WARN] app-tomoyo@autostart.service still holds legacy child processes: $foreign_procs" >&2
-      echo "       Leaving those apps running; restart them once to clear the old autostart cgroup." >&2
-    fi
-  fi
-fi
-pkill -x tomoyo >/dev/null 2>&1 || true
-pkill -x tomoyo-capture >/dev/null 2>&1 || true
-pkill -f '(^|/)tomoyo-(webview-host|plugin-[a-z0-9-]+)([[:space:]]|$)' >/dev/null 2>&1 || true
-sleep 0.3
-fi
 
 mkdir -p "$BIN_DIR" "$DATA_DIR/fonts" "$DATA_DIR/plugin-icons" "$DATA_DIR/assets" "$DATA_DIR/registry" \
   "$XDG_DATA/applications" \
@@ -107,9 +75,6 @@ fi
 if [ "$WITH_EXAMPLES" -eq 1 ]; then
   BINS+=(tomoyo-plugin-hello)
 fi
-for b in "${BINS[@]}"; do
-  [ -x "$RELEASE_DIR/$b" ] && install -Dm755 "$RELEASE_DIR/$b" "$BIN_DIR/$b"
-done
 
 install -Dm644 "$REPO_ROOT/LICENSE-MIT" "$DATA_DIR/LICENSE-MIT"
 install -Dm644 "$REPO_ROOT/LICENSE-APACHE" "$DATA_DIR/LICENSE-APACHE"
@@ -203,6 +168,54 @@ fi
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$XDG_DATA/applications" >/dev/null 2>&1 || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "$XDG_DATA/icons/hicolor" >/dev/null 2>&1 || true
 
+STOPPED_SERVICE=0
+LAUNCH_DONE=0
+recover_daemon_on_abort() {
+  if [ "$STOPPED_SERVICE" -eq 1 ] && [ "$LAUNCH_DONE" -eq 0 ] && [ "$NO_LAUNCH" -eq 0 ] && [ -x "$BIN_DIR/tomoyo" ]; then
+    systemd-run --user --unit=app-tomoyo@launcher.service --collect --quiet --slice=app.slice \
+      --description="Tomoyo" --property=ExitType=cgroup --setenv=MALLOC_ARENA_MAX=2 \
+      --working-directory="$HOME" -- "$BIN_DIR/tomoyo" --silent >/dev/null 2>&1 \
+      || (MALLOC_ARENA_MAX=2 nohup "$BIN_DIR/tomoyo" --silent </dev/null >/dev/null 2>&1 &)
+  fi
+}
+trap recover_daemon_on_abort EXIT
+
+if [ "$NO_STOP" -eq 0 ]; then
+  STOPPED_SERVICE=1
+  if command -v systemctl >/dev/null 2>&1; then
+    for u in app-tomoyo@launcher.service tomoyo-launcher.service tomoyo-tray.service; do
+      systemctl --user stop "$u" >/dev/null 2>&1 || true
+      systemctl --user reset-failed "$u" >/dev/null 2>&1 || true
+    done
+    AUTOSTART_CGROUP="/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/app.slice/app-tomoyo@autostart.service/cgroup.procs"
+    if [ -r "$AUTOSTART_CGROUP" ]; then
+      foreign_procs=""
+      while IFS= read -r pid; do
+        [ -n "$pid" ] || continue
+        comm="$(cat "/proc/$pid/comm" 2>/dev/null || true)"
+        case "$comm" in
+          ""|tomoyo|tomoyo-*) ;;
+          *) foreign_procs="${foreign_procs}${comm}($pid) " ;;
+        esac
+      done < "$AUTOSTART_CGROUP"
+      if [ -z "$foreign_procs" ]; then
+        systemctl --user stop app-tomoyo@autostart.service >/dev/null 2>&1 || true
+      else
+        echo "[WARN] app-tomoyo@autostart.service still holds legacy child processes: $foreign_procs" >&2
+        echo "       Leaving those apps running; restart them once to clear the old autostart cgroup." >&2
+      fi
+    fi
+  fi
+  pkill -x tomoyo >/dev/null 2>&1 || true
+  pkill -x tomoyo-capture >/dev/null 2>&1 || true
+  pkill -f '(^|/)tomoyo-(webview-host|plugin-[a-z0-9-]+)([[:space:]]|$)' >/dev/null 2>&1 || true
+  sleep 0.2
+fi
+
+for b in "${BINS[@]}"; do
+  [ -x "$RELEASE_DIR/$b" ] && install -Dm755 "$RELEASE_DIR/$b" "$BIN_DIR/$b"
+done
+
 echo "[OK] Installed Tomoyo v$VERSION binaries -> $BIN_DIR"
 echo "[OK] Desktop entry -> $DESKTOP_DST"
 
@@ -216,6 +229,7 @@ if [ "$NO_LAUNCH" -eq 0 ]; then
       --working-directory="$HOME" -- "$BIN_DIR/tomoyo" --silent >/dev/null 2>&1); then
     MALLOC_ARENA_MAX=2 nohup "$BIN_DIR/tomoyo" --silent </dev/null >/dev/null 2>&1 &
   fi
+  LAUNCH_DONE=1
   sleep 1.0
   if pid=$(pgrep -x tomoyo | head -n1); then
     echo "[OK] Tomoyo running in tray (PID=$pid). Check global hotkey or tray icon to open."

@@ -1,4 +1,6 @@
-# Unreleased (Target: Tomoyo v4.2.0 — Release Candidate Ready)
+# Tomoyo v4.2.0
+
+[Windows 与 Linux 下载](https://github.com/q871958549/Tomoyo/releases/tag/v4.2.0) · [本版变更](https://github.com/q871958549/Tomoyo/compare/v4.1.1...v4.2.0)
 
 ## 零门槛脚本管家、结构化 OCR、多渠道分发与容量减重
 
@@ -14,7 +16,13 @@
 - **贴图与截图交互**：新增柔和环境阴影与 `Ctrl+Shift+Z` 恢复已关闭贴图（含 `WM_CLOSE`），多张贴图自动跟随鼠标并按 `(+28, +28)` 错位平铺；截图遮罩按 `Esc` 改为逐层退回，贴图保存补齐反馈提示，长截图钩子补齐修饰键守卫并隐藏边框。
 - **性能与远控韧性**：Everything IPC 修复双倍超时并切换 `SMTO_ABORTIFHUNG`、全局短词收敛至 `220ms` 预算与分级冷却；剪贴板启用 `PRAGMA user_version` 门控迁移、推迟启动 GC 与无过滤内存直返；远控 `rdpclip.exe` 读取移出 UI 线程并延长非阻塞退避。
 - **翻译备用引擎与工作台**：MyMemory 改为按 `420` 字节分块、拦截配额/警告伪译文、引入 `7.5s` 总预算并支持有道词典回退；五大工作台统一快捷键提示，`ClipboardApp` 支持 `Ctrl+Enter` 贴回原窗（含图片/文件），`TranslatorApp` 支持失焦全局粘贴与侧栏上下键回车载入，`NotesApp` 编辑态隐藏 `Del` 提示并支持空搜索单次 `Esc` 关闭。
-- **工程门禁**：全仓 `> 380` 行软水位棘轮由 `35` 收紧至 **`≤ 20`**（现为 `16/20`），补齐 `onboarding_dismissed` 启动同步与双端静态检查。
+- **工程门禁**：全仓 `> 380` 行软水位棘轮由 `35` 收紧至 **`≤ 20`**（现为 `16/20`），再经本版拆债收紧至 **`≤ 10`（`6/10`）**，补齐 `onboarding_dismissed` 启动同步与双端静态检查。
+
+## English Summary (v4.2.0)
+
+- **Visual Script Manager & 8 Curated Presets**: Manage zero-daemon single-file `.sh`/`.py`/`.ps1` scripts under **Settings -> Flows -> Scripts** with one-click preset enablement (Git branches, Docker/Podman containers, PipeWire/PulseAudio sinks, JWT decoder, LAN IP, SHA/MD5 hash, Windows IP/ports), enable/disable toggle, creation, and deletion.
+- **Structured OCR Export & AI Diagnosis**: Convert recognized tables to GFM Markdown/CSV, math to LaTeX, and stack traces to fenced code blocks, with one-click `ai diag` diagnosis and the `tpl_shot_err_diag` workflow template.
+- **Mixed-DPI Hardening, Multi-Channel Packaging & Slimming**: Hardened mixed-DPI multi-monitor clamping and Niri/COSMIC `tomoyo-cli doctor` checks, added zero-root `.deb` (`amd64`/`arm64`), Nix Flake, AUR `-bin`, SignPath hook, and unified manifest sync. Slimmed `tomoyo` to **5.55 MB**, `tomoyo-webview-host` to **3.57 MB**, `settings.html` to **288.7 KB**, AI/OCR plugins to **0.71/0.73 MB**, and tightened the `>380`-line hotspot ratchet to **6/10**.
 
 ---
 

@@ -29,9 +29,13 @@ if (!curVer) {
   process.exit(1);
 }
 
-function escapeRe(s) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const curEsc = escapeRe(curVer);
+const curRe = new RegExp(`(?<=["'v\`])${curEsc}(?=["'\`\\s<>/,;)]|$)`, 'g');
+const curCargoDepRe = new RegExp(
+  `(tomoyo-(?:protocol|everything|core|providers|plugin-host|sdk)\\s*=\\s*\\{[^}]*version\\s*=\\s*")${curEsc}(")`,
+  'g',
+);
 
 const updates = [];
 function stageFile(relPath, transform) {
@@ -39,25 +43,12 @@ function stageFile(relPath, transform) {
   if (!fs.existsSync(full)) return;
   const before = fs.readFileSync(full, 'utf8');
   const after = transform(before);
-  if (after !== before) {
-    updates.push({ relPath, full, after, changed: true });
-  } else {
-    updates.push({ relPath, full, after, changed: false });
-  }
+  updates.push({ relPath, full, after, changed: after !== before });
 }
-
-const curRe = new RegExp(`(?<=["'v])${escapeRe(curVer)}(?=["'\\s<>/,;)]|$)`, 'g');
-const curCargoDepRe = new RegExp(
-  `(tomoyo-(?:protocol|everything|core|providers|plugin-host|sdk)\\s*=\\s*\\{[^}]*version\\s*=\\s*")${escapeRe(curVer)}(")`,
-  'g',
-);
 
 stageFile('Cargo.toml', (raw) =>
   raw
-    .replace(
-      /(\[workspace\.package\][\s\S]*?^\s*version\s*=\s*")[^"]+(")/m,
-      `$1${nextVer}$2`,
-    )
+    .replace(/(\[workspace\.package\][\s\S]*?^\s*version\s*=\s*")[^"]+(")/m, `$1${nextVer}$2`)
     .replace(curCargoDepRe, `$1${nextVer}$2`),
 );
 
@@ -67,9 +58,37 @@ stageFile('frontend/package.json', (raw) => {
   return `${JSON.stringify(pkg, null, 2)}\n`;
 });
 
+stageFile('frontend/package-lock.json', (raw) => {
+  const lock = JSON.parse(raw);
+  lock.version = nextVer;
+  if (lock.packages?.['']) lock.packages[''].version = nextVer;
+  return `${JSON.stringify(lock, null, 2)}\n`;
+});
+
 for (const docRel of ['site/index.html', 'llms.txt', 'llms-full.txt']) {
   stageFile(docRel, (raw) => raw.replace(curRe, nextVer));
 }
+
+stageFile('packaging/macos/build-app-bundle.sh', (raw) =>
+  raw.replace(/^VERSION="[^"]+"$/m, `VERSION="${nextVer}"`),
+);
+stageFile('packaging/msix/AppxManifest.xml', (raw) =>
+  raw.replace(/(\bVersion=")\d+\.\d+\.\d+\.0(")/, `$1${nextVer}.0$2`),
+);
+stageFile('packaging/msix/build-msix.ps1', (raw) =>
+  raw
+    .replace(/(\[string\]\$Version\s*=\s*")[^"]+(")/, `$1${nextVer}$2`)
+    .replace(/Tomoyo-v\d+\.\d+\.\d+-x64\.msix/g, `Tomoyo-v${nextVer}-x64.msix`),
+);
+stageFile('packaging/tomoyo.iss', (raw) =>
+  raw.replace(/(#define\s+AppVersion\s+")[^"]+(")/, `$1${nextVer}$2`),
+);
+stageFile('scripts/install-local.sh', (raw) =>
+  raw.replace(/VERSION="\$\{VERSION:-[^}]+\}"/, `VERSION="\${VERSION:-${nextVer}}"`),
+);
+stageFile('docs/DISTRIBUTION.md', (raw) =>
+  raw.replace(new RegExp(curEsc, 'g'), nextVer),
+);
 
 const changedFiles = updates.filter((u) => u.changed);
 if (!dryRun) {

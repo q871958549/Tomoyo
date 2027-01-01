@@ -9,7 +9,7 @@
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
-      version = "4.1.1";
+      version = "4.2.0";
       releaseArch = {
         x86_64-linux = "x86_64";
         aarch64-linux = "arm64";
