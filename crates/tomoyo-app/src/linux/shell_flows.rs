@@ -120,9 +120,23 @@ impl AppCore {
     }
 
     pub(super) fn execute_workflow(&mut self, flow_id: &str, input: &str) {
-        let Some(flow) = load_or_init_flows().into_iter().find(|f| f.id.eq_ignore_ascii_case(flow_id)) else {
-            self.show_toast(&format!("未找到工作流：{flow_id}"));
-            return;
+        let flow = if let Some(target) = flow_id.strip_prefix("__mcp__:") {
+            tomoyo_core::WorkflowDef {
+                id: "__mcp__".into(), name: target.chars().take(36).collect(),
+                keyword: "mcp".into(), hotkey: String::new(), description: String::new(),
+                enabled: true, pin_to_super_panel: false,
+                steps: vec![
+                    tomoyo_core::FlowStep { kind: tomoyo_core::FlowStepKind::McpCall, value: target.into() },
+                    tomoyo_core::FlowStep { kind: tomoyo_core::FlowStepKind::CopyText, value: String::new() },
+                    tomoyo_core::FlowStep { kind: tomoyo_core::FlowStepKind::Toast, value: "✓ MCP 工具结果已复制到剪贴板".into() },
+                ],
+            }
+        } else {
+            let Some(f) = load_or_init_flows().into_iter().find(|f| f.id.eq_ignore_ascii_case(flow_id)) else {
+                self.show_toast(&format!("未找到工作流：{flow_id}"));
+                return;
+            };
+            f
         };
         let revision = crate::actions::flow_copy::revision();
         let clip = read_clipboard_text().unwrap_or_default();

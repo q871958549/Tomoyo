@@ -28,7 +28,9 @@ fn compile_linux_shell(out_dir: &Path) {
     println!("cargo:rerun-if-changed=src/linux/pango_draw.c");
     println!("cargo:rerun-if-changed=src/linux/kga_x11.c");
     println!("cargo:rerun-if-changed=src/linux/linux_clip_bridge.c");
+    println!("cargo:rerun-if-changed=src/linux/portal_hk_internal.h");
     println!("cargo:rerun-if-changed=src/linux/portal_hotkeys.c");
+    println!("cargo:rerun-if-changed=src/linux/portal_hotkeys_cfg.c");
     println!("cargo:rerun-if-changed=src/linux/kwin_pos.c");
     println!("cargo:rerun-if-changed=src/linux/kwin_internal.h");
     println!("cargo:rerun-if-changed=src/linux/kwin_fg.c");
@@ -83,6 +85,7 @@ fn compile_linux_shell(out_dir: &Path) {
         ("src/linux/kga_x11.c", "linux_app_kga.o"),
         ("src/linux/linux_clip_bridge.c", "linux_app_clip_bridge.o"),
         ("src/linux/portal_hotkeys.c", "linux_app_portal_hk.o"),
+        ("src/linux/portal_hotkeys_cfg.c", "linux_app_portal_hk_cfg.o"),
         ("src/linux/kwin_pos.c", "linux_app_kwinpos.o"),
         ("src/linux/kwin_fg.c", "linux_app_kwinfg.o"),
         ("src/linux/wl_clip.c", "linux_app_wlclip.o"),

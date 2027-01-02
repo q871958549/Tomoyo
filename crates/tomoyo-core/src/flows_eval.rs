@@ -42,6 +42,9 @@ pub(crate) fn gen_flow_uuid() -> String {
 pub(crate) fn expand_flow_vars(tpl: &str, text: &str, input: &str, clip: &str) -> String {
     let now = Local::now();
     let mut out = tpl
+        .replace("{{text_json}}", &serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into()))
+        .replace("{{input_json}}", &serde_json::to_string(input).unwrap_or_else(|_| "\"\"".into()))
+        .replace("{{clipboard_json}}", &serde_json::to_string(clip).unwrap_or_else(|_| "\"\"".into()))
         .replace("{{text}}", text)
         .replace("{{input}}", input)
         .replace("{{clipboard}}", clip)
@@ -146,6 +149,14 @@ where
             FlowStepKind::RunScript => {
                 let spec = expand_flow_vars(&step.value, &text, input, clipboard);
                 match script_fn(&spec, &text, clipboard) {
+                    Ok(out) => { text = out; last_step_err = None; }
+                    Err(e) if has_fallback => { last_step_err = Some(e); }
+                    Err(e) => return Err(e),
+                }
+            }
+            FlowStepKind::McpCall => {
+                let spec = expand_flow_vars(&step.value, &text, input, clipboard);
+                match crate::call_mcp_flow_spec_at(&crate::mcp_config_path(), &spec, &text) {
                     Ok(out) => { text = out; last_step_err = None; }
                     Err(e) if has_fallback => { last_step_err = Some(e); }
                     Err(e) => return Err(e),

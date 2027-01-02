@@ -184,6 +184,27 @@ impl HotkeyManager {
             HotkeySlotStatus { spec: trimmed.into(), ok: false, reason, ..Default::default() }
         }
     }
+
+    pub(super) fn configure_or_open_system_shortcuts(&self) -> &'static str {
+        if self.portal.as_ref().is_some_and(|p| p.configure_shortcuts()) {
+            return "portal";
+        }
+        let desk = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_ascii_lowercase();
+        let (bin, args): (&str, &[&str]) = if desk.contains("kde") || desk.contains("plasma") {
+            ("systemsettings", &["kcm_keys"])
+        } else if desk.contains("gnome") || desk.contains("ubuntu") {
+            ("gnome-control-center", &["keyboard"])
+        } else if desk.contains("cosmic") {
+            ("cosmic-settings", &["shortcuts"])
+        } else {
+            return "unsupported";
+        };
+        if std::process::Command::new(bin).args(args).spawn().is_ok() {
+            "system_settings"
+        } else {
+            "unsupported"
+        }
+    }
 }
 
 pub(super) fn make_portal_main_status(main_spec: &str, bound: bool) -> HotkeySlotStatus {

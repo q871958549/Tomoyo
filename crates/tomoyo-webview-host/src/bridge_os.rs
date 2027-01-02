@@ -198,3 +198,40 @@ pub fn enumerate_running_app_exes() -> Vec<String> {
     }
     set.into_iter().take(120).collect()
 }
+
+pub fn open_wayland_shortcut_config_reply() -> String {
+    #[cfg(target_os = "linux")]
+    let mode = {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixStream;
+        let sock = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_dir())
+            .unwrap_or_else(std::env::temp_dir)
+            .join("tomoyo-ipc.sock");
+        UnixStream::connect(&sock)
+            .ok()
+            .and_then(|mut s| {
+                let _ = s.set_read_timeout(Some(std::time::Duration::from_millis(1800)));
+                s.write_all(b"portal_configure\n").ok()?;
+                let mut line = String::new();
+                BufReader::new(s).read_line(&mut line).ok()?;
+                Some(line.trim().to_string())
+            })
+            .unwrap_or_else(|| "unsupported".into())
+    };
+    #[cfg(not(target_os = "linux"))]
+    let mode = "unsupported".to_string();
+    let (ok, msg) = match mode.as_str() {
+        "portal" => (true, "已拉起 Wayland GlobalShortcuts 系统快捷键配置面板"),
+        "system_settings" => (true, "已打开桌面系统快捷键设置"),
+        _ => (false, "当前环境不支持一键拉起，请在系统设置中手动配置快捷键"),
+    };
+    serde_json::json!({
+        "event": "wayland_shortcut_config_opened",
+        "ok": ok,
+        "mode": mode,
+        "message": msg,
+    })
+    .to_string()
+}

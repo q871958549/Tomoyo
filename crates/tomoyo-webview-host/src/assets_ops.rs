@@ -219,6 +219,12 @@ pub fn dry_run_flow_reply(flow: &WorkflowDef, sample_clip: &str) -> String {
                 text = format!("[SCRIPT({s}) <- \"{}\"]", text.chars().take(48).collect::<String>());
                 text.clone()
             }
+            FlowStepKind::McpCall => {
+                let s = expand_preview_vars(&step.value, &text, clip);
+                effects.push(format!("调用 MCP: {s}"));
+                text = format!("[MCP({s}) <- \"{}\"]", text.chars().take(48).collect::<String>());
+                text.clone()
+            }
             FlowStepKind::IfContains => {
                 let matched = tomoyo_core::text_matches_keywords(&text, &step.value);
                 skip_next = !matched;

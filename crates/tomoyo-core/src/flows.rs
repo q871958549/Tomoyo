@@ -26,6 +26,7 @@ pub enum FlowStepKind {
     RegexReplace,
     LlmTransform,
     RunScript,
+    McpCall,
     CopyText,
     PasteText,
     OpenUrl,
@@ -56,6 +57,7 @@ impl FlowStepKind {
             Self::RegexReplace => "正则提取/替换",
             Self::LlmTransform => "本地/AI 文本处理",
             Self::RunScript => "运行本地脚本",
+            Self::McpCall => "调用 MCP 工具",
             Self::CopyText => "复制到剪贴板",
             Self::PasteText => "直贴回原窗口",
             Self::OpenUrl => "打开网页",
@@ -86,6 +88,7 @@ impl FlowStepKind {
             Self::RegexReplace => "Regex Replace",
             Self::LlmTransform => "Local / AI Transform",
             Self::RunScript => "Run Local Script",
+            Self::McpCall => "Call MCP Tool",
             Self::CopyText => "Copy Text",
             Self::PasteText => "Paste to Window",
             Self::OpenUrl => "Open URL",
@@ -134,7 +137,7 @@ impl WorkflowDef {
     pub fn needs_background_worker(&self) -> bool {
         self.steps
             .iter()
-            .any(|s| matches!(s.kind, FlowStepKind::LlmTransform | FlowStepKind::RunScript))
+            .any(|s| matches!(s.kind, FlowStepKind::LlmTransform | FlowStepKind::RunScript | FlowStepKind::McpCall))
     }
 }
 

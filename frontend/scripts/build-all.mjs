@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { packInlineScript } from './deflate_inline.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = path.resolve(root, '..');
@@ -179,9 +180,10 @@ for (const { entry, outFile } of targets) {
   if (openIdx >= 0 && closeIdx > openIdx) {
     const openEnd = html.indexOf('>', openIdx) + 1;
     const js = html.slice(openEnd, closeIdx).replace(/https:\/\/svelte\.dev\/e\/[a-z0-9_]+/g, 'svelte_err');
+    const packedJs = packInlineScript(js);
     const withoutScript = (html.slice(0, openIdx) + html.slice(closeIdx + '</script>'.length)).replace(/\r\n?/g, '\n');
     if (withoutScript.includes('\r')) throw new Error(`Unexpected CR byte in HTML shell for ${entry}`);
-    html = withoutScript.replace('</body>', () => `<script>${js}</script>\n</body>`);
+    html = withoutScript.replace('</body>', () => `<script>${packedJs}</script>\n</body>`);
   } else {
     html = html.replace(/\r\n?/g, '\n');
   }

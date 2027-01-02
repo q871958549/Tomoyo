@@ -1,4 +1,4 @@
-use crate::frontmatter::{local_today_ymd, parse_frontmatter, serialize_note_markdown, toggle_todo_in_body, unix_now_secs, NoteMeta};
+use crate::frontmatter::{local_today_ymd, normalize_tag, parse_frontmatter, serialize_note_markdown, toggle_todo_in_body, unix_now_secs, NoteMeta};
 use crate::store::{compose_body_with_title, read_single_note, safe_note_path, NoteDoc};
 use std::fs;
 use std::path::Path;
@@ -75,4 +75,49 @@ pub(crate) fn open_or_create_daily_note(dir: &Path, default_tag: &str) -> Result
         .map_err(|e| format!("创建每日速记失败: {e}"))?;
     let _ = compose_body_with_title("", "");
     read_single_note(&path, false).ok_or_else(|| "读取每日速记失败".into())
+}
+
+pub(crate) fn append_daily_entry(dir: &Path, raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("速记内容不能为空".into());
+    }
+    let doc = open_or_create_daily_note(dir, "")?;
+    let path = safe_note_path(dir, &doc.file_name, false)?;
+    let existing = fs::read_to_string(&path).map_err(|e| format!("读取今日速记失败: {e}"))?;
+    let (mut meta, body) = parse_frontmatter(&existing);
+    let now = unix_now_secs();
+    meta.updated_secs = now;
+    for tok in trimmed.split_whitespace().filter(|t| t.starts_with('#')) {
+        if let Some(tg) = normalize_tag(tok)
+            && !meta.tags.iter().any(|e| e.eq_ignore_ascii_case(&tg))
+            && meta.tags.len() < 12
+        {
+            meta.tags.push(tg);
+        }
+    }
+    let secs_of_day = ((now as i64 + 8 * 3600).rem_euclid(86_400)) as u64;
+    let (hh, mm) = (secs_of_day / 3600, (secs_of_day % 3600) / 60);
+    let bullet = if let Some(rest) = trimmed
+        .strip_prefix("todo:")
+        .or_else(|| trimmed.strip_prefix("TODO:"))
+        .or_else(|| trimmed.strip_prefix("[ ] "))
+    {
+        format!("- [ ] {}", rest.trim())
+    } else {
+        format!("- **{hh:02}:{mm:02}** {trimmed}")
+    };
+    let next_body = if body.ends_with('\n') {
+        format!("{body}{bullet}\n")
+    } else {
+        format!("{body}\n{bullet}\n")
+    };
+    let tmp = path.with_extension("md.tmp");
+    let content = serialize_note_markdown(&meta, &next_body);
+    fs::write(&tmp, content).map_err(|e| format!("写入临时速记失败: {e}"))?;
+    if fs::rename(&tmp, &path).is_err() {
+        fs::copy(&tmp, &path).map_err(|e| format!("覆盖速记文件失败: {e}"))?;
+        let _ = fs::remove_file(&tmp);
+    }
+    Ok(doc.file_name)
 }

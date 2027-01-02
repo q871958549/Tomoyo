@@ -5,7 +5,7 @@ import type { WorkflowDef, WorkflowStep } from './types';
 export const VALID_FLOW_STEP_KINDS = [
   'read_clipboard', 'capture_region', 'capture_ocr', 'capture_translate',
   'trim', 'single_line', 'trim_lines', 'uppercase', 'lowercase', 'url_encode',
-  'template', 'regex_replace', 'llm_transform', 'run_script', 'copy_text', 'paste_text', 'open_url', 'open_path',
+  'template', 'regex_replace', 'llm_transform', 'run_script', 'mcp_call', 'copy_text', 'paste_text', 'open_url', 'open_path',
   'launch_translate', 'save_note', 'fill_query', 'window_layout',
   'if_contains', 'fallback', 'toast',
 ] as const;
@@ -26,6 +26,7 @@ template|模板拼装|Template|例如 [{{date}}] {{text}}
 regex_replace|正则提取/替换|Regex Replace|/[A-Z]+-\d+/$0/ge 或 a => b
 llm_transform|本地/AI 文本处理|Local / AI Transform|系统提示词
 run_script|运行本地脚本|Run Local Script|脚本触发词或文件名（如 sha / jwt）
+mcp_call|调用 MCP 工具|Call MCP Tool|server/tool {"query": {{text_json}}}
 copy_text|复制到剪贴板|Copy to Clipboard|
 paste_text|直贴回原窗口|Paste to Window|
 launch_translate|多源翻译|Launch Translate|
@@ -160,6 +161,21 @@ export const FLOW_SCENARIO_TEMPLATES: FlowScenarioTemplate[] = [
       { kind: 'regex_replace', value: '/(?:https?:\\/\\/\\S+|[A-Z]{2,}-\\d+)/$0/ge' },
       { kind: 'copy_text', value: '' },
       { kind: 'toast', value: isEn ? 'Extracted & copied' : '已提取并复制' },
+    ],
+  },
+  {
+    id: 'tpl_mcp_clip_call',
+    keyword: 'mcpkb',
+    zhName: '剪贴板调用本地 MCP 工具',
+    enName: 'Call Local MCP Tool',
+    zhDesc: '剪贴板文本按需调用 MCP 并复制',
+    enDesc: 'Query local MCP with clipboard',
+    steps: (isEn) => [
+      { kind: 'read_clipboard', value: '' },
+      { kind: 'trim', value: '' },
+      { kind: 'mcp_call', value: 'timmy-ops/kb_search {"query": {{text_json}}}' },
+      { kind: 'copy_text', value: '' },
+      { kind: 'toast', value: isEn ? 'MCP result copied' : 'MCP 结果已复制' },
     ],
   },
 ];

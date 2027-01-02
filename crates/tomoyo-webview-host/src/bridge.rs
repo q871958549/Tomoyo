@@ -65,6 +65,7 @@ pub enum HostMessage {
     SetSecret { key: String, value: String },
     DeleteSecret { key: String },
     CheckHotkeyHealth,
+    OpenWaylandShortcutConfig,
     StartHotkeyCapture,
     StopHotkeyCapture,
     AuditHotkeys,
@@ -294,6 +295,10 @@ pub fn handle_host_message(raw: &str, db: &mut PluginDb, notify_hwnd: Option<isi
         HostMessage::DeleteSecret { key } => HostAction { reply_json: Some(crate::plugin_rpc::handle_delete_secret(&key)), ..Default::default() },
         HostMessage::CheckHotkeyHealth => HostAction {
             reply_json: Some(serde_json::json!({ "event": "hotkey_health", "health": tomoyo_core::load_hotkey_health() }).to_string()),
+            ..Default::default()
+        },
+        HostMessage::OpenWaylandShortcutConfig => HostAction {
+            reply_json: Some(crate::bridge_os::open_wayland_shortcut_config_reply()),
             ..Default::default()
         },
         HostMessage::StartHotkeyCapture => HostAction { hotkey_capture_cmd: 1, ..Default::default() },

@@ -1,25 +1,8 @@
-#include <gio/gio.h>
-#include <glib.h>
+#include "portal_hk_internal.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-
-typedef void (*portal_fire_cb)(void *ctx, const char *shortcut_id);
-typedef void (*portal_changed_cb)(void *ctx, const char *pairs_utf8);
-
-typedef struct {
-    GDBusConnection *bus;
-    guint sub_id;
-    guint changed_sub_id;
-    guint bind_req_sub_id;
-    guint list_req_sub_id;
-    gchar *session_handle;
-    portal_fire_cb cb;
-    portal_changed_cb changed_cb;
-    void *ctx;
-    guint seq;
-} portal_hk_t;
 
 typedef struct {
     gboolean done;
@@ -119,7 +102,7 @@ static void on_bind_req_response(
     if (p) handle_shortcuts_response(p, &p->bind_req_sub_id, params);
 }
 
-static void on_list_req_response(
+void tomoyo_portal_hk_on_list_resp(
     GDBusConnection *c, const gchar *s, const gchar *path, const gchar *iface, const gchar *sig,
     GVariant *params, gpointer ud
 ) {
@@ -287,7 +270,7 @@ void *tomoyo_portal_hk_connect(portal_fire_cb cb, portal_changed_cb changed_cb, 
     return p;
 }
 
-static void subscribe_request_slot(portal_hk_t *p, guint *slot, const gchar *tok, GDBusSignalCallback cb) {
+void tomoyo_portal_hk_subscribe_slot(portal_hk_t *p, guint *slot, const gchar *tok, GDBusSignalCallback cb) {
     if (*slot) {
         g_dbus_connection_signal_unsubscribe(p->bus, *slot);
         *slot = 0;
@@ -322,7 +305,7 @@ int tomoyo_portal_hk_bind(
     }
     p->seq++;
     gchar *tok = g_strdup_printf("tomoyo_bind_%lu_%u", (unsigned long)getpid(), p->seq);
-    subscribe_request_slot(p, &p->bind_req_sub_id, tok, on_bind_req_response);
+    tomoyo_portal_hk_subscribe_slot(p, &p->bind_req_sub_id, tok, on_bind_req_response);
     GVariantBuilder opts;
     g_variant_builder_init(&opts, G_VARIANT_TYPE("a{sv}"));
     g_variant_builder_add(&opts, "{sv}", "handle_token", g_variant_new_string(tok));
@@ -335,44 +318,4 @@ int tomoyo_portal_hk_bind(
         G_VARIANT_TYPE("(o)"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL, NULL
     );
     return 1;
-}
-
-int tomoyo_portal_hk_list(void *phk) {
-    portal_hk_t *p = (portal_hk_t *)phk;
-    if (!p || !p->bus || !p->session_handle) return 0;
-    p->seq++;
-    gchar *tok = g_strdup_printf("tomoyo_list_%lu_%u", (unsigned long)getpid(), p->seq);
-    subscribe_request_slot(p, &p->list_req_sub_id, tok, on_list_req_response);
-    GVariantBuilder opts;
-    g_variant_builder_init(&opts, G_VARIANT_TYPE("a{sv}"));
-    g_variant_builder_add(&opts, "{sv}", "handle_token", g_variant_new_string(tok));
-    g_free(tok);
-
-    g_dbus_connection_call(
-        p->bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
-        "org.freedesktop.portal.GlobalShortcuts", "ListShortcuts",
-        g_variant_new("(oa{sv})", p->session_handle, &opts),
-        G_VARIANT_TYPE("(o)"), G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL, NULL
-    );
-    return 1;
-}
-
-void tomoyo_portal_hk_destroy(void *phk) {
-    portal_hk_t *p = (portal_hk_t *)phk;
-    if (!p) return;
-    if (p->bus && p->sub_id) g_dbus_connection_signal_unsubscribe(p->bus, p->sub_id);
-    if (p->bus && p->changed_sub_id) g_dbus_connection_signal_unsubscribe(p->bus, p->changed_sub_id);
-    if (p->bus && p->bind_req_sub_id) g_dbus_connection_signal_unsubscribe(p->bus, p->bind_req_sub_id);
-    if (p->bus && p->list_req_sub_id) g_dbus_connection_signal_unsubscribe(p->bus, p->list_req_sub_id);
-    if (p->bus && p->session_handle) {
-        GVariant *r = g_dbus_connection_call_sync(
-            p->bus, "org.freedesktop.portal.Desktop", p->session_handle,
-            "org.freedesktop.portal.Session", "Close", NULL, NULL,
-            G_DBUS_CALL_FLAGS_NONE, 200, NULL, NULL
-        );
-        if (r) g_variant_unref(r);
-    }
-    g_free(p->session_handle);
-    if (p->bus) g_object_unref(p->bus);
-    free(p);
 }

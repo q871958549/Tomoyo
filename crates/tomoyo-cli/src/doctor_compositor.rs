@@ -353,10 +353,12 @@ pub(crate) fn probe_desktop_environment(warnings: &mut usize) {
         let ydotool_sock = std::env::var_os("YDOTOOL_SOCKET").is_some_and(|p| std::fs::metadata(p).is_ok())
             || rt_dir.as_deref().is_some_and(|rt| std::fs::metadata(Path::new(rt).join(".ydotool_socket")).is_ok())
             || std::fs::metadata("/tmp/.ydotool_socket").is_ok();
+        let evdev_readable = std::fs::read_dir("/dev/input").ok().into_iter().flatten().flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with("event") && std::fs::File::open(e.path()).is_ok());
         let matrix = super::doctor_wayland_matrix::evaluate_wayland_matrix(
             inp.wayland_display.is_some(), inp.xdg_current_desktop.as_deref(),
             inp.hypr_sig.as_deref().is_some_and(|s| !s.trim().is_empty()), inp.sway_sock.as_deref().is_some_and(|s| !s.trim().is_empty()),
-            &inp.helper_bins, ydotool_sock,
+            &inp.helper_bins, ydotool_sock, evdev_readable,
         );
         for (ok, msg) in matrix { println!("  {} {msg}", if ok { "[OK]  " } else { "[INFO]" }); }
     }

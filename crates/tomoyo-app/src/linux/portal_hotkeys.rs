@@ -20,6 +20,7 @@ unsafe extern "C" {
         count: usize,
     ) -> i32;
     fn tomoyo_portal_hk_list(phk: *mut c_void) -> i32;
+    fn tomoyo_portal_hk_configure(phk: *mut c_void) -> i32;
     fn tomoyo_portal_hk_destroy(phk: *mut c_void);
 }
 
@@ -62,6 +63,10 @@ impl PortalHotkeyHandle {
 
     pub fn request_list(&self) -> bool {
         !self.raw.is_null() && unsafe { tomoyo_portal_hk_list(self.raw) == 1 }
+    }
+
+    pub fn configure_shortcuts(&self) -> bool {
+        !self.raw.is_null() && unsafe { tomoyo_portal_hk_configure(self.raw) == 1 }
     }
 
     pub(super) fn sync_portal_slots(

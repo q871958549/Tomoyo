@@ -3,6 +3,8 @@
 //! - Global snippet suffix expansion via `wl-copy`/`wtype`/`ydotool`, falling back to `XTest`
 //! - Honors fullscreen & `hotkey_excluded_apps` avoidance via daemon IPC (`query_avoid`)
 
+#[path = "linux_evdev.rs"]
+mod linux_evdev;
 #[path = "linux_inject.rs"]
 mod linux_inject;
 
@@ -103,12 +105,16 @@ unsafe fn expand_snippet_text(
 }
 
 pub(super) fn run(parent_pid: u32, cfg: &TomoyoConfig) -> i32 {
+    let backend = probe_inject_backend();
     let dpy = unsafe { XOpenDisplay(std::ptr::null()) };
     if dpy.is_null() {
-        return 0;
+        return if linux_inject::is_wayland_session() {
+            linux_evdev::run_pure_wayland(parent_pid, cfg, backend)
+        } else {
+            0
+        };
     }
     let root = unsafe { XDefaultRootWindow(dpy) };
-    let backend = probe_inject_backend();
     let watch_mouse = cfg.input_assist.linux_mouse_super_panel && cfg.super_panel.enabled;
     let watch_snip = cfg.input_assist.snippet_auto_expand;
     let hold_dur = Duration::from_millis(cfg.super_panel.hold_ms.clamp(180, 800) as u64);

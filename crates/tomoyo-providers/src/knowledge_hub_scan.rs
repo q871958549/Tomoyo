@@ -77,6 +77,10 @@ pub(crate) struct HubEntry {
     pub path: Option<PathBuf>,
     pub pinned: bool,
     pub mtime_unix: u64,
+    pub wikilinks: Vec<String>,
+    pub backlinks: Vec<String>,
+    pub todo_open: usize,
+    pub todo_done: usize,
     pub indexed: IndexedText,
     pub primary_lower: String,
     pub body_lower: String,
@@ -223,6 +227,7 @@ fn parse_note_entry(path: &Path, ns: u128) -> Option<HubEntry> {
     let primary = format!("{title} {tag_s}");
     let excerpt = truncate_chars(body_trimmed, 280);
     let mtime_unix = (ns / 1_000_000_000) as u64;
+    let (wikilinks, todo_open, todo_done) = tomoyo_core::extract_note_wikilinks_and_todos(body_trimmed);
     Some(HubEntry {
         source: HubSource::Note,
         id: format!("hub:note:{}", path.file_name()?.to_string_lossy()),
@@ -233,6 +238,10 @@ fn parse_note_entry(path: &Path, ns: u128) -> Option<HubEntry> {
         path: Some(path.to_path_buf()),
         pinned,
         mtime_unix,
+        wikilinks,
+        backlinks: Vec::new(),
+        todo_open,
+        todo_done,
         indexed: IndexedText::new(&format!("{primary} {excerpt}")),
         primary_lower: primary.to_ascii_lowercase(),
         body_lower: body_trimmed.to_ascii_lowercase(),
@@ -290,6 +299,7 @@ impl HubCache {
                     path: None,
                     pinned: r.pinned,
                     mtime_unix: r.captured_at_unix.max(0) as u64,
+                    wikilinks: Vec::new(), backlinks: Vec::new(), todo_open: 0, todo_done: 0,
                     indexed: IndexedText::new(&format!("{primary} {}", truncate_chars(&r.text, 280))),
                     primary_lower: format!("{primary} {}", single.to_ascii_lowercase()).to_ascii_lowercase(),
                     body_lower: r.text.to_ascii_lowercase(),
@@ -309,6 +319,7 @@ impl HubCache {
                 path: Some(paths.snippets_path.clone()),
                 pinned: false,
                 mtime_unix: 0,
+                wikilinks: Vec::new(), backlinks: Vec::new(), todo_open: 0, todo_done: 0,
                 indexed: IndexedText::new(&primary),
                 primary_lower: primary.to_ascii_lowercase(),
                 body_lower: String::new(),
@@ -330,10 +341,30 @@ impl HubCache {
                     path: Some(paths.flows_path.clone()),
                     pinned: f.pin_to_super_panel,
                     mtime_unix: 0,
+                    wikilinks: Vec::new(), backlinks: Vec::new(), todo_open: 0, todo_done: 0,
                     indexed: IndexedText::new(&primary),
                     primary_lower: primary.to_ascii_lowercase(),
                     body_lower: f.description.to_ascii_lowercase(),
                 });
+            }
+        }
+        // Resolve reverse [[wikilink]] backlinks across scanned notes (capped at 6 per note).
+        let link_sources: Vec<(String, Vec<String>)> = entries
+            .iter()
+            .filter(|e| e.source == HubSource::Note && !e.wikilinks.is_empty())
+            .map(|e| (e.title.clone(), e.wikilinks.clone()))
+            .collect();
+        for entry in &mut entries {
+            if entry.source != HubSource::Note { continue; }
+            for (src_title, links) in &link_sources {
+                if src_title == &entry.title { continue; }
+                let hit = links.iter().any(|lk| {
+                    lk.eq_ignore_ascii_case(&entry.title) || lk.eq_ignore_ascii_case(&entry.keyword)
+                });
+                if hit && !entry.backlinks.contains(src_title) {
+                    entry.backlinks.push(src_title.clone());
+                    if entry.backlinks.len() >= 6 { break; }
+                }
             }
         }
         self.entries = entries;

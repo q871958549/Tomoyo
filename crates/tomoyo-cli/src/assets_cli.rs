@@ -218,6 +218,7 @@ pub(crate) fn dry_run_flow_trace(flow: &WorkflowDef, input: &str, clipboard: &st
             }
             FlowStepKind::LlmTransform => { let p = vars(&step.value, &text); text = format!("[DRY-RUN LLM({p}) <- \"{}\"]", text.chars().take(48).collect::<String>()); }
             FlowStepKind::RunScript => { let s = vars(&step.value, &text); text = format!("[DRY-RUN SCRIPT({s}) <- \"{}\"]", text.chars().take(48).collect::<String>()); }
+            FlowStepKind::McpCall => { let s = vars(&step.value, &text); text = format!("[DRY-RUN MCP({s}) <- \"{}\"]", text.chars().take(48).collect::<String>()); }
             FlowStepKind::IfContains => { skip_next = !tomoyo_core::text_matches_keywords(&text, &step.value); }
             FlowStepKind::Fallback => { skip_next = false; if text.trim().is_empty() { text = vars(&step.value, &text); } }
             FlowStepKind::CopyText => plan.copy_text = Some(text.clone()),

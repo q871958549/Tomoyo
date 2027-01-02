@@ -147,6 +147,20 @@ where
                                 let _ = s.write_all(if avoid { b"1\n" } else { b"0\n" });
                                 continue;
                             }
+                            if line == "portal_configure" {
+                                let (tx, rx) = std::sync::mpsc::sync_channel::<&'static str>(1);
+                                schedule_on_ui(move || {
+                                    let mut sent = false;
+                                    crate::linux::shell_state::with_current_core(|st| {
+                                        let _ = tx.send(st.hotkeys.configure_or_open_system_shortcuts());
+                                        sent = true;
+                                    });
+                                    if !sent { let _ = tx.send("unsupported"); }
+                                });
+                                let mode = rx.recv_timeout(std::time::Duration::from_millis(1600)).unwrap_or("unsupported");
+                                let _ = s.write_all(format!("{mode}\n").as_bytes());
+                                continue;
+                            }
                             let c_inner = Arc::clone(&c1);
                             schedule_on_ui(move || c_inner(line));
                         }

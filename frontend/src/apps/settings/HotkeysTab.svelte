@@ -105,7 +105,10 @@
 
 <div class="tab-head-bar">
   <div><h2>{tr(lang, 'h_hotkeys')}</h2><p class="tab-lead">{tr(lang, 'lead_hotkeys')}</p></div>
-  <button class="t-btn t-btn-primary t-btn-md" disabled={st.auditingHotkeys} onclick={onRunAudit}><Icon name="RefreshCw" />{st.auditingHotkeys ? t('正在扫描…', 'Scanning…') : t('重新扫描热键', 'Scan Now')}</button>
+  <div class="row-actions">
+    {#if isLinux}<button class="t-btn t-btn-ghost t-btn-md" data-open-wl-hk onclick={() => postHost({ cmd: 'open_wayland_shortcut_config' })}><Icon name="ExternalLink" />{t('系统快捷键', 'OS Shortcuts')}</button>{/if}
+    <button class="t-btn t-btn-primary t-btn-md" disabled={st.auditingHotkeys} onclick={onRunAudit}><Icon name="RefreshCw" />{st.auditingHotkeys ? t('正在扫描…', 'Scanning…') : t('重新扫描热键', 'Scan Now')}</button>
+  </div>
 </div>
 
 {#if st.hotkeyAudit}

@@ -227,6 +227,18 @@ impl TomoyoPlugin for NotesPlugin {
                     Err(e) => ExecuteResponse { hide_window: false, toast: Some(e), ..Default::default() },
                 }
             }
+            "append_daily" => {
+                let text = req.payload.get("text").and_then(Value::as_str).unwrap_or("");
+                match ops::append_daily_entry(&dir, text) {
+                    Ok(fname) => ExecuteResponse {
+                        hide_window: true,
+                        refresh_query: true,
+                        toast: Some(format!("✓ 已追记至今日速记 ({fname})")),
+                        ..Default::default()
+                    },
+                    Err(e) => ExecuteResponse { hide_window: false, toast: Some(e), ..Default::default() },
+                }
+            }
             "toggle_pin" => {
                 let file_name = req.payload.get("file_name").and_then(Value::as_str).unwrap_or("");
                 match toggle_pin_note(&dir, file_name) {

@@ -11,6 +11,7 @@ pub(crate) fn evaluate_wayland_matrix(
     sway: bool,
     helper_bins: &[String],
     ydotool_sock: bool,
+    evdev_readable: bool,
 ) -> Vec<(bool, String)> {
     let has = |name: &str| helper_bins.iter().any(|b| b == name);
     let desk = desktop.unwrap_or("").to_ascii_lowercase();
@@ -86,6 +87,17 @@ pub(crate) fn evaluate_wayland_matrix(
         },
     ));
     out.push(inject_line);
+    let pure_wl = evdev_readable && (has("wtype") || (has("ydotool") && ydotool_sock));
+    out.push((
+        pure_wl,
+        if pure_wl {
+            "Pure-Wayland X11-free input-assist: /dev/input/event* + native inject ready".into()
+        } else if evdev_readable {
+            "Pure-Wayland X11-free input-assist: evdev readable (install wtype or start ydotool for X11-free expand)".into()
+        } else {
+            "Pure-Wayland X11-free input-assist: /dev/input/event* not readable (add user to input group or use XWayland)".into()
+        },
+    ));
     out
 }
 
@@ -102,14 +114,16 @@ mod tests {
             false,
             &["wl-copy".into(), "wl-paste".into(), "wtype".into()],
             false,
+            true,
         );
-        assert_eq!(kde.len(), 3);
+        assert_eq!(kde.len(), 4);
         assert!(kde.iter().all(|(ok, _)| *ok));
         assert!(kde[0].1.contains("KWin JS bridge"));
         assert!(kde[2].1.contains("wtype"));
+        assert!(kde[3].1.contains("X11-free"));
 
-        let weston = evaluate_wayland_matrix(true, Some("Weston"), false, false, &[], false);
-        assert_eq!(weston.len(), 3);
+        let weston = evaluate_wayland_matrix(true, Some("Weston"), false, false, &[], false, false);
+        assert_eq!(weston.len(), 4);
         assert!(weston[0].1.contains("xdg_activation_v1"));
         assert!(weston[2].1.contains("XWayland XTest"));
     }

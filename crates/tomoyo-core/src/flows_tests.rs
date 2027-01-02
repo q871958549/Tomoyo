@@ -236,3 +236,27 @@ fn regex_replace_step_extracts_replaces_and_falls_back() {
     let miss = run_flow_pipeline(&flow, "nothing here", "");
     assert_eq!(miss.copy_text.as_deref(), Some("NONE"));
 }
+
+#[test]
+fn mcp_call_step_escapes_json_vars_and_falls_back_cleanly() {
+    let expanded = crate::flows_eval::expand_flow_vars(
+        r#"demo/echo {"q": {{text_json}}}"#,
+        "line1\n\"quoted\"",
+        "",
+        "",
+    );
+    assert_eq!(expanded, r#"demo/echo {"q": "line1\n\"quoted\""}"#);
+
+    let flow = WorkflowDef {
+        id: "mcp_fb".into(), name: "MCP".into(), keyword: "mcpfb".into(), hotkey: String::new(),
+        description: String::new(), enabled: true, pin_to_super_panel: false,
+        steps: vec![
+            FlowStep { kind: FlowStepKind::McpCall, value: "missing_srv/tool".into() },
+            FlowStep { kind: FlowStepKind::Fallback, value: "MCP_ERR".into() },
+            FlowStep { kind: FlowStepKind::CopyText, value: String::new() },
+        ],
+    };
+    assert!(flow.needs_background_worker());
+    let plan = run_flow_pipeline(&flow, "hello", "");
+    assert_eq!(plan.copy_text.as_deref(), Some("MCP_ERR"));
+}

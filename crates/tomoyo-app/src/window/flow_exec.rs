@@ -16,10 +16,24 @@ use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, PostMessageW};
 
 impl AppShell {
     pub(super) fn execute_workflow(&mut self, flow_id: &str, input: &str) {
-        let flows = load_or_init_flows();
-        let Some(flow) = flows.into_iter().find(|f| f.id.eq_ignore_ascii_case(flow_id)) else {
-            self.show_toast(&format!("未找到工作流：{flow_id}"));
-            return;
+        let flow = if let Some(target) = flow_id.strip_prefix("__mcp__:") {
+            tomoyo_core::WorkflowDef {
+                id: "__mcp__".into(), name: target.chars().take(36).collect(),
+                keyword: "mcp".into(), hotkey: String::new(), description: String::new(),
+                enabled: true, pin_to_super_panel: false,
+                steps: vec![
+                    tomoyo_core::FlowStep { kind: tomoyo_core::FlowStepKind::McpCall, value: target.into() },
+                    tomoyo_core::FlowStep { kind: tomoyo_core::FlowStepKind::CopyText, value: String::new() },
+                    tomoyo_core::FlowStep { kind: tomoyo_core::FlowStepKind::Toast, value: "✓ MCP 工具结果已复制到剪贴板".into() },
+                ],
+            }
+        } else {
+            let flows = load_or_init_flows();
+            let Some(f) = flows.into_iter().find(|f| f.id.eq_ignore_ascii_case(flow_id)) else {
+                self.show_toast(&format!("未找到工作流：{flow_id}"));
+                return;
+            };
+            f
         };
         let revision = crate::actions::flow_copy::revision();
         let clip_text = read_clipboard_text().unwrap_or_default();

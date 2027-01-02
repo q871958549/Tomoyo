@@ -298,6 +298,8 @@ export function dispatchSettingsHostEvent(data: Record<string, unknown>, st: Set
     st.probingMcp = '';
     st.mcpProbe = data as unknown as McpProbeResult;
     act.setToast(`${data.ok ? '✓ ' : '✗ '}${data.name || ''}: ${data.message || ''}`, !data.ok);
+  } else if (ev === 'wayland_shortcut_config_opened') {
+    toastRes();
   } else if (ev === 'flow_dry_run_result' && data.ok) {
     st.dryRes = data;
   } else if (ev === 'plugin_updates_status' && Array.isArray(data.updates)) {
