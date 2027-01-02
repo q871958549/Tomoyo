@@ -7,11 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 const MAX_SERVERS: usize = 32;
 const MAX_TOOLS_PER_SERVER: usize = 32;
@@ -88,94 +85,102 @@ fn config_sig(path: &Path) -> (u64, u64) {
     (secs, m.len())
 }
 
-struct ChildKillGuard(Child);
-impl Drop for ChildKillGuard {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-fn read_rpc_reply(
-    rx: &mpsc::Receiver<String>,
-    expected_id: u64,
-    deadline: Instant,
-    method: &str,
-) -> Result<Value, String> {
-    while Instant::now() < deadline {
-        let rem = deadline.saturating_duration_since(Instant::now());
-        let Ok(line) = rx.recv_timeout(rem) else {
-            return Err(format!("MCP `{method}` 响应超时"));
-        };
-        let Ok(v) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        if v.get("id").and_then(Value::as_u64) != Some(expected_id) {
-            continue;
-        }
-        if let Some(err) = v.get("error") {
-            let msg = err
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("MCP error");
-            return Err(msg.into());
-        }
-        return Ok(v.get("result").cloned().unwrap_or(Value::Null));
-    }
-    Err(format!("MCP `{method}` 超时"))
-}
-
 fn run_stdio_rpc(
     srv: &McpServerDef,
     method: &str,
     params: Value,
     timeout: Duration,
 ) -> Result<Value, String> {
-    let mut cmd = Command::new(srv.command.trim());
-    cmd.args(&srv.args)
-        .envs(&srv.env)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
+    crate::mcp_pool::call_mcp_warm(srv, method, params, timeout)
+}
+
+/// Returns candidate JSON MCP config files from popular local AI desktop editors.
+pub fn default_external_mcp_config_paths() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from);
+    if let Some(h) = home {
+        for rel in [
+            ".cursor/mcp.json",
+            ".codeium/windsurf/mcp_config.json",
+            ".gemini/antigravity/mcp_config.json",
+            ".claude.json",
+            ".config/Claude/claude_desktop_config.json",
+        ] {
+            out.push(h.join(rel));
+        }
     }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("启动 MCP `{}` 失败: {e}", srv.name))?;
-    let mut stdin = child.stdin.take().ok_or("MCP stdin 不可用")?;
-    let stdout = child.stdout.take().ok_or("MCP stdout 不可用")?;
-    let _guard = ChildKillGuard(child);
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if !line.trim().is_empty() && tx.send(line).is_err() {
-                break;
+    if let Ok(appdata) = std::env::var("APPDATA")
+        && !appdata.trim().is_empty()
+    {
+        out.push(PathBuf::from(appdata.trim()).join("Claude/claude_desktop_config.json"));
+    }
+    out
+}
+
+/// Discovers STDIO MCP server definitions from external JSON configs (`mcpServers` / `servers`).
+pub fn discover_external_mcp_servers_from(paths: &[PathBuf]) -> Vec<McpServerDef> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for path in paths {
+        let Ok(raw) = fs::read_to_string(path) else { continue; };
+        let Ok(doc) = serde_json::from_str::<Value>(&raw) else { continue; };
+        let Some(map) = doc
+            .get("mcpServers")
+            .or_else(|| doc.get("servers"))
+            .and_then(Value::as_object)
+        else {
+            continue;
+        };
+        for (name, obj) in map {
+            let clean_name = name.trim();
+            if clean_name.is_empty() || !seen.insert(clean_name.to_ascii_lowercase()) {
+                continue;
+            }
+            let Some(command) = obj
+                .get("command")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let args = obj
+                .get("args")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let env = obj
+                .get("env")
+                .and_then(Value::as_object)
+                .map(|m| {
+                    m.iter()
+                        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let enabled = obj.get("disabled").and_then(Value::as_bool) != Some(true);
+            out.push(McpServerDef {
+                name: clean_name.to_string(),
+                command: command.to_string(),
+                args,
+                env,
+                enabled,
+            });
+            if out.len() >= MAX_SERVERS {
+                return out;
             }
         }
-    });
-
-    let deadline = Instant::now() + timeout;
-    let init_req = json!({
-        "jsonrpc": "2.0", "id": 1, "method": "initialize",
-        "params": {
-            "protocolVersion": "2024-11-05",
-            "capabilities": {},
-            "clientInfo": { "name": "tomoyo", "version": env!("CARGO_PKG_VERSION") }
-        }
-    });
-    writeln!(stdin, "{init_req}").map_err(|e| format!("写入 initialize 失败: {e}"))?;
-    let _ = stdin.flush();
-    let _ = read_rpc_reply(&rx, 1, deadline, "initialize")?;
-
-    let note = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
-    let _ = writeln!(stdin, "{note}");
-    let req = json!({ "jsonrpc": "2.0", "id": 2, "method": method, "params": params });
-    writeln!(stdin, "{req}").map_err(|e| format!("写入 {method} 失败: {e}"))?;
-    let _ = stdin.flush();
-    read_rpc_reply(&rx, 2, deadline, method)
+    }
+    out
 }
 
 /// Loads cached MCP tools; probes enabled servers on demand if cache is stale and `probe_if_stale` is true.
@@ -327,5 +332,15 @@ mod tests {
         let ok = extract_mcp_tool_text(&json!({ "content": [{ "type": "text", "text": "hello" }] })).unwrap();
         assert_eq!(ok, "hello");
         assert!(extract_mcp_tool_text(&json!({ "isError": true, "content": [{ "text": "boom" }] })).is_err());
+
+        let tmp = std::env::temp_dir().join(format!("tomoyo_mcp_disc_{}.json", std::process::id()));
+        fs::write(&tmp, r#"{"mcpServers":{"fs":{"command":"npx","args":["-y","fs"],"env":{"K":"V"}},"sse":{"url":"https://x"},"off":{"command":"uvx","disabled":true}}}"#).unwrap();
+        let found = discover_external_mcp_servers_from(std::slice::from_ref(&tmp));
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].name, "fs");
+        assert!(found[0].enabled);
+        assert_eq!(found[1].name, "off");
+        assert!(!found[1].enabled);
+        let _ = fs::remove_file(&tmp);
     }
 }

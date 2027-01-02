@@ -289,6 +289,9 @@ export function dispatchSettingsHostEvent(data: Record<string, unknown>, st: Set
   } else if (ev === 'mcp_servers_saved') {
     if (data.ok && Array.isArray(data.servers)) st.mcpServers = data.servers as McpServerEntry[];
     toastRes();
+  } else if (ev === 'mcp_discovered') {
+    if (Array.isArray(data.servers)) st.mcpServers = data.servers as McpServerEntry[];
+    toastRes();
   } else if (ev === 'scripts_updated') {
     if (Array.isArray(data.scripts)) st.scripts = data.scripts as ScriptCommandEntry[];
     if (Array.isArray(data.presets)) st.scriptPresets = data.presets as ScriptPresetEntry[];

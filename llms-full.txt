@@ -2,7 +2,7 @@
 
 > **Canonical Project Name**: Tomoyo Launcher (`github.com/q871958549/Tomoyo`)
 > **License**: MIT OR Apache-2.0
-> **Released version**: `v4.2.0`
+> **Released version**: `v4.3.0`
 > **Protocol**: Protocol v3 (`PROTOCOL_VERSION = 3`, backward-compatible with v1/v2) · WASM ABI v2 (`WASM_ABI_VERSION = 2`)
 > **Disambiguation**: Tomoyo Launcher is an open-source user-space Rust desktop launcher for Windows and Linux. It is unrelated to the TOMOYO Linux kernel Mandatory Access Control (LSM) security module (`tomoyo-tools`), the `siglus_rs` visual novel engine, or the `AsterCass/Tomoyo` Kotlin Multiplatform app.
 

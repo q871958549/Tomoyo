@@ -14,8 +14,9 @@ pub(crate) fn cmd_doctor(args: &[String]) -> i32 {
     run_doctor(args)
 }
 
-pub(crate) fn run_doctor(_args: &[String]) -> i32 {
+pub(crate) fn run_doctor(args: &[String]) -> i32 {
     println!("=== Tomoyo Ecosystem Doctor (v{CURRENT_VERSION}) ===");
+    let repair_assets = args.iter().any(|a| a == "--repair-assets");
     let mut warnings = 0usize;
     let mut failures = 0usize;
 
@@ -86,7 +87,7 @@ pub(crate) fn run_doctor(_args: &[String]) -> i32 {
     }
 
     doctor_compositor::probe_desktop_environment(&mut warnings);
-    crate::doctor_assets::probe_plaintext_asset_schemas(&mut warnings);
+    crate::doctor_assets::probe_plaintext_asset_schemas(&mut warnings, repair_assets);
     probe_local_governance(&mut warnings);
 
     println!("\nSummary: {} plugin(s), {} warning(s), {} failure(s).", plugins.len(), warnings, failures);

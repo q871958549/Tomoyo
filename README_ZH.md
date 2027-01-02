@@ -11,21 +11,21 @@
   <a href="https://q871958549.github.io/Tomoyo/">文档站点</a> ·
   <a href="https://github.com/q871958549/Tomoyo/actions/workflows/ci.yml"><img src="https://github.com/q871958549/Tomoyo/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue.svg" alt="License" /></a>
-  <img src="https://img.shields.io/badge/version-v4.2.0-7c6af7.svg" alt="Version v4.2.0" />
-  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20(Wayland%2FX11)-1793D1.svg" alt="Windows & Linux" />
+  <img src="https://img.shields.io/badge/version-v4.3.0-7c6af7.svg" alt="Version v4.3.0" />
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20%7C%20macOS%20ARM64-1793D1.svg" alt="Windows, Linux & macOS ARM64" />
 </p>
 
 > **同名消歧说明：** **Tomoyo Launcher**（`github.com/q871958549/Tomoyo`）是一款面向 Windows 与 Linux 的开源用户态 Rust 桌面启动器与插件宿主，与 *TOMOYO Linux* 内核强制访问控制安全模块（`tomoyo-tools`）、`siglus_rs` 视觉小说引擎及 `AsterCass/Tomoyo` Kotlin Multiplatform 项目均无任何关联。
 
 ---
 
-## v4.2.0 使用要点
+## v4.3.0 使用要点
 
-[下载 v4.2.0](https://github.com/q871958549/Tomoyo/releases/tag/v4.2.0) · [更新说明](docs/RELEASE_NOTES_NEXT.md)
+[下载 v4.3.0](https://github.com/q871958549/Tomoyo/releases/tag/v4.3.0) · [更新说明](docs/RELEASE_NOTES_NEXT.md)
 
-- **可视化脚本管家与 8 款精选脚本**：在「设置 → 工作流 → 脚本命令」即可一键启用 Git 分支、Docker 容器、音频设备、JWT 解码、局域网 IP、哈希计算及 Windows IP/端口脚本，支持启停、新建与删除。
-- **结构化 OCR 与报错 AI 诊断**：识别结果一键转为 Markdown 表格、CSV、LaTeX 公式或代码块，支持直连 `ai diag` 诊断报错与第 6 个场景模板。
-- **多渠道安装包、混合缩放硬化与瘦身**：新增 Debian `.deb`（amd64/arm64）、Nix Flake 与 AUR `-bin` 打包，补齐异构多屏钳制及 Niri/COSMIC 体检；主程序降至 **5.55 MB**，大文件棘轮压至 **6/10**。
+- **主框待办闭环、MCP 短驻热池与一键导入**：支持 `hub #todo` 直接勾选 Markdown 待办、超级面板一键追记今日速记；MCP 升级为 60 秒空闲回收热池（闲置 `0 MB`）并支持一键扫描导入本机 Cursor / Windsurf / Antigravity / Claude 配置。
+- **条件分支工作流与干跑追踪**：新增 `if_regex`、`else_branch` 与 `!` 取反，内置智能剪贴板分流模板 `tpl_smart_clip_route`，干跑视图直观标注命中、跳过与兜底状态。
+- **内核减重、用户守护自愈与苹果端自动发版**：主程序压至 **5.01 MB**、设置包压至 **160.0 KB**（−45.5%），Linux 接入 `systemd --user` 300ms 自愈重启，补齐纯 Wayland `evdev`/Portal 热键入口、`macos-arm64.dmg` 自动发版与 `doctor --repair-assets` 备份修复。
 
 - 贴图默认可以拖动。按 `M` 切换迷你缩略图，普通模式下双击可关闭。
 - 在图片贴图上按 `T` 进入划选文字模式，或按住 `Shift` 拖选。选中文字后按 `Ctrl+C` 复制。按 `Shift+O` 可直接识别并复制整张图的文字。

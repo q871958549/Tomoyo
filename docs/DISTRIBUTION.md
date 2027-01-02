@@ -1,6 +1,6 @@
 # Tomoyo Launcher 分发与软件供应链信任指南 (Distribution & Supply-Chain Trust)
 
-本文档汇总 Tomoyo Launcher（当前版本 **`v4.2.0`**，**Protocol v3**）的一键开源分发通道（AUR `-bin`、Debian/Ubuntu `.deb`、Nix Flake、Winget、Scoop）、统一清单自动同步器、SLSA 构建溯源以及 SignPath Foundation 代码签名接入规范。
+本文档汇总 Tomoyo Launcher（当前版本 **`v4.3.0`**，**Protocol v3**）的一键开源分发通道（AUR `-bin`、Debian/Ubuntu `.deb`、Nix Flake、Winget、Scoop）、统一清单自动同步器、SLSA 构建溯源以及 SignPath Foundation 代码签名接入规范。
 
 ---
 
@@ -24,11 +24,11 @@ cd packaging/linux/aur-tomoyo-launcher-bin && makepkg -si
 
 ```bash
 # amd64 (ARM64 设备将 amd64 替换为 arm64)
-curl -fLO https://github.com/q871958549/Tomoyo/releases/download/v4.2.0/Tomoyo-v4.2.0-linux-amd64.deb
-sudo apt install ./Tomoyo-v4.2.0-linux-amd64.deb
+curl -fLO https://github.com/q871958549/Tomoyo/releases/download/v4.3.0/Tomoyo-v4.3.0-linux-amd64.deb
+sudo apt install ./Tomoyo-v4.3.0-linux-amd64.deb
 
 # 本地零 root 打包与元数据/权限完整性校验
-bash scripts/package-linux-deb.sh v4.2.0 amd64 dist/Tomoyo-v4.2.0-linux-amd64.deb --verify
+bash scripts/package-linux-deb.sh v4.3.0 amd64 dist/Tomoyo-v4.3.0-linux-amd64.deb --verify
 ```
 
 ### NixOS / Nix Flake (`x86_64-linux` 与 `aarch64-linux`)
@@ -75,7 +75,7 @@ scoop install https://raw.githubusercontent.com/q871958549/Tomoyo/main/packaging
 node scripts/sync-package-manifests.mjs --check
 
 # 发版后根据 SHA256SUMS.txt 同步全部清单
-node scripts/sync-package-manifests.mjs --version 4.2.0 --sha256sums SHA256SUMS.txt
+node scripts/sync-package-manifests.mjs --version 4.3.0 --sha256sums SHA256SUMS.txt
 ```
 
 ### 云端全自动发版（GitHub Actions `workflow_run`）
@@ -83,19 +83,19 @@ node scripts/sync-package-manifests.mjs --version 4.2.0 --sha256sums SHA256SUMS.
 推送修改了 `Cargo.toml` `[workspace.package].version` 的提交至 `main` 且 **`CI` 全绿**后，[`.github/workflows/release.yml`](../.github/workflows/release.yml) 的 `prepare-gate` 会自动检测到远端尚无 `v<version>` 标签，随后在云端零人工干预完成：四架构构建 → 创建附注标签 `v<version>` → 提取 `docs/RELEASE_NOTES_NEXT.md` 对应章节 → SLSA 溯源证明与 Release 发布 → 自动回写同步后的 `packaging/` 与 `flake.nix` SHA-256 清单至 `main`（`[skip ci]`）。未升版本号的日常提交将在 `~10s` 内自动跳过。
 
 提交至官方上游仓库：
-- **Winget (`microsoft/winget-pkgs`)**：`wingetcreate update TomoyoContributors.Tomoyo --version 4.2.0 --urls "https://github.com/q871958549/Tomoyo/releases/download/v4.2.0/Tomoyo-v4.2.0-windows-x64-setup.exe" --submit`
+- **Winget (`microsoft/winget-pkgs`)**：`wingetcreate update TomoyoContributors.Tomoyo --version 4.3.0 --urls "https://github.com/q871958549/Tomoyo/releases/download/v4.3.0/Tomoyo-v4.3.0-windows-x64-setup.exe" --submit`
 - **Scoop (`ScoopInstaller/Extras`)**：将同步后的 `packaging/scoop/tomoyo.json` 提交 PR。
 
 ---
 
 ## 3. SLSA 构建溯源、macOS 应用包与公开 Rust SDK
 
-[v4.2.0 下载页](https://github.com/q871958549/Tomoyo/releases/tag/v4.2.0) 提供精简的顶层平台安装包与统一 `SHA256SUMS.txt`；自动同步的包管理器清单单独保留于 [Release 工作流](https://github.com/q871958549/Tomoyo/actions/workflows/release.yml) 的 `packaging-manifests-unified` Artifact 中，保持下载页清爽。
+[v4.3.0 下载页](https://github.com/q871958549/Tomoyo/releases/tag/v4.3.0) 提供精简的顶层平台安装包与统一 `SHA256SUMS.txt`；自动同步的包管理器清单单独保留于 [Release 工作流](https://github.com/q871958549/Tomoyo/actions/workflows/release.yml) 的 `packaging-manifests-unified` Artifact 中，保持下载页清爽。
 
 - **GitHub Artifact Attestations（SLSA Level 3）**：所有发布产物与 `SHA256SUMS.txt` 均附带加密构建证明：
   ```bash
-  gh attestation verify Tomoyo-v4.2.0-windows-x64-setup.exe -R q871958549/Tomoyo
-  gh attestation verify Tomoyo-v4.2.0-linux-amd64.deb -R q871958549/Tomoyo
+  gh attestation verify Tomoyo-v4.3.0-windows-x64-setup.exe -R q871958549/Tomoyo
+  gh attestation verify Tomoyo-v4.3.0-linux-amd64.deb -R q871958549/Tomoyo
   ```
 - **macOS (`Tomoyo.app`)**：通过 [`packaging/macos/build-app-bundle.sh`](../packaging/macos/build-app-bundle.sh) 生成原生应用包（`LSUIElement=true`、`NSHighResolutionCapable=true`），支持可选 `CODESIGN_IDENTITY` 签名与 `--check` CI 门禁。
 - **4 个公开 Rust SDK crates（[`publish-sdk.yml`](../.github/workflows/publish-sdk.yml)）**：支持 `dry_run` 校验与按拓扑顺序发布 `tomoyo-protocol`、`tomoyo-everything`、`tomoyo-sdk`、`tomoyo-wasm-sdk` 至 `crates.io`。

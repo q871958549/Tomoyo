@@ -60,7 +60,7 @@ if [ -f "$REPO_ROOT/VERSION" ]; then
 elif [ -f "$REPO_ROOT/Cargo.toml" ]; then
   VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$REPO_ROOT/Cargo.toml" | head -n1)"
 fi
-VERSION="${VERSION:-4.2.0}"
+VERSION="${VERSION:-4.3.0}"
 echo "=== Installing Tomoyo v$VERSION ($PROFILE profile) -> $BIN_DIR & $DATA_DIR ==="
 
 mkdir -p "$BIN_DIR" "$DATA_DIR/fonts" "$DATA_DIR/plugin-icons" "$DATA_DIR/assets" "$DATA_DIR/registry" \

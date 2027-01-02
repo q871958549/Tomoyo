@@ -1,3 +1,25 @@
+# Tomoyo v4.3.0
+
+[Windows / Linux / macOS 下载](https://github.com/q871958549/Tomoyo/releases/tag/v4.3.0) · [本版变更](https://github.com/q871958549/Tomoyo/compare/v4.2.0...v4.3.0)
+
+## 知识待办闭环、MCP 短驻热池、条件工作流与三端发版合龙
+
+- **主框直勾待办与超级面板追记今日速记**：知识中枢新增 `hub #todo` 子视图与备忘卡片一键勾选动作，直连 `official-notes` 原子翻转 `- [ ]` / `- [x]` 并即时刷新索引；Win/Linux 超级面板选中文本新增一键「追记今日速记」（`append_daily`），免开窗落盘至 `YYYY-MM-DD.md`（支持 `#标签` 与 `[[双链]]`）。
+- **MCP 60 秒短驻热池与本机配置一键发现**：新增 `tomoyo-core::mcp_pool`（最多保留 4 个已握手会话，空闲 60 秒自动回收并退出守护线程，闲置仍维持 `0 MB` / `0` 线程），连调工具跳过冷启动；设置中心「工作流 → MCP」支持一键扫描导入 Cursor / Windsurf / Antigravity / Claude 本地 STDIO MCP 配置。
+- **条件分支工作流（`if_regex` / `else_branch`）与干跑高亮**：新增正则条件步骤、`Else` 分支（支持分隔下一步或内联模板替换）及 `!` 关键词/正则取反，内置第 10 个场景模板 `tpl_smart_clip_route`（链接转 Markdown / 文本合并单行并兜底）；设置中心干跑与 CLI 干跑同步高亮 `✓` 命中、`⏭` 跳过与 `🛡` 兜底状态。
+- **主包瘦身至 5.01 MB、前端压缩 `-45%` 与用户守护自愈**：移除生产构建 `wasmi` `wat` 特性并启用尺寸优化与去展开表，主程序降至 **`5.01 MB`**；`frontend/` 接入构建期同步 RFC 1951 deflate 压缩，`settings.html` 由 `293.8 KB` 压至 **`160.0 KB`**（−45.5%）；Linux 安装与 `.deb`/Tarball 接入原子替换与 `systemd --user` 守护服务（`Restart=on-failure`，`RestartSec=300ms`）。
+- **纯 Wayland `evdev` 与 Portal 配置入口、macOS ARM64 发版流水线**：新增免 X11 `/dev/input/event*` 输入辅助后端与 `OpenWaylandShortcutConfig`；补齐 `tomoyo-macos` 原生 `NSStatusItem` 启动器、权限弹窗、`Tomoyo-v4.3.0-macos-arm64.dmg` 打包与 Homebrew Cask 清单同步（共 9 份清单），并接入 `ci.yml` / `release.yml` 五端全自动构建发布。
+- **跨版本资产兼容测试集与 `--repair-assets` 体检自愈**：新增 `asset_schema_compat` 集成测试覆盖 `v3.2`–`v4.3` 配置/工作流/MCP/Markdown 资产兼容；`tomoyo-cli doctor` 增加 `notes/*.md` 与回滚快照审计，并支持 `--repair-assets` 无损备份 `.corrupt-*.bak` 后自动修复损坏 TOML。
+
+## English Summary (v4.3.0)
+
+- **Knowledge Hub Inline Todos & Super Panel Daily Capture**: Added `hub #todo` and note-card quick actions to atomically toggle `- [ ]` / `- [x]` checkboxes via `official-notes`, plus one-click **Append Daily** directly in Windows and Linux Super Panels.
+- **MCP 60 s Idle-Reaped Warm Pool & Local Discovery**: Pooled up to 4 initialized STDIO MCP sessions with automatic 60 s idle eviction (`0 MB` / `0` threads idle) and transparent retry, plus one-click import from local Cursor/Windsurf/Antigravity/Claude configs in Settings.
+- **Conditional Branching Flows & Dry-Run Trace**: Added `IfRegex`, `ElseBranch`, and `!` negation with the 10th scenario template `tpl_smart_clip_route` (URL -> Markdown / text cleanup with fallback) and status-tagged dry-run traces in Settings and CLI.
+- **Slimmer Bundles, Linux Self-Healing & macOS ARM64 Releases**: Cut `tomoyo` to **`5.01 MB`** and `settings.html` to **`160.0 KB`** (`-45.5%` deflate packing), shipped atomic Linux upgrades under `systemd --user` (`300 ms` auto-respawn), pure-Wayland `evdev` + Portal shortcut config, automated `Tomoyo-v4.3.0-macos-arm64.dmg` + Homebrew Cask sync (9 manifests), and `tomoyo-cli doctor --repair-assets` with cross-version schema tests.
+
+---
+
 # Tomoyo v4.2.0
 
 [Windows 与 Linux 下载](https://github.com/q871958549/Tomoyo/releases/tag/v4.2.0) · [本版变更](https://github.com/q871958549/Tomoyo/compare/v4.1.1...v4.2.0)

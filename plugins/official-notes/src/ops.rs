@@ -23,7 +23,7 @@ pub(crate) fn toggle_todo_note(dir: &Path, file_name: &str, line_idx: usize) -> 
     let (mut meta, body) = parse_frontmatter(&raw);
     let updated_body =
         toggle_todo_in_body(&body, line_idx).ok_or_else(|| "未找到对应待办行".to_string())?;
-    meta.updated_secs = unix_now_secs();
+    meta.updated_secs = unix_now_secs().max(meta.updated_secs + 1);
     fs::write(&path, serialize_note_markdown(&meta, &updated_body))
         .map_err(|e| format!("更新待办状态失败: {e}"))?;
     read_single_note(&path, false).ok_or_else(|| "读取更新后备忘录失败".into())

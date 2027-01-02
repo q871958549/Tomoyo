@@ -28,3 +28,13 @@ fn rejects_invalid_rules_and_bounds_backtracking() {
     let evil = format!("{}c", "a".repeat(28));
     assert!(apply_mini_regex_rule("/(a+)+b/X/", &evil).is_ok());
 }
+
+#[test]
+fn matches_conditions_with_slash_flags_and_negation() {
+    assert!(mini_regex_is_match(r"/^https?:\/\/\S+$/i", "HTTPS://tomoyo.dev").unwrap());
+    assert!(!mini_regex_is_match(r"/^https?:\/\/\S+$/i", "plain text").unwrap());
+    assert!(mini_regex_is_match(r"!/^https?:\/\/\S+$/i", "plain text").unwrap());
+    assert!(mini_regex_is_match(r"(?i)error\s+\d+", "Fatal ERROR 404").unwrap());
+    assert!(mini_regex_is_match(r"!/error/x/i", "all green").unwrap());
+    assert!(mini_regex_is_match("!", "abc").is_err());
+}

@@ -125,16 +125,20 @@ fn expand_preview_vars(tpl: &str, text: &str, clip: &str) -> String {
 pub fn dry_run_flow_reply(flow: &WorkflowDef, sample_clip: &str) -> String {
     let clip = if sample_clip.is_empty() { "  Tomoyo\n   Shell  " } else { sample_clip };
     let mut text = clip.to_string();
-    let mut trace = Vec::with_capacity(flow.steps.len());
+    let steps = &flow.steps;
+    let mut trace = Vec::with_capacity(steps.len());
     let mut effects = Vec::new();
-    let mut skip_next = false;
+    let (mut skip_until, mut last_if_matched, mut last_err) = (None::<usize>, None::<bool>, false);
 
-    for (i, step) in flow.steps.iter().enumerate() {
-        if skip_next && step.kind != FlowStepKind::Fallback {
-            skip_next = false;
-            trace.push(serde_json::json!({ "index": i + 1, "kind": step.kind.label_en(), "output": "[条件跳过]" }));
-            continue;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(target) = skip_until {
+            if i < target && !(step.kind == FlowStepKind::Fallback && last_err) {
+                trace.push(serde_json::json!({ "index": i + 1, "kind": step.kind.label_en(), "status": "skipped", "output": "[条件跳过]" }));
+                continue;
+            }
+            skip_until = None;
         }
+        let mut status = "ran";
         let out_str = match step.kind {
             FlowStepKind::ReadClipboard => {
                 text = clip.to_string();
@@ -225,14 +229,45 @@ pub fn dry_run_flow_reply(flow: &WorkflowDef, sample_clip: &str) -> String {
                 text = format!("[MCP({s}) <- \"{}\"]", text.chars().take(48).collect::<String>());
                 text.clone()
             }
-            FlowStepKind::IfContains => {
-                let matched = tomoyo_core::text_matches_keywords(&text, &step.value);
-                skip_next = !matched;
-                format!("条件({}) -> {}", step.value.trim(), if matched { "命中" } else { "跳过下一步" })
+            FlowStepKind::IfContains | FlowStepKind::IfRegex => {
+                let spec = expand_preview_vars(&step.value, &text, clip);
+                let matched = if step.kind == FlowStepKind::IfContains {
+                    tomoyo_core::text_matches_keywords(&text, &spec)
+                } else {
+                    match tomoyo_core::mini_regex_is_match(&spec, &text) {
+                        Ok(hit) => hit,
+                        Err(e) => { last_err = true; effects.push(format!("正则错误: {e}")); false }
+                    }
+                };
+                status = if matched { "matched" } else { "skipped" };
+                last_if_matched = Some(matched);
+                if let Some(else_idx) = tomoyo_core::find_matching_else(steps, i) {
+                    if !matched { skip_until = Some(else_idx); }
+                } else if !matched && steps.get(i + 1).is_some_and(|n| n.kind != FlowStepKind::Fallback) {
+                    skip_until = Some(i + 2);
+                }
+                format!("条件({}) -> {}", step.value.trim(), if matched { "命中" } else { "转 Else/跳过" })
+            }
+            FlowStepKind::ElseBranch => {
+                let cond_true = last_if_matched.take().unwrap_or(false);
+                if cond_true {
+                    status = "skipped";
+                    if step.value.trim().is_empty() && steps.get(i + 1).is_some_and(|n| n.kind != FlowStepKind::Fallback) {
+                        skip_until = Some(i + 2);
+                    }
+                    "已走主分支，跳过 Else".into()
+                } else if !step.value.trim().is_empty() {
+                    text = expand_preview_vars(&step.value, &text, clip);
+                    format!("Else 替换 -> {}", text.chars().take(48).collect::<String>())
+                } else {
+                    "进入 Else 分支".into()
+                }
             }
             FlowStepKind::Fallback => {
-                skip_next = false;
-                if text.trim().is_empty() {
+                skip_until = None;
+                if last_err || text.trim().is_empty() {
+                    last_err = false;
+                    status = "fallback";
                     text = expand_preview_vars(&step.value, &text, clip);
                     format!("兜底替换 -> {}", text.chars().take(48).collect::<String>())
                 } else {
@@ -290,6 +325,7 @@ pub fn dry_run_flow_reply(flow: &WorkflowDef, sample_clip: &str) -> String {
         trace.push(serde_json::json!({
             "index": i + 1,
             "kind": step.kind.label_en(),
+            "status": status,
             "output": out_str.chars().take(120).collect::<String>(),
         }));
     }

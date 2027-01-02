@@ -11,21 +11,21 @@
   <a href="https://q871958549.github.io/Tomoyo/">Website</a> ·
   <a href="https://github.com/q871958549/Tomoyo/actions/workflows/ci.yml"><img src="https://github.com/q871958549/Tomoyo/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue.svg" alt="License" /></a>
-  <img src="https://img.shields.io/badge/version-v4.2.0-7c6af7.svg" alt="Version v4.2.0" />
-  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20(Wayland%2FX11)-1793D1.svg" alt="Windows & Linux" />
+  <img src="https://img.shields.io/badge/version-v4.3.0-7c6af7.svg" alt="Version v4.3.0" />
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20%7C%20macOS%20ARM64-1793D1.svg" alt="Windows, Linux & macOS ARM64" />
 </p>
 
 > **Entity Disambiguation:** **Tomoyo Launcher** (`github.com/q871958549/Tomoyo`) is an open-source user-space Rust desktop launcher and plugin host for Windows and Linux. It is unrelated to the *TOMOYO Linux* kernel Mandatory Access Control (LSM) security module (`tomoyo-tools`), the `siglus_rs` visual novel engine, or the `AsterCass/Tomoyo` Kotlin Multiplatform app.
 
 ---
 
-## What’s new in v4.2.0
+## What’s new in v4.3.0
 
-[Download v4.2.0](https://github.com/q871958549/Tomoyo/releases/tag/v4.2.0) · [Release notes](docs/RELEASE_NOTES_NEXT.md)
+[Download v4.3.0](https://github.com/q871958549/Tomoyo/releases/tag/v4.3.0) · [Release notes](docs/RELEASE_NOTES_NEXT.md)
 
-- **Zero-CLI Script Manager & 8 Presets**: Open **Settings -> Flows -> Scripts** to enable, toggle, create, or delete zero-daemon `.sh`/`.py`/`.ps1` script commands without touching a terminal.
-- **Structured OCR & AI Error Diagnosis**: Export OCR tables as GFM Markdown or CSV, math as LaTeX, and stack traces as fenced code blocks, with one-click `ai diag` error diagnosis.
-- **`.deb` / Nix / AUR `-bin`, Mixed-DPI Hardening & Slimming**: Added Debian `.deb` (`amd64`/`arm64`), Nix Flake, and AUR `-bin` packaging, mixed-DPI multi-monitor clamping with Niri/COSMIC `doctor` checks, and slimmed `tomoyo` to **5.55 MB** (`6/10` hotspot ratchet).
+- **Inline Todo Loop, MCP 60 s Warm Pool & Local Import**: Check off Markdown todos directly from `hub #todo`, append daily notes from the Super Panel, reuse up to 4 STDIO MCP sessions with 60 s idle eviction (`0 MB` idle), and import local Cursor/Windsurf/Antigravity/Claude MCP configs in one click.
+- **Conditional Branching Flows**: Compose `if_regex` / `else_branch` pipelines with `!` negation, fallback recovery, status-tagged dry-run traces, and the new `tpl_smart_clip_route` scenario template.
+- **5.01 MB Microkernel, 160 KB Settings, Linux Watchdog & macOS ARM64 DMG**: Cut `tomoyo` to **5.01 MB** and `settings.html` by **45.5%** (`160.0 KB`), added `systemd --user` 300 ms self-healing, pure-Wayland `evdev` / Portal config, automated `macos-arm64.dmg` + Homebrew Cask manifest sync, and `tomoyo-cli doctor --repair-assets`.
 
 - Drag an image pin to move it. Press `M` to switch to a thumbnail and back, or double-click in normal mode to close it.
 - Press `T` for text selection, or hold `Shift` and drag. Use `Ctrl+C` to copy selected text. Press `Shift+O` to recognize and copy all text in the image.

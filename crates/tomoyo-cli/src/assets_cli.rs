@@ -182,12 +182,14 @@ fn expand_snippet_template(tpl: &str, clip: &str) -> String {
 pub(crate) fn dry_run_flow_trace(flow: &WorkflowDef, input: &str, clipboard: &str) -> (Vec<String>, FlowRunPlan) {
     let mut text = if !input.trim().is_empty() { input.trim().to_string() } else { clipboard.to_string() };
     let mut plan = FlowRunPlan { hide_window: true, ..Default::default() };
-    let (mut trace, mut skip_next) = (Vec::new(), false);
+    let (mut trace, mut skip_until, mut last_if_matched, mut last_err) = (Vec::new(), None::<usize>, None::<bool>, false);
     for (i, step) in flow.steps.iter().enumerate() {
-        if skip_next && step.kind != FlowStepKind::Fallback {
-            skip_next = false;
-            trace.push(format!("[{}] {:<16} -> [SKIPPED]", i + 1, step.kind.label_en()));
-            continue;
+        if let Some(target) = skip_until {
+            if i < target && !(step.kind == FlowStepKind::Fallback && last_err) {
+                trace.push(format!("[{}] {:<16} -> [SKIPPED]", i + 1, step.kind.label_en()));
+                continue;
+            }
+            skip_until = None;
         }
         let vars = |tpl: &str, cur: &str| {
             expand_snippet_template(tpl, clipboard).replace("{{text}}", cur).replace("{{input}}", input)
@@ -219,8 +221,39 @@ pub(crate) fn dry_run_flow_trace(flow: &WorkflowDef, input: &str, clipboard: &st
             FlowStepKind::LlmTransform => { let p = vars(&step.value, &text); text = format!("[DRY-RUN LLM({p}) <- \"{}\"]", text.chars().take(48).collect::<String>()); }
             FlowStepKind::RunScript => { let s = vars(&step.value, &text); text = format!("[DRY-RUN SCRIPT({s}) <- \"{}\"]", text.chars().take(48).collect::<String>()); }
             FlowStepKind::McpCall => { let s = vars(&step.value, &text); text = format!("[DRY-RUN MCP({s}) <- \"{}\"]", text.chars().take(48).collect::<String>()); }
-            FlowStepKind::IfContains => { skip_next = !tomoyo_core::text_matches_keywords(&text, &step.value); }
-            FlowStepKind::Fallback => { skip_next = false; if text.trim().is_empty() { text = vars(&step.value, &text); } }
+            FlowStepKind::IfContains | FlowStepKind::IfRegex => {
+                let spec = vars(&step.value, &text);
+                let matched = if step.kind == FlowStepKind::IfContains {
+                    tomoyo_core::text_matches_keywords(&text, &spec)
+                } else {
+                    match tomoyo_core::mini_regex_is_match(&spec, &text) {
+                        Ok(hit) => hit,
+                        Err(e) => { last_err = true; text = format!("[REGEX ERR: {e}]"); false }
+                    }
+                };
+                last_if_matched = Some(matched);
+                if let Some(else_idx) = tomoyo_core::find_matching_else(&flow.steps, i) {
+                    if !matched { skip_until = Some(else_idx); }
+                } else if !matched && flow.steps.get(i + 1).is_some_and(|n| n.kind != FlowStepKind::Fallback) {
+                    skip_until = Some(i + 2);
+                }
+            }
+            FlowStepKind::ElseBranch => {
+                if last_if_matched.take().unwrap_or(false) {
+                    if step.value.trim().is_empty() && flow.steps.get(i + 1).is_some_and(|n| n.kind != FlowStepKind::Fallback) {
+                        skip_until = Some(i + 2);
+                    }
+                } else if !step.value.trim().is_empty() {
+                    text = vars(&step.value, &text);
+                }
+            }
+            FlowStepKind::Fallback => {
+                skip_until = None;
+                if last_err || text.trim().is_empty() {
+                    last_err = false;
+                    text = vars(&step.value, &text);
+                }
+            }
             FlowStepKind::CopyText => plan.copy_text = Some(text.clone()),
             FlowStepKind::PasteText => { plan.copy_text = Some(text.clone()); plan.paste_after_hide = true; }
             FlowStepKind::OpenUrl => { let u = vars(&step.value, &text); if is_safe_http_url(&u) { plan.open_url = Some(u); } }

@@ -1,15 +1,15 @@
 {
-  "version": "4.2.0",
+  "version": "4.3.0",
   "description": "Tomoyo Launcher — 100% open-source, low-memory native Rust desktop launcher for Windows with Everything IPC, WASM sandbox, snippets, offline WinRT OCR, multi-engine translation, native screenshot/pin, and WebView2 compatibility bridge.",
   "homepage": "https://github.com/q871958549/Tomoyo",
   "license": "MIT|Apache-2.0",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/q871958549/Tomoyo/releases/download/v4.2.0/Tomoyo-v4.2.0-windows-x64-portable.zip",
+      "url": "https://github.com/q871958549/Tomoyo/releases/download/v4.3.0/Tomoyo-v4.3.0-windows-x64-portable.zip",
       "hash": "777af432acd3863a137fc6377c6933cf9d0255094e4077a198678e0e5fe83958"
     },
     "arm64": {
-      "url": "https://github.com/q871958549/Tomoyo/releases/download/v4.2.0/Tomoyo-v4.2.0-windows-arm64-portable.zip",
+      "url": "https://github.com/q871958549/Tomoyo/releases/download/v4.3.0/Tomoyo-v4.3.0-windows-arm64-portable.zip",
       "hash": "e0ffedcb11fd541409f79fe20cdf8b219ee31326dd2f9afec8faca76b4b9459e"
     }
   },

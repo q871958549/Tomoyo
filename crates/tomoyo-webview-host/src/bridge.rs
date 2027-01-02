@@ -30,6 +30,7 @@ pub enum HostMessage {
     DryRunFlow { flow: tomoyo_core::WorkflowDef, #[serde(default)] sample_clip: String },
     SaveMcpServers { servers: Vec<crate::mcp_ops::McpServerRow> },
     ProbeMcpServer { server: crate::mcp_ops::McpServerRow },
+    DiscoverLocalMcp,
     InstallScriptPreset { preset_id: String },
     ToggleScriptCommand { file_name: String, enabled: bool },
     DeleteScriptCommand { file_name: String },
@@ -203,6 +204,13 @@ pub fn handle_host_message(raw: &str, db: &mut PluginDb, notify_hwnd: Option<isi
             async_probe_mcp: Some(server),
             ..Default::default()
         },
+        HostMessage::DiscoverLocalMcp => {
+            let (reply, changed) = crate::mcp_ops::discover_local_mcp_reply();
+            if changed && (notify_hwnd.is_some() || cfg!(target_os = "linux")) {
+                notify_parent_reload(notify_hwnd.unwrap_or(0), true);
+            }
+            HostAction { reply_json: Some(reply), ..Default::default() }
+        }
         HostMessage::InstallScriptPreset { preset_id } => handle_scripts_mutation(
             crate::scripts_ops::install_script_preset_at(&crate::scripts_ops::scripts_dir(), &preset_id),
             notify_hwnd,
@@ -336,34 +344,5 @@ pub(crate) fn notify_parent_reload(raw_hwnd: isize, reload_plugins: bool) {
 }
 
 #[cfg(test)]
-mod tests {
-    use crate::shim_js::build_init_script;
-
-    #[test]
-    fn generates_tomoyo_and_utools_bridge() {
-        let script = build_init_script("dev.test.json", "{\"a\":1}", "dark", true, "{}");
-        assert!(script.contains("window.tomoyo ="));
-        assert!(script.contains("callPlugin:"));
-        assert!(script.contains("window.utools ="));
-        assert!(script.contains("onPluginEnter"));
-        assert!(script.contains("setSubInput"));
-        assert!(script.contains("hideMainWindowPasteText"));
-        assert!(script.contains("dbStorage"));
-    }
-
-    #[test]
-    fn read_logs_returns_structured_issue_counts() {
-        let tmp = std::env::temp_dir().join(format!("tomoyo_bridge_test_{}.json", std::process::id()));
-        let mut db = crate::db::PluginDb::open_at(tmp.clone());
-        let act = super::handle_host_message(
-            r#"{"cmd":"read_logs","source":"tomoyo.log","errors_only":false}"#,
-            &mut db,
-            None,
-        );
-        let v: serde_json::Value = serde_json::from_str(act.reply_json.as_deref().unwrap()).unwrap();
-        assert!(v["issues"]["warnings"].is_u64());
-        assert!(v["issues"]["errors"].is_u64());
-        assert!(v["issues"]["has_crash_report"].is_boolean());
-        let _ = std::fs::remove_file(&tmp);
-    }
-}
+#[path = "bridge_tests.rs"]
+mod tests;

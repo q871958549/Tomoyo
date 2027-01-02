@@ -11,9 +11,18 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn text_matches_keywords(text: &str, raw_spec: &str) -> bool {
+    let trimmed = raw_spec.trim();
+    let (negated, spec) = match trimmed.strip_prefix('!') {
+        Some(rest) => (true, rest.trim()),
+        None => (false, trimmed),
+    };
     let low = text.to_ascii_lowercase();
-    let toks: Vec<&str> = raw_spec.split(['|', ',', ';', '，']).map(str::trim).filter(|s| !s.is_empty()).collect();
-    !toks.is_empty() && toks.iter().any(|k| low.contains(&k.to_ascii_lowercase()))
+    let toks: Vec<&str> = spec.split(['|', ',', ';', '，']).map(str::trim).filter(|s| !s.is_empty()).collect();
+    if toks.is_empty() {
+        return false;
+    }
+    let matched = toks.iter().any(|k| low.contains(&k.to_ascii_lowercase()));
+    matched ^ negated
 }
 
 pub fn pinned_super_panel_flows() -> Vec<WorkflowDef> {

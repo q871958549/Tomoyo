@@ -3,12 +3,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
-use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
-use tomoyo_core::{data_dir, sync_root_dir};
+use tomoyo_core::{
+    call_mcp_warm, data_dir, default_external_mcp_config_paths, discover_external_mcp_servers_from,
+    shutdown_mcp_warm_pool, sync_root_dir, McpServerDef,
+};
 
 const PROBE_TIMEOUT_MS: u64 = 4_000;
 
@@ -100,7 +100,59 @@ fn save_mcp_servers_at(path: &Path, rows: &[McpServerRow]) -> Result<Vec<McpServ
         let _ = std::fs::remove_file(&tmp);
     }
     let _ = std::fs::remove_file(data_dir().join("cache").join("mcp_tools.json"));
+    shutdown_mcp_warm_pool();
     Ok(clean)
+}
+
+pub(crate) fn discover_local_mcp_into(
+    mcp_path: &Path,
+    candidates: &[PathBuf],
+) -> Result<(usize, Vec<McpServerRow>), String> {
+    let mut current = load_mcp_servers_at(mcp_path);
+    let mut seen: HashSet<String> = current.iter().map(|r| r.name.to_ascii_lowercase()).collect();
+    let mut added = 0usize;
+    for d in discover_external_mcp_servers_from(candidates) {
+        if seen.insert(d.name.to_ascii_lowercase()) {
+            current.push(McpServerRow {
+                name: d.name,
+                command: d.command,
+                args: d.args,
+                env: d.env,
+                enabled: d.enabled,
+            });
+            added += 1;
+        }
+    }
+    let final_rows = if added > 0 { save_mcp_servers_at(mcp_path, &current)? } else { current };
+    Ok((added, final_rows))
+}
+
+pub fn discover_local_mcp_reply() -> (String, bool) {
+    let candidates = default_external_mcp_config_paths();
+    match discover_local_mcp_into(&mcp_file_path(), &candidates) {
+        Ok((added, servers)) => {
+            let msg = if added > 0 {
+                format!("已自动发现并导入 {added} 个本地 STDIO MCP 服务")
+            } else {
+                "未发现新的本地 STDIO MCP 服务".into()
+            };
+            (
+                json!({
+                    "event": "mcp_discovered",
+                    "ok": true,
+                    "added": added,
+                    "servers": servers,
+                    "message": msg,
+                })
+                .to_string(),
+                added > 0,
+            )
+        }
+        Err(e) => (
+            json!({ "event": "mcp_discovered", "ok": false, "added": 0, "message": e }).to_string(),
+            false,
+        ),
+    }
 }
 
 pub fn save_mcp_servers_reply(rows: &[McpServerRow]) -> (String, bool) {
@@ -127,94 +179,19 @@ pub fn save_mcp_servers_reply(rows: &[McpServerRow]) -> (String, bool) {
     }
 }
 
-struct ChildKillGuard(Child);
-impl Drop for ChildKillGuard {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-fn read_rpc_reply(
-    rx: &mpsc::Receiver<String>,
-    expected_id: u64,
-    deadline: Instant,
-    method: &str,
-) -> Result<Value, String> {
-    while Instant::now() < deadline {
-        let rem = deadline.saturating_duration_since(Instant::now());
-        let Ok(line) = rx.recv_timeout(rem) else {
-            return Err(format!("MCP `{method}` 响应超时"));
-        };
-        let Ok(v) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        if v.get("id").and_then(Value::as_u64) != Some(expected_id) {
-            continue;
-        }
-        if let Some(err) = v.get("error") {
-            let msg = err
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("MCP error");
-            return Err(msg.into());
-        }
-        return Ok(v.get("result").cloned().unwrap_or(Value::Null));
-    }
-    Err(format!("MCP `{method}` 超时"))
-}
-
 fn probe_tools_once(row: &McpServerRow) -> Result<Vec<Value>, String> {
     let cmd_s = row.command.trim();
     if cmd_s.is_empty() {
         return Err("MCP 启动命令不能为空".into());
     }
-    let mut cmd = Command::new(cmd_s);
-    cmd.args(&row.args)
-        .envs(&row.env)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("启动 `{cmd_s}` 失败: {e}"))?;
-    let mut stdin = child.stdin.take().ok_or("MCP stdin 不可用")?;
-    let stdout = child.stdout.take().ok_or("MCP stdout 不可用")?;
-    let _guard = ChildKillGuard(child);
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if !line.trim().is_empty() && tx.send(line).is_err() {
-                break;
-            }
-        }
-    });
-
-    let deadline = Instant::now() + Duration::from_millis(PROBE_TIMEOUT_MS);
-    let init_req = json!({
-        "jsonrpc": "2.0", "id": 1, "method": "initialize",
-        "params": {
-            "protocolVersion": "2024-11-05",
-            "capabilities": {},
-            "clientInfo": { "name": "tomoyo-settings-probe", "version": env!("CARGO_PKG_VERSION") }
-        }
-    });
-    writeln!(stdin, "{init_req}").map_err(|e| format!("写入失败: {e}"))?;
-    let _ = stdin.flush();
-    let _ = read_rpc_reply(&rx, 1, deadline, "initialize")?;
-
-    let note = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
-    let _ = writeln!(stdin, "{note}");
-    let list_req = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} });
-    writeln!(stdin, "{list_req}").map_err(|e| format!("写入失败: {e}"))?;
-    let _ = stdin.flush();
-
-    let res = read_rpc_reply(&rx, 2, deadline, "tools/list")?;
+    let def = McpServerDef {
+        name: row.name.trim().to_string(),
+        command: cmd_s.to_string(),
+        args: row.args.clone(),
+        env: row.env.clone(),
+        enabled: row.enabled,
+    };
+    let res = call_mcp_warm(&def, "tools/list", json!({}), Duration::from_millis(PROBE_TIMEOUT_MS))?;
     let tools = res
         .get("tools")
         .and_then(Value::as_array)
@@ -301,5 +278,22 @@ mod tests {
         assert_eq!(v["event"], "mcp_probe_result");
         assert_eq!(v["ok"], false);
         assert_eq!(v["name"], "missing");
+    }
+
+    #[test]
+    fn discover_local_mcp_merges_without_duplicates() {
+        let dir = std::env::temp_dir().join(format!("tomoyo_mcp_merge_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mcp_p = dir.join("mcp.toml");
+        let ext_p = dir.join("cursor.json");
+        std::fs::write(&ext_p, r#"{"mcpServers":{"fs":{"command":"npx","args":["fs"]},"git":{"command":"uvx","args":["mcp-git"]}}}"#).unwrap();
+        save_mcp_servers_at(&mcp_p, &[McpServerRow { name: "FS".into(), command: "existing".into(), args: vec![], env: BTreeMap::new(), enabled: true }]).unwrap();
+        let (added, rows) = discover_local_mcp_into(&mcp_p, &[ext_p]).unwrap();
+        assert_eq!(added, 1);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].command, "existing");
+        assert_eq!(rows[1].name, "git");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

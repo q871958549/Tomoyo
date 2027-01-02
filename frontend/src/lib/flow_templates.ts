@@ -7,7 +7,7 @@ export const VALID_FLOW_STEP_KINDS = [
   'trim', 'single_line', 'trim_lines', 'uppercase', 'lowercase', 'url_encode',
   'template', 'regex_replace', 'llm_transform', 'run_script', 'mcp_call', 'copy_text', 'paste_text', 'open_url', 'open_path',
   'launch_translate', 'save_note', 'fill_query', 'window_layout',
-  'if_contains', 'fallback', 'toast',
+  'if_contains', 'if_regex', 'else_branch', 'fallback', 'toast',
 ] as const;
 
 export type ValidFlowStepKind = (typeof VALID_FLOW_STEP_KINDS)[number];
@@ -35,7 +35,9 @@ open_url|打开网页|Open URL|https://example.com/?q={{text}}
 open_path|打开路径|Open Path|/path/to/file
 fill_query|预填启动器指令|Fill Launcher Query|note + 摘录 :: {{text}}
 window_layout|窗口布局预设|Window Layout|left / right / center / max
-if_contains|条件：含关键词|If Contains|error / panic / warn
+if_contains|条件：含关键词|If Contains|error / panic / warn（前缀 ! 取反）
+if_regex|条件：正则匹配|If Regex|/^https?:\/\/\S+$/i 或 !/err/i
+else_branch|否则分支 (Else)|Else Branch|可选替换文本，留空则执行下一步
 fallback|空值/失败兜底|Fallback|兜底文本 ({{input}})
 toast|底部提示|Show Toast|完成提示语`.split('\n').map((r) => {
   const [value, zh, en, ph] = r.split('|');
@@ -176,6 +178,25 @@ export const FLOW_SCENARIO_TEMPLATES: FlowScenarioTemplate[] = [
       { kind: 'mcp_call', value: 'timmy-ops/kb_search {"query": {{text_json}}}' },
       { kind: 'copy_text', value: '' },
       { kind: 'toast', value: isEn ? 'MCP result copied' : 'MCP 结果已复制' },
+    ],
+  },
+  {
+    id: 'tpl_smart_clip_route',
+    keyword: 'smartclip',
+    zhName: '智能剪贴板分流（链接/文本）',
+    enName: 'Smart Clipboard Router',
+    zhDesc: '链接自动转 Markdown 引用，普通文本合并单行并空值兜底',
+    enDesc: 'Formats URLs as Markdown links, collapses text to one line with fallback',
+    steps: (isEn) => [
+      { kind: 'read_clipboard', value: '' },
+      { kind: 'trim', value: '' },
+      { kind: 'if_regex', value: '/^https?:\\/\\/\\S+$/i' },
+      { kind: 'template', value: '[Link]({{text}})' },
+      { kind: 'else_branch', value: '' },
+      { kind: 'single_line', value: '' },
+      { kind: 'fallback', value: '{{clipboard}}' },
+      { kind: 'copy_text', value: '' },
+      { kind: 'toast', value: isEn ? 'Smart-routed & copied' : '已按内容分流并复制' },
     ],
   },
 ];

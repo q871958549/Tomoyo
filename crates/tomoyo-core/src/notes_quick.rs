@@ -10,6 +10,65 @@ use std::path::{Path, PathBuf};
 const MAX_WIKILINKS: usize = 8;
 const MAX_TAGS: usize = 6;
 
+/// Single Markdown task item extracted with its 0-based index into frontmatter-stripped `body.lines()`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteTodoLine {
+    pub line_idx: usize,
+    pub done: bool,
+    pub text: String,
+}
+
+/// Strips optional leading YAML frontmatter (`---\n...\n---`) matching `official-notes` 1:1.
+pub fn strip_note_frontmatter_body(raw: &str) -> String {
+    let normalized = raw.replace("\r\n", "\n");
+    let Some(rest) = normalized.strip_prefix("---\n") else {
+        return normalized;
+    };
+    let mut lines = rest.lines();
+    let mut closed = false;
+    for line in lines.by_ref() {
+        if line.trim() == "---" {
+            closed = true;
+            break;
+        }
+    }
+    if !closed {
+        return normalized;
+    }
+    let remainder: Vec<&str> = lines.collect();
+    remainder.join("\n").trim_start_matches('\n').to_string()
+}
+
+/// Extracts up to 24 checkbox todo lines whose `line_idx` aligns 1:1 with `official-notes::toggle_todo_in_body`.
+pub fn extract_note_todo_lines(raw_markdown: &str) -> Vec<NoteTodoLine> {
+    let body = strip_note_frontmatter_body(raw_markdown);
+    let mut out = Vec::new();
+    for (line_idx, line) in body.lines().enumerate() {
+        let t = line.trim_start();
+        let parsed = t
+            .strip_prefix("- [ ] ")
+            .or_else(|| t.strip_prefix("* [ ] "))
+            .map(|s| (false, s))
+            .or_else(|| {
+                t.strip_prefix("- [x] ")
+                    .or_else(|| t.strip_prefix("- [X] "))
+                    .or_else(|| t.strip_prefix("* [x] "))
+                    .or_else(|| t.strip_prefix("* [X] "))
+                    .map(|s| (true, s))
+            });
+        if let Some((done, rest)) = parsed {
+            let text = rest.trim();
+            if !text.is_empty() {
+                out.push(NoteTodoLine { line_idx, done, text: text.chars().take(120).collect() });
+                if out.len() >= 24 {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Extracts unique `[[Target]]` wikilinks (supporting `[[Target|Alias]]`) and task counts.
 pub fn extract_note_wikilinks_and_todos(body: &str) -> (Vec<String>, usize, usize) {
     let mut links = Vec::new();
@@ -201,5 +260,19 @@ mod tests {
         assert!(saved.contains("- [ ] ship patch #dev"));
         assert!(append_daily_quick_note_in(&dir, "   ").is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extracts_todo_lines_with_body_relative_indices() {
+        let raw = "---\ntags: [ops]\npinned: true\n---\n\n# Sprint\n- [ ] first task\n* [x] done task\n  - [ ] nested\n";
+        let body = strip_note_frontmatter_body(raw);
+        let body_lines: Vec<&str> = body.lines().collect();
+        let todos = extract_note_todo_lines(raw);
+        assert_eq!(todos.len(), 3);
+        assert_eq!((todos[0].line_idx, todos[0].done, todos[0].text.as_str()), (1, false, "first task"));
+        assert!(body_lines[todos[0].line_idx].contains("first task"));
+        assert_eq!((todos[1].line_idx, todos[1].done), (2, true));
+        assert_eq!((todos[2].line_idx, todos[2].done, todos[2].text.as_str()), (3, false, "nested"));
+        assert!(body_lines[todos[2].line_idx].contains("nested"));
     }
 }

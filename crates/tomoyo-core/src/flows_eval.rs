@@ -1,7 +1,20 @@
 //! Pipeline evaluation helpers for `flows.toml` workflows.
 
-use crate::flows::{FlowRunPlan, FlowStepKind, WorkflowDef, MAX_FLOW_STEPS};
+use crate::flows::{FlowRunPlan, FlowStep, FlowStepKind, WorkflowDef, MAX_FLOW_STEPS};
 use chrono::Local;
+
+/// Finds the matching `ElseBranch` after an `IfContains` / `IfRegex` step before the next `If*`.
+pub fn find_matching_else(steps: &[FlowStep], if_idx: usize) -> Option<usize> {
+    for (j, st) in steps.iter().enumerate().skip(if_idx + 1) {
+        if matches!(st.kind, FlowStepKind::IfContains | FlowStepKind::IfRegex) {
+            return None;
+        }
+        if st.kind == FlowStepKind::ElseBranch {
+            return Some(j);
+        }
+    }
+    None
+}
 
 fn percent_encode_uri(input: &str) -> String {
     let mut out = String::with_capacity(input.len() * 2);
@@ -102,13 +115,16 @@ where
         clipboard.to_string()
     };
     let mut plan = FlowRunPlan { hide_window: true, ..Default::default() };
-    let has_fallback = flow.steps.iter().any(|s| s.kind == FlowStepKind::Fallback);
-    let (mut skip_next, mut last_step_err) = (false, None::<String>);
+    let steps = &flow.steps[..flow.steps.len().min(MAX_FLOW_STEPS)];
+    let has_fallback = steps.iter().any(|s| s.kind == FlowStepKind::Fallback);
+    let (mut skip_until, mut last_if_matched, mut last_step_err) = (None::<usize>, None::<bool>, None::<String>);
 
-    for step in flow.steps.iter().take(MAX_FLOW_STEPS) {
-        if skip_next && step.kind != FlowStepKind::Fallback {
-            skip_next = false;
-            continue;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(target) = skip_until {
+            if i < target && !(step.kind == FlowStepKind::Fallback && last_step_err.is_some()) {
+                continue;
+            }
+            skip_until = None;
         }
         match step.kind {
             FlowStepKind::ReadClipboard => if input.trim().is_empty() { text = clipboard.to_string(); },
@@ -162,11 +178,38 @@ where
                     Err(e) => return Err(e),
                 }
             }
-            FlowStepKind::IfContains => {
-                skip_next = !crate::flows_llm::text_matches_keywords(&text, &step.value);
+            FlowStepKind::IfContains | FlowStepKind::IfRegex => {
+                let matched = if step.kind == FlowStepKind::IfContains {
+                    crate::flows_llm::text_matches_keywords(&text, &step.value)
+                } else {
+                    let rule = expand_flow_vars(&step.value, &text, input, clipboard);
+                    match crate::mini_regex_is_match(&rule, &text) {
+                        Ok(hit) => hit,
+                        Err(e) if has_fallback => { last_step_err = Some(e); false }
+                        Err(e) => return Err(e),
+                    }
+                };
+                last_if_matched = Some(matched);
+                if let Some(else_idx) = find_matching_else(steps, i) {
+                    if !matched { skip_until = Some(else_idx); }
+                } else if !matched && steps.get(i + 1).is_some_and(|n| n.kind != FlowStepKind::Fallback) {
+                    skip_until = Some(i + 2);
+                }
+            }
+            FlowStepKind::ElseBranch => {
+                let cond_true = last_if_matched.take().unwrap_or(false);
+                if cond_true {
+                    if step.value.trim().is_empty()
+                        && steps.get(i + 1).is_some_and(|n| n.kind != FlowStepKind::Fallback)
+                    {
+                        skip_until = Some(i + 2);
+                    }
+                } else if !step.value.trim().is_empty() {
+                    text = expand_flow_vars(&step.value, &text, input, clipboard);
+                }
             }
             FlowStepKind::Fallback => {
-                skip_next = false;
+                skip_until = None;
                 if last_step_err.take().is_some() || text.trim().is_empty() {
                     text = expand_flow_vars(&step.value, &text, input, clipboard);
                 }

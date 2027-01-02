@@ -260,3 +260,51 @@ fn mcp_call_step_escapes_json_vars_and_falls_back_cleanly() {
     let plan = run_flow_pipeline(&flow, "hello", "");
     assert_eq!(plan.copy_text.as_deref(), Some("MCP_ERR"));
 }
+
+#[test]
+fn if_regex_else_branch_negation_and_fallback_work() {
+    let router = WorkflowDef {
+        id: "smart_route".into(), name: "Smart Route".into(), keyword: "sr".into(), hotkey: String::new(),
+        description: String::new(), enabled: true, pin_to_super_panel: false,
+        steps: vec![
+            FlowStep { kind: FlowStepKind::Trim, value: String::new() },
+            FlowStep { kind: FlowStepKind::IfRegex, value: r"/^https?:\/\/\S+$/i".into() },
+            FlowStep { kind: FlowStepKind::Template, value: "[Link]({{text}})".into() },
+            FlowStep { kind: FlowStepKind::ElseBranch, value: String::new() },
+            FlowStep { kind: FlowStepKind::SingleLine, value: String::new() },
+            FlowStep { kind: FlowStepKind::Fallback, value: "EMPTY_FALLBACK".into() },
+            FlowStep { kind: FlowStepKind::CopyText, value: String::new() },
+        ],
+    };
+    let url_hit = run_flow_pipeline(&router, "  https://tomoyo.dev/a  ", "");
+    assert_eq!(url_hit.copy_text.as_deref(), Some("[Link](https://tomoyo.dev/a)"));
+    let txt_hit = run_flow_pipeline(&router, "  hello\n   world  ", "");
+    assert_eq!(txt_hit.copy_text.as_deref(), Some("hello world"));
+    let empty_hit = run_flow_pipeline(&router, "   ", "");
+    assert_eq!(empty_hit.copy_text.as_deref(), Some("EMPTY_FALLBACK"));
+
+    let inline_else = WorkflowDef {
+        id: "inl".into(), name: "Inline Else".into(), keyword: "ie".into(), hotkey: String::new(),
+        description: String::new(), enabled: true, pin_to_super_panel: false,
+        steps: vec![
+            FlowStep { kind: FlowStepKind::IfContains, value: "!error|panic".into() },
+            FlowStep { kind: FlowStepKind::Template, value: "OK:{{text}}".into() },
+            FlowStep { kind: FlowStepKind::ElseBranch, value: "ALERT:{{input}}".into() },
+            FlowStep { kind: FlowStepKind::CopyText, value: String::new() },
+        ],
+    };
+    assert_eq!(run_flow_pipeline(&inline_else, "healthy", "").copy_text.as_deref(), Some("OK:healthy"));
+    assert_eq!(run_flow_pipeline(&inline_else, "PANIC now", "").copy_text.as_deref(), Some("ALERT:PANIC now"));
+
+    let bad_rx = WorkflowDef {
+        id: "bad_rx".into(), name: "Bad Rx".into(), keyword: "br".into(), hotkey: String::new(),
+        description: String::new(), enabled: true, pin_to_super_panel: false,
+        steps: vec![
+            FlowStep { kind: FlowStepKind::IfRegex, value: "/[unclosed/".into() },
+            FlowStep { kind: FlowStepKind::Template, value: "YES".into() },
+            FlowStep { kind: FlowStepKind::Fallback, value: "BAD_RX_CAUGHT".into() },
+            FlowStep { kind: FlowStepKind::CopyText, value: String::new() },
+        ],
+    };
+    assert_eq!(run_flow_pipeline(&bad_rx, "abc", "").copy_text.as_deref(), Some("BAD_RX_CAUGHT"));
+}

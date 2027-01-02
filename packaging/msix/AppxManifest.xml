@@ -7,7 +7,7 @@
   <Identity
     Name="TomoyoContributors.Tomoyo"
     Publisher="CN=TomoyoContributors"
-    Version="4.2.0.0"
+    Version="4.3.0.0"
     ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>Tomoyo</DisplayName>

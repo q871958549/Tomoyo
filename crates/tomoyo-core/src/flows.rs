@@ -36,6 +36,8 @@ pub enum FlowStepKind {
     FillQuery,
     WindowLayout,
     IfContains,
+    IfRegex,
+    ElseBranch,
     Fallback,
     Toast,
 }
@@ -67,6 +69,8 @@ impl FlowStepKind {
             Self::FillQuery => "预填启动器指令",
             Self::WindowLayout => "调整窗口布局",
             Self::IfContains => "条件：含关键词",
+            Self::IfRegex => "条件：正则匹配",
+            Self::ElseBranch => "否则分支",
             Self::Fallback => "空值/失败兜底",
             Self::Toast => "底部提示",
         }
@@ -98,6 +102,8 @@ impl FlowStepKind {
             Self::FillQuery => "Fill Query",
             Self::WindowLayout => "Window Layout",
             Self::IfContains => "If Contains",
+            Self::IfRegex => "If Regex",
+            Self::ElseBranch => "Else Branch",
             Self::Fallback => "Fallback",
             Self::Toast => "Toast",
         }
@@ -233,7 +239,8 @@ pub fn save_flows(flows: &[WorkflowDef]) -> Result<Vec<WorkflowDef>, String> {
 }
 
 pub use crate::flows_eval::{
-    run_flow_pipeline, run_flow_pipeline_with_handlers, run_flow_pipeline_with_llm,
+    find_matching_else, run_flow_pipeline, run_flow_pipeline_with_handlers,
+    run_flow_pipeline_with_llm,
 };
 
 #[cfg(test)]

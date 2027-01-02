@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="4.2.0"
+VERSION="4.3.0"
 BIN_PATH="target/release/tomoyo-macos"
 [ -f "$BIN_PATH" ] || BIN_PATH="target/release/tomoyo"
 OUT_DIR="dist/macos"

@@ -116,17 +116,16 @@ pub(super) fn build_linux_super_actions(
                 plugin_id: PLUGIN_CAPTURE.into(), action_id: "pin_text".into(), payload: serde_json::json!({ "text": raw }),
             }));
         }
-        let mut has_plugin_note_action = false;
         for spec in host.text_actions_for(raw, kind.as_str()).into_iter().take(2) {
-            if spec.id == "plug:dev.tomoyo.notes:save_selection_note" { has_plugin_note_action = true; }
             if !actions.iter().any(|a| a.label == spec.label) {
                 push(&mut actions, &spec.label, LinuxSuperKind::CoreAction(spec.kind));
             }
         }
         push(&mut actions, lang.pick("网页搜索", "Web Search"), LinuxSuperKind::WebSearch(raw.into()));
-        if has_notes && !has_plugin_note_action {
-            let snip: String = raw.replace(['\r', '\n'], " ").chars().take(180).collect();
-            push(&mut actions, lang.pick("存为速记", "Save Note"), LinuxSuperKind::FillLauncher(format!("note + {snip}")));
+        if has_notes {
+            push(&mut actions, lang.pick("追记今日速记", "Append Daily"), LinuxSuperKind::CoreAction(ActionKind::PluginExecute {
+                plugin_id: PLUGIN_NOTES.into(), action_id: "append_daily".into(), payload: serde_json::json!({ "text": raw }),
+            }));
         }
         actions.truncate(6);
         append_pinned_flows_and_scripts(&mut actions, raw, 8);

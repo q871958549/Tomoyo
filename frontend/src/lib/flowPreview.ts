@@ -11,6 +11,7 @@ const examples: Record<string, [string, string, string, string]> = {
   tpl_sel_script_sha: ['hello', '本地脚本输出的 SHA-256 摘要', 'hello', 'SHA-256 digest from local script'],
   tpl_clip_extract_id: ['fix PROJ-12 https://a.dev', 'PROJ-12\nhttps://a.dev', 'fix PROJ-12 https://a.dev', 'PROJ-12\nhttps://a.dev'],
   tpl_mcp_clip_call: ['wayland', 'MCP 返回的检索结果', 'wayland', 'Result from local MCP tool'],
+  tpl_smart_clip_route: ['https://tomoyo.dev', '[Link](https://tomoyo.dev)', '  hello\nworld  ', 'hello world'],
 };
 
 export function flowExample(id: string, en: boolean) {
@@ -26,6 +27,7 @@ export function flowEffects(steps: WorkflowStep[], en: boolean) {
   if (kinds.has('llm_transform')) add('使用模型，可能联网', 'Model may go online');
   if (kinds.has('run_script')) add('执行本地脚本', 'Runs local script');
   if (kinds.has('mcp_call')) add('调用本地 MCP 工具', 'Calls local MCP tool');
+  if (kinds.has('if_regex') || kinds.has('else_branch')) add('按条件分支执行', 'Branches by condition');
   if (kinds.has('copy_text') || kinds.has('paste_text')) add('写入剪贴板', 'Writes clipboard');
   if (kinds.has('paste_text')) add('粘贴回原窗口', 'Pastes into previous window');
   if (kinds.has('save_note')) add('写入便签', 'Saves a note');

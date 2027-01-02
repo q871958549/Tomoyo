@@ -10,7 +10,7 @@
   import Select from '../../lib/ui/Select.svelte';
   import Switch from '../../lib/ui/Switch.svelte';
 
-  interface DryRunState { flow_id?: string; trace?: Array<{ index: number; kind: string; output: string }>; effects?: string[]; }
+  interface DryRunState { flow_id?: string; trace?: Array<{ index: number; kind: string; status?: string; output: string }>; effects?: string[]; }
   let {
     st = undefined, flows = [], snippets = [], mcpServers = [], dryRes = null, mcpProbe = null, probingMcp = '',
     lang, sub = 'flows', flowsPath, snippetsPath = '', mcpPath = '',
@@ -112,7 +112,8 @@
 {/snippet}
 
 {#if sub === 'mcp'}
-  <div class="tab-head"><h2>{t('MCP 外部工具服务', 'MCP Tool Services')}</h2><p class="tab-lead">{t('连接本地文件、Git 或数据库工具，仅在调用时按需启动。', 'Connect local tools on demand (0 MB idle).')}</p></div>
+  <div class="tab-head"><h2>{t('MCP 外部工具服务', 'MCP Tool Services')}</h2><p class="tab-lead">{t('60 秒短驻热池（连调 <15ms · 闲置自动回收 0 MB），支持一键扫描导入本机配置。', '60 s idle-reaped warm pool (<15 ms repeat calls · 0 MB idle) with local config import.')}</p></div>
+  <div class="head-acts" style="margin-bottom:10px"><button class="t-btn t-btn-secondary t-btn-sm" data-discover-mcp onclick={() => postHost({ cmd: 'discover_local_mcp' })}><Icon name="Search" />{t('扫描导入本机 MCP', 'Import Local MCPs')}</button></div>
   <div class="t-card mcp-list">
     {#if !mcps.length}<div class="empty-msg">{t('暂无 MCP 服务，可在下方添加。', 'No MCP servers configured.')}</div>
     {:else}{#each mcps as s (s.name)}
@@ -251,7 +252,7 @@
               <button class="hk-pill is-bound" onclick={() => runDry(f)}>{t('执行', 'Run')}</button>
             </div>
             {#if dr && dr.flow_id === f.id}
-              <div class="t-desc mono">{#each dr.trace || [] as trc}<div>[{trc.index}] {trc.kind} → {trc.output}</div>{/each}{#if dr.effects?.length}<div>{t('预期副作用:', 'Skipped:')} {dr.effects.join(' · ')}</div>{/if}</div>
+              <div class="t-desc mono">{#each dr.trace || [] as trc}<div>[{trc.index}] {trc.status === 'skipped' ? '⏭ ' : trc.status === 'matched' ? '✓ ' : trc.status === 'fallback' ? '🛡 ' : ''}{trc.kind} → {trc.output}</div>{/each}{#if dr.effects?.length}<div>{t('预期副作用:', 'Skipped:')} {dr.effects.join(' · ')}</div>{/if}</div>
             {/if}
           </div>
         {/if}

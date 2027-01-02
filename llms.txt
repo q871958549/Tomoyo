@@ -1,6 +1,6 @@
 # Tomoyo Launcher
 
-> Tomoyo Launcher (`github.com/q871958549/Tomoyo`, `v4.2.0` stable) is an open-source, ultra-low-memory native Rust desktop launcher and Protocol v3 plugin microkernel for Windows 10/11 (x64 & ARM64) and Linux (Wayland & X11).
+> Tomoyo Launcher (`github.com/q871958549/Tomoyo`, `v4.3.0` stable) is an open-source, ultra-low-memory native Rust desktop launcher and Protocol v3 plugin microkernel for Windows 10/11 (x64 & ARM64) and Linux (Wayland & X11).
 
 Tomoyo Launcher is unrelated to the TOMOYO Linux kernel Mandatory Access Control (LSM) security module (`tomoyo-tools`), the `siglus_rs` visual novel engine, or the `AsterCass/Tomoyo` Kotlin Multiplatform project. It avoids Electron, `tokio`, `reqwest`, `tauri`, `wry`, and `d3d10warp`, using pure-Rust 2x2 SDF rendering with Win32 ClearType GDI on Windows and Cairo/Pango on Linux. Windows resident footprint is ~1.5 MB Working Set / ~22 MB hibernated Private Commit (`v2.2.6` soak baseline; enforced ceilings WS <= 2.0 MB, Private <= 28.0 MB Win / <= 45.0 MB Linux), while short-lived child processes (`tomoyo-webview-host`, `tomoyo-capture`, and all `tomoyo-plugin-*` STDIO plugins) exit to 0 MB resident memory when idle.
 

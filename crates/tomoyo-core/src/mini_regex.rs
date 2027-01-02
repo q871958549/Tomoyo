@@ -14,55 +14,17 @@ type Caps = [Option<(usize, usize)>; MAX_GROUPS];
 type MatchState = (usize, Caps);
 
 #[derive(Clone)]
-enum Atom {
-    Literal(char),
-    Any,
-    Class { items: Vec<ClassItem>, negated: bool },
-    AnchorStart,
-    AnchorEnd,
-    WordBoundary(bool),
-    Group { alts: Vec<Vec<Node>>, cap: Option<usize> },
-}
-
+enum Atom { Literal(char), Any, Class { items: Vec<ClassItem>, negated: bool }, AnchorStart, AnchorEnd, WordBoundary(bool), Group { alts: Vec<Vec<Node>>, cap: Option<usize> } }
 #[derive(Clone)]
-enum ClassItem {
-    Char(char),
-    Range(char, char),
-    Digit,
-    NonDigit,
-    Word,
-    NonWord,
-    Space,
-    NonSpace,
-}
-
+enum ClassItem { Char(char), Range(char, char), Digit, NonDigit, Word, NonWord, Space, NonSpace }
 #[derive(Clone)]
-struct Node {
-    atom: Atom,
-    min: usize,
-    max: Option<usize>,
-    lazy: bool,
-}
-
+struct Node { atom: Atom, min: usize, max: Option<usize>, lazy: bool }
 #[derive(Clone, Copy)]
-struct Flags {
-    global: bool,
-    icase: bool,
-    multiline: bool,
-    extract: bool,
-}
-
-struct Parser<'a> {
-    chars: Vec<char>,
-    pos: usize,
-    next_cap: usize,
-    _src: &'a str,
-}
+struct Flags { global: bool, icase: bool, multiline: bool, extract: bool }
+struct Parser<'a> { chars: Vec<char>, pos: usize, next_cap: usize, _src: &'a str }
 
 impl<'a> Parser<'a> {
-    fn new(src: &'a str) -> Self {
-        Self { chars: src.chars().collect(), pos: 0, next_cap: 1, _src: src }
-    }
+    fn new(src: &'a str) -> Self { Self { chars: src.chars().collect(), pos: 0, next_cap: 1, _src: src } }
     fn peek(&self) -> Option<char> { self.chars.get(self.pos).copied() }
     fn bump(&mut self) -> Option<char> { let c = self.peek()?; self.pos += 1; Some(c) }
 
@@ -195,58 +157,31 @@ impl<'a> Parser<'a> {
     }
 }
 
-fn eq_char(a: char, b: char, icase: bool) -> bool {
-    if icase { a.eq_ignore_ascii_case(&b) } else { a == b }
-}
+fn eq_char(a: char, b: char, icase: bool) -> bool { if icase { a.eq_ignore_ascii_case(&b) } else { a == b } }
 fn is_word_char(c: char) -> bool { c.is_ascii_alphanumeric() || c == '_' }
 fn match_class_item(item: &ClassItem, c: char, icase: bool) -> bool {
     match *item {
         ClassItem::Char(x) => eq_char(c, x, icase),
-        ClassItem::Range(a, b) => {
-            if icase {
-                let lc = c.to_ascii_lowercase();
-                lc >= a.to_ascii_lowercase() && lc <= b.to_ascii_lowercase()
-            } else { c >= a && c <= b }
-        }
-        ClassItem::Digit => c.is_ascii_digit(),
-        ClassItem::NonDigit => !c.is_ascii_digit(),
-        ClassItem::Word => is_word_char(c),
-        ClassItem::NonWord => !is_word_char(c),
-        ClassItem::Space => c.is_whitespace(),
-        ClassItem::NonSpace => !c.is_whitespace(),
+        ClassItem::Range(a, b) => if icase { let lc = c.to_ascii_lowercase(); lc >= a.to_ascii_lowercase() && lc <= b.to_ascii_lowercase() } else { c >= a && c <= b },
+        ClassItem::Digit => c.is_ascii_digit(), ClassItem::NonDigit => !c.is_ascii_digit(),
+        ClassItem::Word => is_word_char(c), ClassItem::NonWord => !is_word_char(c),
+        ClassItem::Space => c.is_whitespace(), ClassItem::NonSpace => !c.is_whitespace(),
     }
 }
 
 struct Matcher<'a> { text: &'a [char], flags: Flags, steps: usize }
-
 impl<'a> Matcher<'a> {
     fn tick(&mut self) -> bool { self.steps += 1; self.steps <= MAX_STEPS }
-
     fn match_atom(&mut self, atom: &Atom, pos: usize, caps: &mut Caps) -> Vec<MatchState> {
         let mut res = Vec::new();
         match atom {
             Atom::Literal(ch) => if let Some(&c) = self.text.get(pos) && eq_char(c, *ch, self.flags.icase) { res.push((pos + 1, *caps)); },
-            Atom::Any => if let Some(&c) = self.text.get(pos) && (c != '\n') { res.push((pos + 1, *caps)); },
-            Atom::Class { items, negated } => {
-                if let Some(&c) = self.text.get(pos) && items.iter().any(|i| match_class_item(i, c, self.flags.icase)) != *negated {
-                    res.push((pos + 1, *caps));
-                }
-            }
+            Atom::Any => if let Some(&c) = self.text.get(pos) && c != '\n' { res.push((pos + 1, *caps)); },
+            Atom::Class { items, negated } => if let Some(&c) = self.text.get(pos) && items.iter().any(|i| match_class_item(i, c, self.flags.icase)) != *negated { res.push((pos + 1, *caps)); },
             Atom::AnchorStart => if pos == 0 || (self.flags.multiline && self.text.get(pos.wrapping_sub(1)) == Some(&'\n')) { res.push((pos, *caps)); },
             Atom::AnchorEnd => if pos == self.text.len() || (self.flags.multiline && self.text.get(pos) == Some(&'\n')) { res.push((pos, *caps)); },
-            Atom::WordBoundary(neg) => {
-                let l = pos > 0 && self.text.get(pos - 1).is_some_and(|&c| is_word_char(c));
-                let r = self.text.get(pos).is_some_and(|&c| is_word_char(c));
-                if (l != r) != *neg { res.push((pos, *caps)); }
-            }
-            Atom::Group { alts, cap } => {
-                for alt in alts {
-                    for (end, mut inner) in self.match_seq(alt, 0, pos, *caps) {
-                        if let Some(id) = *cap && id < MAX_GROUPS { inner[id] = Some((pos, end)); }
-                        res.push((end, inner));
-                    }
-                }
-            }
+            Atom::WordBoundary(neg) => { let (l, r) = (pos > 0 && self.text.get(pos - 1).is_some_and(|&c| is_word_char(c)), self.text.get(pos).is_some_and(|&c| is_word_char(c))); if (l != r) != *neg { res.push((pos, *caps)); } }
+            Atom::Group { alts, cap } => for alt in alts { for (end, mut inner) in self.match_seq(alt, 0, pos, *caps) { if let Some(id) = *cap && id < MAX_GROUPS { inner[id] = Some((pos, end)); } res.push((end, inner)); } },
         }
         res
     }
@@ -367,6 +302,62 @@ pub fn apply_mini_regex_rule(rule_spec: &str, input: &str) -> Result<String, Str
         if matched_any && !flags.global { break; }
     }
     Ok(if flags.extract { extracted.join("\n") } else { out })
+}
+
+fn parse_match_spec(spec: &str) -> Result<(bool, String, Flags), String> {
+    let raw = spec.trim();
+    let (negated, s) = match raw.strip_prefix('!') {
+        Some(rest) => (true, rest.trim()),
+        None => (false, raw),
+    };
+    if s.is_empty() { return Err("正则规则为空".into()); }
+    if let Some((pat, _, fl)) = split_slash_rule(s) {
+        return Ok((negated, pat, Flags { global: false, icase: fl.contains('i'), multiline: fl.contains('m'), extract: true }));
+    }
+    if let Some(rest) = s.strip_prefix('/') {
+        let chars: Vec<char> = rest.chars().collect();
+        let mut last_slash = None;
+        let mut esc = false;
+        for (i, &c) in chars.iter().enumerate() {
+            if esc { esc = false; continue; }
+            if c == '\\' { esc = true; continue; }
+            if c == '/' { last_slash = Some(i); }
+        }
+        if let Some(idx) = last_slash {
+            let fl: String = chars[idx + 1..].iter().collect();
+            if fl.chars().all(|c| matches!(c, 'g' | 'i' | 'm' | 'e')) {
+                let pat: String = chars[..idx].iter().collect();
+                return Ok((negated, pat, Flags { global: false, icase: fl.contains('i'), multiline: fl.contains('m'), extract: true }));
+            }
+        }
+    }
+    let mut pat = s;
+    let mut f = Flags { global: false, icase: false, multiline: false, extract: true };
+    while let Some(rest) = pat.strip_prefix("(?") {
+        let Some(end) = rest.find(')') else { break; };
+        let mod_s = &rest[..end];
+        if mod_s.is_empty() || !mod_s.chars().all(|c| matches!(c, 'i' | 'm' | 'e')) { break; }
+        f.icase |= mod_s.contains('i'); f.multiline |= mod_s.contains('m');
+        pat = rest[end + 1..].trim_start();
+    }
+    Ok((negated, pat.to_string(), f))
+}
+
+/// Tests whether `input` matches a step-bounded mini-regex rule (supports optional leading `!` negation).
+pub fn mini_regex_is_match(rule_spec: &str, input: &str) -> Result<bool, String> {
+    let (negated, pat, flags) = parse_match_spec(rule_spec)?;
+    let alts = Parser::new(&pat).parse_alts(false)?;
+    let root = vec![Node { atom: Atom::Group { alts, cap: Some(0) }, min: 1, max: Some(1), lazy: false }];
+    let chars: Vec<char> = input.chars().collect();
+    let mut matched = false;
+    for pos in 0..=chars.len() {
+        let mut m = Matcher { text: &chars, flags, steps: 0 };
+        if !m.match_seq(&root, 0, pos, [None; MAX_GROUPS]).is_empty() {
+            matched = true;
+            break;
+        }
+    }
+    Ok(matched ^ negated)
 }
 
 #[cfg(test)]
