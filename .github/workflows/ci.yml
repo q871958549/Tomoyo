@@ -272,7 +272,7 @@ jobs:
           .\target\release\tomoyo-cli.exe script check --dir templates/script-commands
 
   macos-core-check:
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -280,12 +280,16 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
-      - name: Test core & macOS UI adapter
+      - name: Test, build & package native macOS ARM64 launcher + .app + .dmg
         env:
           RUSTFLAGS: "-D warnings"
-        run: cargo test -p tomoyo-protocol -p tomoyo-core -p tomoyo-everything -p tomoyo-providers -p tomoyo-ui-shared -p tomoyo-ui-macos
-      - name: Validate macOS .app bundle contract
-        run: bash packaging/macos/build-app-bundle.sh --check
+        run: |
+          cargo test -p tomoyo-protocol -p tomoyo-core -p tomoyo-everything -p tomoyo-providers -p tomoyo-plugin-host -p tomoyo-ui-shared -p tomoyo-ui-macos
+          cargo build --release -p tomoyo-ui-macos -p tomoyo-cli -p tomoyo-plugin-notes -p tomoyo-plugin-translate -p tomoyo-plugin-ai
+          ./target/release/tomoyo-macos --self-test
+          bash packaging/macos/build-app-bundle.sh --check
+          bash packaging/macos/build-app-bundle.sh --version 4.2.0 --bin target/release/tomoyo-macos --out-dir dist/macos --dmg dist/macos/Tomoyo-v4.2.0-macos-arm64.dmg
+          test -s dist/macos/Tomoyo-v4.2.0-macos-arm64.dmg
 
   windows-arm64-check:
     runs-on: windows-11-arm

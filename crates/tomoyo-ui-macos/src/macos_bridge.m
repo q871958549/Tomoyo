@@ -141,3 +141,60 @@ void tomoyo_macos_hotkey_unregister(void *hk_ptr) {
     if (h->handler_ref) RemoveEventHandler(h->handler_ref);
     free(h);
 }
+
+@interface TomoyoMacMenuTarget : NSObject
+@property (nonatomic, assign) tomoyo_mac_hk_cb cb;
+@property (nonatomic, assign) void *ctx;
+- (void)onToggle:(id)sender;
+- (void)onQuit:(id)sender;
+@end
+
+@implementation TomoyoMacMenuTarget
+- (void)onToggle:(id)sender {
+    (void)sender;
+    if (self.cb) self.cb(self.ctx, 1);
+}
+- (void)onQuit:(id)sender {
+    (void)sender;
+    [NSApp terminate:nil];
+}
+@end
+
+void tomoyo_macos_app_init_accessory(void) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    }
+}
+
+void *tomoyo_macos_status_item_install(tomoyo_mac_hk_cb on_toggle, void *ctx) {
+    @autoreleasepool {
+        NSStatusItem *item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
+        if (!item) return NULL;
+        if (item.button) {
+            item.button.title = @"⌘T";
+            item.button.toolTip = @"Tomoyo Launcher";
+        }
+        static TomoyoMacMenuTarget *target = nil;
+        target = [[TomoyoMacMenuTarget alloc] init];
+        target.cb = on_toggle;
+        target.ctx = ctx;
+
+        NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Tomoyo"];
+        NSMenuItem *toggleItem = [[NSMenuItem alloc] initWithTitle:@"Toggle Tomoyo" action:@selector(onToggle:) keyEquivalent:@""];
+        toggleItem.target = target;
+        [menu addItem:toggleItem];
+        [menu addItem:[NSMenuItem separatorItem]];
+        NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"Quit Tomoyo" action:@selector(onQuit:) keyEquivalent:@"q"];
+        quitItem.target = target;
+        [menu addItem:quitItem];
+        item.menu = menu;
+        return (__bridge_retained void *)item;
+    }
+}
+
+void tomoyo_macos_app_run(void) {
+    @autoreleasepool {
+        [NSApp run];
+    }
+}

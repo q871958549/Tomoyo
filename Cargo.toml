@@ -62,7 +62,7 @@ lru = "0.16"
 pinyin = { version = "0.11", default-features = false, features = ["plain", "heteronym"] }
 mimalloc = { version = "0.1", default-features = false }
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
-wasmi = { version = "2.0", default-features = false, features = ["std", "validate", "wat", "auto-dispatch"] }
+wasmi = { version = "2.0", default-features = false, features = ["std", "validate", "auto-dispatch"] }
 sha2 = "0.11"
 png = "0.18"
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
@@ -78,7 +78,19 @@ codegen-units = 1
 strip = "symbols"
 panic = "abort"
 
-# Keep standalone capture/pin and leaf AI/OCR plugins slim under their size budgets.
+# Keep main microkernel, capture/pin, and leaf plugins slim under their size budgets.
+[profile.release.package.tomoyo-app]
+opt-level = "z"
+strip = "symbols"
+
+[profile.release.package.tomoyo-plugin-host]
+opt-level = "z"
+strip = "symbols"
+
+[profile.release.package.tomoyo-providers]
+opt-level = "z"
+strip = "symbols"
+
 [profile.release.package.tomoyo-capture]
 opt-level = "z"
 strip = "symbols"

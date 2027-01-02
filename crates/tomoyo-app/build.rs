@@ -95,7 +95,17 @@ fn compile_linux_shell(out_dir: &Path) {
     ] {
         let obj = out_dir.join(name);
         let status = Command::new("gcc")
-            .args(["-O2", "-fPIC", "-Wall", "-Wextra", "-Werror"])
+            .args([
+                "-O2",
+                "-fPIC",
+                "-fno-asynchronous-unwind-tables",
+                "-fno-unwind-tables",
+                "-ffunction-sections",
+                "-fdata-sections",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+            ])
             .args(&cflags)
             .args(["-c", src, "-o"])
             .arg(&obj)

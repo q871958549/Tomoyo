@@ -5,6 +5,7 @@
 //   2) packaging/scoop/tomoyo.json (64bit + arm64)
 //   3) packaging/winget/TomoyoContributors.Tomoyo*.yaml (schema 1.28.0, CRLF)
 //   4) flake.nix (x86_64-linux + aarch64-linux)
+//   5) packaging/homebrew/Casks/tomoyo.rb (macOS ARM64 DMG)
 //
 // Usage:
 //   node scripts/sync-package-manifests.mjs --version <ver> --sha256sums <SHA256SUMS.txt> [--release-date YYYY-MM-DD] [--out-dir <dir>] [--check]
@@ -70,6 +71,7 @@ function parseSha256Sums(filePath, ver) {
     winX64Zip: need('windows-x64-portable.zip'),
     winArm64Zip: need('windows-arm64-portable.zip'),
     winSetup: need('windows-x64-setup.exe').toUpperCase(),
+    macosArm64Dmg: byName.get(`Tomoyo-v${ver}-macos-arm64.dmg`) || need('macos-arm64.dmg'),
   };
 }
 
@@ -82,6 +84,7 @@ const paths = {
   wingetInst: 'packaging/winget/TomoyoContributors.Tomoyo.installer.yaml',
   wingetEn: 'packaging/winget/TomoyoContributors.Tomoyo.locale.en-US.yaml',
   wingetZh: 'packaging/winget/TomoyoContributors.Tomoyo.locale.zh-CN.yaml',
+  homebrewCask: 'packaging/homebrew/Casks/tomoyo.rb',
 };
 for (const rel of Object.values(paths)) {
   if (!fs.existsSync(path.join(repoRoot, rel))) fail(`Missing required packaging manifest: ${rel}`);
@@ -95,12 +98,14 @@ const releaseDate = argVal('--release-date') || (checkOnly && !shaFile && existi
 function extractCurrentHashes() {
   const pkg = readRel(paths.aurPkg);
   const scoop = JSON.parse(readRel(paths.scoop));
+  const cask = readRel(paths.homebrewCask);
   const hashes = {
     linuxX64: pkg.match(/^sha256sums_x86_64=\('([^']+)'\)/m)?.[1] ?? '',
     linuxArm64: pkg.match(/^sha256sums_aarch64=\('([^']+)'\)/m)?.[1] ?? '',
     winX64Zip: scoop.architecture?.['64bit']?.hash ?? '',
     winArm64Zip: scoop.architecture?.arm64?.hash ?? '',
     winSetup: existingInst.match(/^\s*InstallerSha256:\s*(\S+)\r?$/m)?.[1] ?? '',
+    macosArm64Dmg: cask.match(/^\s*sha256\s+"([0-9a-fA-F]{64})"/m)?.[1] ?? '',
   };
   for (const [k, v] of Object.entries(hashes)) {
     if (!hex64.test(v)) fail(`Invalid 64-char SHA-256 hash for ${k} in existing manifests: '${v}'`);
@@ -111,6 +116,7 @@ function extractCurrentHashes() {
     winX64Zip: hashes.winX64Zip.toLowerCase(),
     winArm64Zip: hashes.winArm64Zip.toLowerCase(),
     winSetup: hashes.winSetup.toUpperCase(),
+    macosArm64Dmg: hashes.macosArm64Dmg.toLowerCase(),
   };
 }
 
@@ -177,6 +183,11 @@ const nextFlake = lf(readRel(paths.flake))
   .replace(/^(\s*x86_64-linux\s*=\s*)"[0-9a-fA-F]{64}";$/m, `$1"${hashes.linuxX64}";`)
   .replace(/^(\s*aarch64-linux\s*=\s*)"[0-9a-fA-F]{64}";$/m, `$1"${hashes.linuxArm64}";`);
 
+// 5. Homebrew Cask (macOS ARM64 DMG)
+const nextCask = lf(readRel(paths.homebrewCask))
+  .replace(/^(\s*version\s+)"[^"]+"$/m, `$1"${version}"`)
+  .replace(/^(\s*sha256\s+)"[0-9a-fA-F]{64}"$/m, `$1"${hashes.macosArm64Dmg}"`);
+
 const outputs = [
   [paths.aurPkg, nextAurPkg],
   [paths.aurSrc, nextAurSrc],
@@ -186,6 +197,7 @@ const outputs = [
   [paths.wingetEn, renderWinget(paths.wingetEn)],
   [paths.wingetZh, renderWinget(paths.wingetZh)],
   [paths.flake, nextFlake],
+  [paths.homebrewCask, nextCask],
 ];
 
 if (checkOnly) {

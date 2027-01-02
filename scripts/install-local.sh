@@ -168,13 +168,53 @@ fi
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$XDG_DATA/applications" >/dev/null 2>&1 || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "$XDG_DATA/icons/hicolor" >/dev/null 2>&1 || true
 
+# Atomic binary swap first: running inode stays untouched even if interrupted mid-copy.
+for b in "${BINS[@]}"; do
+  if [ -x "$RELEASE_DIR/$b" ]; then
+    install -Dm755 "$RELEASE_DIR/$b" "$BIN_DIR/.${b}.new.$$"
+    mv -f "$BIN_DIR/.${b}.new.$$" "$BIN_DIR/$b"
+  fi
+done
+
+SYSTEMD_USER_DIR="$XDG_CFG/systemd/user"
+SERVICE_DST="$SYSTEMD_USER_DIR/tomoyo.service"
+mkdir -p "$SYSTEMD_USER_DIR"
+if [ -f "$REPO_ROOT/packaging/linux/tomoyo.service" ]; then
+  sed "s|^ExecStart=.*$|ExecStart=$BIN_DIR/tomoyo --silent|" \
+    "$REPO_ROOT/packaging/linux/tomoyo.service" > "$SERVICE_DST"
+else
+  cat > "$SERVICE_DST" <<EOF
+[Unit]
+Description=Tomoyo Launcher (Ultra-Low-Memory Desktop Command Center)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=$BIN_DIR/tomoyo --silent
+WorkingDirectory=%h
+Environment=MALLOC_ARENA_MAX=2
+ExitType=cgroup
+Restart=on-failure
+RestartSec=300ms
+StartLimitIntervalSec=30
+StartLimitBurst=5
+
+[Install]
+WantedBy=graphical-session.target
+EOF
+fi
+chmod 644 "$SERVICE_DST"
+
+echo "[OK] Installed Tomoyo v$VERSION binaries -> $BIN_DIR"
+echo "[OK] Desktop entry -> $DESKTOP_DST"
+echo "[OK] Systemd user watchdog -> $SERVICE_DST"
+
 STOPPED_SERVICE=0
 LAUNCH_DONE=0
 recover_daemon_on_abort() {
   if [ "$STOPPED_SERVICE" -eq 1 ] && [ "$LAUNCH_DONE" -eq 0 ] && [ "$NO_LAUNCH" -eq 0 ] && [ -x "$BIN_DIR/tomoyo" ]; then
-    systemd-run --user --unit=app-tomoyo@launcher.service --collect --quiet --slice=app.slice \
-      --description="Tomoyo" --property=ExitType=cgroup --setenv=MALLOC_ARENA_MAX=2 \
-      --working-directory="$HOME" -- "$BIN_DIR/tomoyo" --silent >/dev/null 2>&1 \
+    systemctl --user start tomoyo.service >/dev/null 2>&1 \
       || (MALLOC_ARENA_MAX=2 nohup "$BIN_DIR/tomoyo" --silent </dev/null >/dev/null 2>&1 &)
   fi
 }
@@ -206,33 +246,29 @@ if [ "$NO_STOP" -eq 0 ]; then
       fi
     fi
   fi
-  pkill -x tomoyo >/dev/null 2>&1 || true
   pkill -x tomoyo-capture >/dev/null 2>&1 || true
   pkill -f '(^|/)tomoyo-(webview-host|plugin-[a-z0-9-]+)([[:space:]]|$)' >/dev/null 2>&1 || true
-  sleep 0.2
 fi
 
-for b in "${BINS[@]}"; do
-  [ -x "$RELEASE_DIR/$b" ] && install -Dm755 "$RELEASE_DIR/$b" "$BIN_DIR/$b"
-done
-
-echo "[OK] Installed Tomoyo v$VERSION binaries -> $BIN_DIR"
-echo "[OK] Desktop entry -> $DESKTOP_DST"
-
 if [ "$NO_LAUNCH" -eq 0 ]; then
-  if command -v systemctl >/dev/null 2>&1; then
-    systemctl --user reset-failed app-tomoyo@launcher.service >/dev/null 2>&1 || true
+  STARTED_VIA_SYSTEMD=0
+  if command -v systemctl >/dev/null 2>&1 && systemctl --user daemon-reload >/dev/null 2>&1; then
+    [ "$ENABLE_AUTOSTART" -eq 1 ] && (systemctl --user enable tomoyo.service >/dev/null 2>&1 || true)
+    systemctl --user reset-failed tomoyo.service >/dev/null 2>&1 || true
+    pkill -x tomoyo >/dev/null 2>&1 || true
+    if systemctl --user restart tomoyo.service >/dev/null 2>&1; then
+      STARTED_VIA_SYSTEMD=1
+    fi
   fi
-  if ! (command -v systemd-run >/dev/null 2>&1 \
-    && systemd-run --user --unit=app-tomoyo@launcher.service --collect --quiet --slice=app.slice \
-      --description="Tomoyo" --property=ExitType=cgroup --setenv=MALLOC_ARENA_MAX=2 \
-      --working-directory="$HOME" -- "$BIN_DIR/tomoyo" --silent >/dev/null 2>&1); then
+  if [ "$STARTED_VIA_SYSTEMD" -eq 0 ]; then
+    pkill -x tomoyo >/dev/null 2>&1 || true
+    sleep 0.15
     MALLOC_ARENA_MAX=2 nohup "$BIN_DIR/tomoyo" --silent </dev/null >/dev/null 2>&1 &
   fi
   LAUNCH_DONE=1
-  sleep 1.0
+  sleep 0.6
   if pid=$(pgrep -x tomoyo | head -n1); then
-    echo "[OK] Tomoyo running in tray (PID=$pid). Check global hotkey or tray icon to open."
+    echo "[OK] Tomoyo running in tray (PID=$pid, watchdog=$([ "$STARTED_VIA_SYSTEMD" -eq 1 ] && echo 'tomoyo.service' || echo 'nohup'))."
   else
     echo "[WARN] Tomoyo did not stay running; inspect $XDG_DATA/tomoyo/logs/tomoyo.log" >&2
   fi

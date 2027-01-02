@@ -90,6 +90,7 @@ mkdir -p \
   "$STAGE/usr/share/tomoyo/plugins" \
   "$STAGE/usr/share/tomoyo/registry" \
   "$STAGE/usr/share/applications" \
+  "$STAGE/usr/lib/systemd/user" \
   "$STAGE/usr/share/icons/hicolor/512x512/apps" \
   "$STAGE/usr/share/icons/hicolor/256x256/apps" \
   "$STAGE/usr/share/icons/hicolor/scalable/apps" \
@@ -128,6 +129,8 @@ for p in "${PLUGINS[@]}"; do
 done
 
 install -Dm644 "$REPO_ROOT/packaging/linux/tomoyo.desktop" "$STAGE/usr/share/applications/tomoyo.desktop"
+sed 's|^ExecStart=.*$|ExecStart=/usr/bin/tomoyo --silent|' "$REPO_ROOT/packaging/linux/tomoyo.service" > "$STAGE/usr/lib/systemd/user/tomoyo.service"
+chmod 0644 "$STAGE/usr/lib/systemd/user/tomoyo.service"
 install -Dm644 "$REPO_ROOT/assets/tomoyo-icon-transparent.png" "$STAGE/usr/share/icons/hicolor/512x512/apps/tomoyo.png"
 install -Dm644 "$REPO_ROOT/assets/tomoyo-icon-transparent.png" "$STAGE/usr/share/icons/hicolor/256x256/apps/tomoyo.png"
 install -Dm644 "$REPO_ROOT/assets/tomoyo-icon.svg" "$STAGE/usr/share/icons/hicolor/scalable/apps/tomoyo.svg"
@@ -214,6 +217,7 @@ if [ "$VERIFY" -eq 1 ]; then
     "./usr/share/tomoyo/VERSION" \
     "./usr/share/tomoyo/registry/index.json" \
     "./usr/share/applications/tomoyo.desktop" \
+    "./usr/lib/systemd/user/tomoyo.service" \
     "./usr/share/icons/hicolor/512x512/apps/tomoyo.png" \
     "./usr/share/icons/hicolor/256x256/apps/tomoyo.png" \
     "./usr/share/icons/hicolor/scalable/apps/tomoyo.svg"; do

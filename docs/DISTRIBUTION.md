@@ -68,6 +68,7 @@ scoop install https://raw.githubusercontent.com/q871958549/Tomoyo/main/packaging
 2. `packaging/scoop/tomoyo.json`（`64bit` + `arm64` 独立 SHA-256，LF）
 3. `packaging/winget/TomoyoContributors.Tomoyo*.yaml`（`ManifestVersion: 1.28.0` 四件套，大写 `InstallerSha256`，CRLF）
 4. `flake.nix`（`version` 与 `x86_64-linux` / `aarch64-linux` SHA-256）
+5. `packaging/homebrew/Casks/tomoyo.rb`（`macOS 13+` Apple Silicon `arm64` `.dmg` SHA-256）
 
 ```bash
 # CI / 本地干跑防漂移校验（不改写工作区）

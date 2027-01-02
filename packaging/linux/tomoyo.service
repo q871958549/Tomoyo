@@ -1,0 +1,19 @@
+[Unit]
+Description=Tomoyo Launcher (Ultra-Low-Memory Desktop Command Center)
+Documentation=https://github.com/q871958549/Tomoyo
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/tomoyo --silent
+WorkingDirectory=%h
+Environment=MALLOC_ARENA_MAX=2
+ExitType=cgroup
+Restart=on-failure
+RestartSec=300ms
+StartLimitIntervalSec=30
+StartLimitBurst=5
+
+[Install]
+WantedBy=graphical-session.target

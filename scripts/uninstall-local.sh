@@ -22,7 +22,8 @@ for arg in "$@"; do
 done
 
 if command -v systemctl >/dev/null 2>&1; then
-  for u in app-tomoyo@launcher.service tomoyo-launcher.service tomoyo-tray.service; do
+  systemctl --user disable --now tomoyo.service >/dev/null 2>&1 || true
+  for u in tomoyo.service app-tomoyo@launcher.service tomoyo-launcher.service tomoyo-tray.service; do
     systemctl --user stop "$u" >/dev/null 2>&1 || true
     systemctl --user reset-failed "$u" >/dev/null 2>&1 || true
   done
@@ -53,6 +54,7 @@ done
 
 rm -f "$XDG_DATA/applications/tomoyo.desktop" \
   "$XDG_CFG/autostart/tomoyo.desktop" \
+  "$XDG_CFG/systemd/user/tomoyo.service" \
   "$XDG_DATA/icons/hicolor/512x512/apps/tomoyo.png" \
   "$XDG_DATA/icons/hicolor/256x256/apps/tomoyo.png" \
   "$XDG_DATA/icons/hicolor/scalable/apps/tomoyo.svg"

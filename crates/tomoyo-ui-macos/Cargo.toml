@@ -5,7 +5,15 @@ edition.workspace = true
 license.workspace = true
 description = "macOS AppKit / Spotlight / .app bundle backend adapter for Tomoyo cross-platform launcher"
 
+[[bin]]
+name = "tomoyo-macos"
+path = "src/bin/tomoyo_macos.rs"
+
 [dependencies]
 tomoyo-protocol = { workspace = true }
 tomoyo-core = { workspace = true }
+tomoyo-providers = { workspace = true }
+tomoyo-plugin-host = { workspace = true }
 tomoyo-ui-shared = { path = "../tomoyo-ui-shared" }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

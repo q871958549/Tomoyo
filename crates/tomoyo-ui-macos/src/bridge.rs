@@ -17,6 +17,12 @@ unsafe extern "C" {
         ctx: *mut std::ffi::c_void,
     ) -> *mut std::ffi::c_void;
     fn tomoyo_macos_hotkey_unregister(hk: *mut std::ffi::c_void);
+    fn tomoyo_macos_app_init_accessory();
+    fn tomoyo_macos_status_item_install(
+        cb: unsafe extern "C" fn(*mut std::ffi::c_void, u32),
+        ctx: *mut std::ffi::c_void,
+    ) -> *mut std::ffi::c_void;
+    fn tomoyo_macos_app_run();
 }
 
 /// Queries the active display's Cocoa `visibleFrame` (excluding Menu Bar and Dock).
@@ -143,6 +149,39 @@ impl Drop for MacGlobalHotkey {
             unsafe { tomoyo_macos_hotkey_unregister(self.raw) };
             self.raw = std::ptr::null_mut();
         }
+    }
+}
+
+/// Initializes AppKit in menu-bar accessory mode (`LSUIElement` / no Dock icon).
+pub fn macos_app_init_accessory() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        tomoyo_macos_app_init_accessory();
+    }
+}
+
+/// Installs a menu-bar `NSStatusItem` (`⌘T`) invoking `cb` when `"Toggle Tomoyo"` is clicked.
+pub fn macos_install_status_item(
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    cb: unsafe extern "C" fn(*mut std::ffi::c_void, u32),
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    ctx: *mut std::ffi::c_void,
+) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        !unsafe { tomoyo_macos_status_item_install(cb, ctx) }.is_null()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+/// Runs the native AppKit main event loop (`[NSApp run]`).
+pub fn macos_app_run_loop() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        tomoyo_macos_app_run();
     }
 }
 

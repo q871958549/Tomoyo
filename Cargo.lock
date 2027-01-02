@@ -993,8 +993,12 @@ name = "tomoyo-ui-macos"
 version = "4.2.0"
 dependencies = [
  "tomoyo-core",
+ "tomoyo-plugin-host",
  "tomoyo-protocol",
+ "tomoyo-providers",
  "tomoyo-ui-shared",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

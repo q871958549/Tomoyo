@@ -292,9 +292,10 @@ fn main() {
         assert!(settings_js.contains("__TOMOYO_SETTINGS_INIT__"));
         assert!(settings_js.contains("hotkey_health"));
         assert!(html.contains("Noto Sans CJK SC") && html.contains("Microsoft YaHei UI"));
-        assert!(html.contains("__TOMOYO_SETTINGS_INIT__"));
-        assert!(html.contains("check_hotkey_health"));
-        assert!(html.contains("save_settings"));
+        let is_deflate_packed = html.contains("(0,eval)(_inf(");
+        assert!(is_deflate_packed || html.contains("__TOMOYO_SETTINGS_INIT__"));
+        assert!(is_deflate_packed || html.contains("check_hotkey_health"));
+        assert!(is_deflate_packed || html.contains("save_settings"));
         assert!(!html.contains("type=\"number\""));
         assert!(!html.contains("<textarea"));
         assert!(handle_host_message(

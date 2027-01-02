@@ -44,7 +44,7 @@ if [ -d "$REPO_ROOT/registry/shards" ]; then
   mkdir -p "$STAGE/registry/shards"
   install -Dm644 "$REPO_ROOT"/registry/shards/*.json "$STAGE/registry/shards/"
 fi
-install -Dm644 "$REPO_ROOT/packaging/linux/tomoyo.desktop" "$REPO_ROOT/packaging/linux/PKGBUILD" "$STAGE/packaging/linux/"
+install -Dm644 "$REPO_ROOT/packaging/linux/tomoyo.desktop" "$REPO_ROOT/packaging/linux/tomoyo.service" "$REPO_ROOT/packaging/linux/PKGBUILD" "$STAGE/packaging/linux/"
 install -Dm755 "$REPO_ROOT/scripts/install-local.sh" "$REPO_ROOT/scripts/uninstall-local.sh" "$STAGE/scripts/"
 if [ -d "$REPO_ROOT/templates/script-commands" ]; then
   mkdir -p "$STAGE/templates/script-commands"
@@ -87,6 +87,7 @@ if [ "$VERIFY" = "--verify" ]; then
     "$WORK_DIR/bin/tomoyo-cli" "$WORK_DIR/bin/tomoyo-plugin-capture" \
     "$WORK_DIR/data/uninstall.sh" "$WORK_DIR/data/registry/index.json" \
     "$WORK_DIR/xdg-data/applications/tomoyo.desktop" \
+    "$WORK_DIR/xdg-cfg/systemd/user/tomoyo.service" \
     "$WORK_DIR/xdg-data/icons/hicolor/512x512/apps/tomoyo.png" \
     "$WORK_DIR/xdg-data/icons/hicolor/256x256/apps/tomoyo.png" \
     "$WORK_DIR/xdg-data/icons/hicolor/scalable/apps/tomoyo.svg"; do
