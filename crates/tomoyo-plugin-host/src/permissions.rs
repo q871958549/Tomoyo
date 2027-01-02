@@ -157,8 +157,33 @@ fn prompt_user_for_permissions(manifest: &PluginManifest, dir: &Path, pending: &
     false
 }
 
-#[cfg(all(not(windows), not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
+fn prompt_user_for_permissions(manifest: &PluginManifest, dir: &Path, pending: &[Permission]) -> bool {
+    let list: String = pending
+        .iter()
+        .map(|p| format!("• {}", permission_label_zh(*p)))
+        .collect::<Vec<_>>()
+        .join("\\n");
+    let msg = format!(
+        "插件「{}」({} v{}) 请求敏感权限：\\n\\n{}\\n\\n目录：{}",
+        manifest.name.replace('"', "'"),
+        manifest.id,
+        manifest.version,
+        list.replace('"', "'"),
+        dir.display().to_string().replace('"', "'")
+    );
+    let script = format!(
+        "display dialog \"{msg}\" with title \"Tomoyo 插件安全权限审批\" buttons {{\"拒绝\", \"允许\"}} default button \"允许\""
+    );
+    std::process::Command::new("osascript")
+        .args(["-e", &script])
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+#[cfg(all(not(windows), not(target_os = "linux"), not(target_os = "macos")))]
 fn prompt_user_for_permissions(_manifest: &PluginManifest, _dir: &Path, _pending: &[Permission]) -> bool {
+    let _ = permission_label_zh;
     false
 }
 
