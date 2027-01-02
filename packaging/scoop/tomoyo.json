@@ -6,11 +6,11 @@
   "architecture": {
     "64bit": {
       "url": "https://github.com/q871958549/Tomoyo/releases/download/v4.3.0/Tomoyo-v4.3.0-windows-x64-portable.zip",
-      "hash": "777af432acd3863a137fc6377c6933cf9d0255094e4077a198678e0e5fe83958"
+      "hash": "3a27af22cbce18b630d26ed828942e3b2fe5f0ec0e284318c4afacf1ab6645cd"
     },
     "arm64": {
       "url": "https://github.com/q871958549/Tomoyo/releases/download/v4.3.0/Tomoyo-v4.3.0-windows-arm64-portable.zip",
-      "hash": "e0ffedcb11fd541409f79fe20cdf8b219ee31326dd2f9afec8faca76b4b9459e"
+      "hash": "820b948b426d4c4f1ca3f659eaba9316fde2d022431ccaa39999e06975c1e47b"
     }
   },
   "bin": [
